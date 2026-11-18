@@ -200,6 +200,9 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
       setConnectProblem(null);
       const result = await onToggle(true, granted.current);
       setConnecting(false);
+      if (result.ok && !result.applied && result.configDirectory) {
+        setConfigDirectory(result.configDirectory);
+      }
       if (result.ok && result.applied) {
         setConnectOpen(false);
         setRestartNotice(desktopRestartChange(app.id, true, result));
