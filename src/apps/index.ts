@@ -12,6 +12,8 @@ export type AppCliOp = "status" | "enable" | "disable"
  *  `ClientApp` contract; this only exists for apps that need EXTRA flags or
  *  bespoke handling (e.g. Claude Desktop's `--force` / `--managed`). */
 export interface AppCli {
+  /** Map app-specific CLI flags into the same enable operation Settings uses. */
+  enableOptions?(args: Record<string, unknown>): ClientAppEnableOptions
   /** Extra citty args merged into this app's command beyond the shared
    *  `--enable` / `--disable`. */
   extraArgs?: ArgsDef
@@ -43,6 +45,12 @@ export interface ClientAppEnableOptions {
    *  Maximal doesn't own, without writing it. Settings only, behind the
    *  explicit Take over confirmation. */
   overrideForeignGateway?: boolean
+  /** Explicitly adopt an unmanaged Pi provider, preserving it for reversal. */
+  adoptExisting?: boolean
+  /** Optional absolute Pi agent directory, persisted only after enabling. */
+  configDirectory?: string
+  /** CLI-only Copilot account selection when the catalog must be fetched. */
+  accountType?: string
 }
 
 export interface ClientApp {
