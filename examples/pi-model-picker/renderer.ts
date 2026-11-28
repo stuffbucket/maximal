@@ -119,10 +119,14 @@ class DecimalColumn implements Column {
   private readonly intWidth: number
   private readonly fracWidth: number
   private readonly marker: boolean
+  private readonly title: string
+  private readonly values: ReadonlyArray<{ text: string; tier: boolean }>
   constructor(
-    private readonly title: string,
-    private readonly values: ReadonlyArray<{ text: string; tier: boolean }>,
+    title: string,
+    values: ReadonlyArray<{ text: string; tier: boolean }>,
   ) {
+    this.title = title
+    this.values = values
     const parts = values.map(({ text }) => split(text))
     this.fracWidth = Math.max(0, ...parts.map(([, frac]) => frac.length))
     this.intWidth = Math.max(
@@ -179,14 +183,22 @@ interface Column {
 
 class TextColumn implements Column {
   readonly width: number
+  private readonly title: string
+  private readonly spec: {
+    width: number
+    value: (model: PickerModel) => [string, Token]
+    align?: Align
+  }
   constructor(
-    private readonly title: string,
-    private readonly spec: {
+    title: string,
+    spec: {
       width: number
       value: (model: PickerModel) => [string, Token]
       align?: Align
     },
   ) {
+    this.title = title
+    this.spec = spec
     this.width = spec.width
   }
 
@@ -316,10 +328,12 @@ function layoutFor(view: PickerView, width: number, style: Style): Layout {
 
 /** Width-aware painting for one render pass. */
 class Painter {
-  constructor(
-    private readonly style: Style,
-    readonly width: number,
-  ) {}
+  private readonly style: Style
+  readonly width: number
+  constructor(style: Style, width: number) {
+    this.style = style
+    this.width = width
+  }
 
   measure(text: string): number {
     return this.style.measure(text)

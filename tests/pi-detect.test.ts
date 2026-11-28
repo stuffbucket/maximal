@@ -77,7 +77,7 @@ describe("Pi installation discovery", () => {
       ),
     )
     expect(detectPiInstallations(options())).toEqual([
-      { path: binary, version: "1.5.2" },
+      { path: fs.realpathSync(binary), version: "1.5.2" },
     ])
   })
   test("handles Windows npm manifests instead of running cmd wrappers", () => {
@@ -88,7 +88,7 @@ describe("Pi installation discovery", () => {
       "dist/cli.js",
     )
     expect(detectPiInstallations({ ...options(), platform: "win32" })).toEqual([
-      { path: binary, version: "1.5.2" },
+      { path: fs.realpathSync(binary), version: "1.5.2" },
     ])
   })
   test("rechecks changed manifests and tolerates malformed metadata", () => {
