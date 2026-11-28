@@ -57,6 +57,8 @@ function conflictDetail(app: AppEntry): string {
       return t("apps-pi-adopt-body");
     case "other-maximal-config":
       return t("apps-override-body", { appName });
+    case "invalid-config":
+      return t("apps-pi-invalid-config");
     case "foreign-base-url":
       return t("apps-conflict-base-url", { appName });
     case "foreign-api-key-helper":
@@ -126,7 +128,10 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
   const needsConnection = notInstalled || hasConflict || needsSetup;
   const canAdopt = app.conflict === "existing-provider";
   const canTransfer = app.conflict === "other-maximal-config";
-  const canConfigure = canTransfer || canAdopt || (needsSetup && !hasConflict);
+  const canRepairPiConfig =
+    app.id === "pi" && app.conflict === "invalid-config";
+  const canConfigure =
+    canTransfer || canAdopt || canRepairPiConfig || (needsSetup && !hasConflict);
   // Only Claude Desktop can switch away from a gateway it didn't set up
   // without changing it (the other profile stays saved for disable).
   const canTakeOver =
@@ -182,11 +187,16 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
       const sameDirectory =
         !app.config_directory
         || configDirectory.trim() === app.config_directory;
-      // Each ownership change was confirmed in its own dialog. If applying one
-      // reveals another conflict, retain only the permissions confirmed while
-      // this Connect dialog has been open.
+      // Each ownership change was confirmed for one target. If the directory
+      // changes after a refusal, retain unrelated grants but require fresh Pi
+      // adoption or transfer consent for the new target.
+      const retainedGrants = { ...granted.current };
+      if (!sameDirectory) {
+        delete retainedGrants.adoptExisting;
+        delete retainedGrants.overrideOtherMaximal;
+      }
       granted.current = {
-        ...granted.current,
+        ...retainedGrants,
         ...(canTransfer && sameDirectory
           ? { overrideOtherMaximal: true }
           : {}),

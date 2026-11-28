@@ -132,6 +132,60 @@ test("changing the agent directory invalidates adoption consent until the new ta
   })
 })
 
+test("a failed adoption does not carry consent to a newly typed directory", async ({
+  page,
+}) => {
+  const bodies: Array<Record<string, unknown>> = []
+  await page.route(TOGGLE, async (route) => {
+    const body = z
+      .record(z.string(), z.unknown())
+      .parse(route.request().postDataJSON())
+    bodies.push(body)
+    if (bodies.length === 1) {
+      await route.fulfill({
+        status: 409,
+        json: { error: { message: "Catalog unavailable" } },
+      })
+      return
+    }
+    await route.fulfill({
+      json: {
+        ...ENTRY,
+        config_directory: "/tmp/new-pi",
+        conflict: body.adoptExisting ? null : "existing-provider",
+        enabled: body.adoptExisting === true,
+      },
+    })
+  })
+  const { dialog, row } = await open(page, "existing-provider")
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await expect(dialog.getByRole("alert")).toContainText("Catalog unavailable")
+  expect(bodies[0].adoptExisting).toBe(true)
+
+  await dialog.getByText("Advanced", { exact: true }).click()
+  await dialog.getByLabel("Agent directory").fill("/tmp/new-pi")
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await expect.poll(() => bodies.length).toBe(2)
+  expect(bodies[1].adoptExisting).toBeUndefined()
+  await expect(dialog).toBeVisible()
+
+  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await expect(row.getByRole("checkbox")).toBeChecked()
+  expect(bodies[2].adoptExisting).toBe(true)
+})
+
+test("invalid Pi configuration offers another agent directory", async ({
+  page,
+}) => {
+  const { dialog } = await open(page, "invalid-config")
+  await expect(dialog).toContainText("models.json")
+  await expect(dialog.getByText("Advanced", { exact: true })).toBeVisible()
+  await page.screenshot({ path: "/tmp/maximal-pi-invalid-config.png" })
+  await expect(
+    dialog.getByRole("button", { name: "Connect", exact: true }),
+  ).toBeVisible()
+})
+
 test("edited provider data offers cleanup information, never a force action", async ({
   page,
 }) => {

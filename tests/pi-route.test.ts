@@ -111,6 +111,52 @@ describe("Pi Settings routes with real isolated configuration", () => {
     await toggle({ enabled: false })
     expect(fs.readFileSync(customFile, "utf8")).toBe(original)
   })
+  test("an invalid saved Pi directory does not break the apps list", async () => {
+    writeConfig({
+      ...getConfig(),
+      apps: {
+        ...getConfig().apps,
+        pi: { enabled: false, configDirectory: "relative-agent" },
+      },
+    })
+    const server = new Hono().route("/apps", appsRoutes)
+    const response = await server.request("/apps")
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as {
+      apps: Array<{
+        id: string
+        conflict: string | null
+        config_directory?: string
+      }>
+    }
+    expect(body.apps.find((app) => app.id === "pi")).toMatchObject({
+      conflict: "invalid-config",
+      config_directory: "relative-agent",
+    })
+  })
+
+  test("a replacement directory recovers from an invalid saved directory", async () => {
+    writeConfig({
+      ...getConfig(),
+      apps: {
+        ...getConfig().apps,
+        pi: { enabled: false, configDirectory: "relative-agent" },
+      },
+    })
+    const replacement = path.join(directory, "replacement")
+    const response = await toggle({
+      enabled: true,
+      configDirectory: replacement,
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      enabled: true,
+      conflict: null,
+      config_directory: replacement,
+    })
+    expect(fs.existsSync(path.join(replacement, "models.json"))).toBe(true)
+  })
+
   test("unknown and coming-soon apps cannot be mutated, and invalid options do not create files", async () => {
     expect((await toggle({ enabled: true }, "unknown")).status).toBe(404)
     expect((await toggle({ enabled: true }, "chatgpt")).status).toBe(409)

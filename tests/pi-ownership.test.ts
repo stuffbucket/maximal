@@ -42,6 +42,14 @@ function write(text: string) {
   fs.mkdirSync(path.dirname(target.filePath), { recursive: true })
   fs.writeFileSync(target.filePath, text)
 }
+function expectInvalidConfig(original: string): void {
+  write(original)
+  expect(inspectPiProvider(target).conflict).toBe("invalid-config")
+  expect(() =>
+    applyPiProvider(target, provider, { claim: true, adoptExisting: true }),
+  ).toThrow(PiOwnershipError)
+  expect(contents(target)).toBe(original)
+}
 
 describe("Pi provider ownership", () => {
   test("inspection is read-only and a fresh installation is reversible", () => {
@@ -171,21 +179,24 @@ describe("Pi provider ownership", () => {
     expect(() => applyPiProvider(target, provider)).toThrow(PiOwnershipError)
   })
 
-  test("malformed JSON, duplicate keys, invalid shapes, and damaged markers are never overwritten", () => {
+  test("malformed JSON, duplicate keys, and invalid shapes are reported as invalid configuration", () => {
     for (const original of [
       "{broken",
       '{"providers":{},"providers":{}}',
       '{"providers":[]}',
       '{"providers":{"maximal":null}}',
-      '{"providers":{"maximal":{"_maximal":{}}}}',
-    ]) {
-      write(original)
-      expect(inspectPiProvider(target).conflict).toBe("cleanup-required")
-      expect(() =>
-        applyPiProvider(target, provider, { claim: true, adoptExisting: true }),
-      ).toThrow(PiOwnershipError)
-      expect(contents(target)).toBe(original)
-    }
+    ])
+      expectInvalidConfig(original)
+  })
+
+  test("a damaged ownership marker still requires manual cleanup", () => {
+    const original = '{"providers":{"maximal":{"_maximal":{}}}}'
+    write(original)
+    expect(inspectPiProvider(target).conflict).toBe("cleanup-required")
+    expect(() =>
+      applyPiProvider(target, provider, { claim: true, adoptExisting: true }),
+    ).toThrow(PiOwnershipError)
+    expect(contents(target)).toBe(original)
   })
 
   test("a missing journal still allows safe marker-based cleanup", () => {
@@ -239,11 +250,12 @@ describe("Pi provider ownership", () => {
     expect(inspectPiProvider(target).conflict).toBe("cleanup-required")
     expect(() => applyPiProvider(target, provider)).toThrow(PiOwnershipError)
     expect(contents(target)).toBe(original)
+    fs.rmSync(target.journalPath)
     fs.unlinkSync(target.filePath)
     const external = path.join(directory, "external.json")
     fs.writeFileSync(external, "{}")
     fs.symlinkSync(external, target.filePath)
-    expect(inspectPiProvider(target).conflict).toBe("cleanup-required")
+    expect(inspectPiProvider(target).conflict).toBe("invalid-config")
     expect(() => applyPiProvider(target, provider, { claim: true })).toThrow(
       PiOwnershipError,
     )

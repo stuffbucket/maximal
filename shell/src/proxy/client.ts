@@ -169,6 +169,7 @@ export type AppConflict =
   | "foreign-gateway-profile"
   | "unreadable-profile"
   | "other-maximal-config"
+  | "invalid-config"
   | "cleanup-required";
 
 export interface AppInstall {

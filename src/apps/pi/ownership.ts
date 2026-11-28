@@ -22,6 +22,7 @@ import type { PiModel } from "./models"
 export type PiConflict =
   | "existing-provider"
   | "other-maximal-config"
+  | "invalid-config"
   | "cleanup-required"
 export class PiOwnershipError extends Error {
   readonly conflict: PiConflict
@@ -62,17 +63,25 @@ function conflict(message: string): never {
   throw new PiOwnershipError("cleanup-required", message)
 }
 
-function read(filePath: string): string | null {
+function invalidConfig(message: string): never {
+  throw new PiOwnershipError("invalid-config", message)
+}
+
+function read(
+  filePath: string,
+  structuralConflict: PiConflict = "invalid-config",
+): string | null {
   const stat = fs.lstatSync(filePath, { throwIfNoEntry: false })
   if (stat && !stat.isFile())
-    conflict(
+    throw new PiOwnershipError(
+      structuralConflict,
       "Pi configuration must be a regular file; select a symlink's target explicitly",
     )
   return readFileNoFollow(
     filePath,
     () =>
       new PiOwnershipError(
-        "cleanup-required",
+        structuralConflict,
         "Pi configuration is a symbolic link; select its target explicitly",
       ),
   )
@@ -84,7 +93,7 @@ function rejectDuplicates(node: Node): void {
     for (const property of node.children ?? []) {
       const key: unknown = property.children?.[0]?.value
       if (typeof key !== "string" || keys.has(key))
-        conflict("Pi configuration has duplicate or invalid keys")
+        invalidConfig("Pi configuration has duplicate or invalid keys")
       keys.add(key)
     }
   }
@@ -98,14 +107,14 @@ function document(text: string) {
     allowTrailingComma: true,
   })
   if (!root || root.type !== "object" || errors.length > 0)
-    conflict("Pi configuration is not a valid JSON object")
+    invalidConfig("Pi configuration is not a valid JSON object")
   rejectDuplicates(root)
   const providers = findNodeAtLocation(root, ["providers"])
   if (providers && providers.type !== "object")
-    conflict("Pi providers must be an object")
+    invalidConfig("Pi providers must be an object")
   const node = findNodeAtLocation(root, ["providers", "maximal"])
   if (node && node.type !== "object")
-    conflict("Pi's existing Maximal provider is not an object")
+    invalidConfig("Pi's existing Maximal provider is not an object")
   const raw: unknown = node ? getNodeValue(node) : undefined
   const provider =
     node ? z.record(z.string(), z.unknown()).parse(raw) : undefined
@@ -152,7 +161,7 @@ function journalChecksum(
 }
 
 function journalFor(target: PiTarget) {
-  const text = read(target.journalPath)
+  const text = read(target.journalPath, "cleanup-required")
   if (text === null) return null
   let raw: unknown
   try {

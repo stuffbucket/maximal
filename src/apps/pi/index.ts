@@ -1,5 +1,4 @@
 import consola from "consola"
-import os from "node:os"
 import path from "node:path"
 
 import type { ClientApp, ClientAppEnableOptions } from "~/apps"
@@ -33,6 +32,11 @@ import {
   type PiConflict,
   type PiTarget,
 } from "./ownership"
+import {
+  piAgentDirectoryInput,
+  PiDirectoryError,
+  resolvePiAgentDirectory,
+} from "./paths"
 
 interface PiAppOptions {
   filePath?: string
@@ -46,15 +50,16 @@ interface Mutation {
   conflict: PiConflict | null
 }
 
+function directoryOptions(explicit?: string) {
+  return {
+    explicit,
+    persisted: getConfig().apps?.pi?.configDirectory,
+    environment: process.env.PI_CODING_AGENT_DIR,
+  }
+}
+
 function directoryFor(explicit?: string): string {
-  const directory =
-    explicit
-    ?? getConfig().apps?.pi?.configDirectory
-    ?? process.env.PI_CODING_AGENT_DIR
-    ?? path.join(os.homedir(), ".pi", "agent")
-  if (!path.isAbsolute(directory))
-    throw new Error("Pi's configuration directory must be an absolute path")
-  return path.resolve(directory)
+  return resolvePiAgentDirectory(directoryOptions(explicit))
 }
 
 function persistIntent(enabled: boolean, directory?: string): void {
@@ -158,7 +163,38 @@ class PiIntegration {
     options?: ClientAppEnableOptions,
   ): AppEntry {
     const installations = this.installations()
-    const destination = this.target(options?.configDirectory)
+    const installs = installations.map((installation) => ({
+      ...installation,
+      kind: "cli" as const,
+      source: "unknown" as const,
+    }))
+    const install =
+      installations.length > 0 ?
+        null
+      : {
+          method: "npm" as const,
+          command: "npm install -g @earendil-works/pi-coding-agent",
+          automatic: null,
+        }
+    let destination: PiTarget
+    try {
+      destination = this.target(options?.configDirectory)
+    } catch (error) {
+      if (!(error instanceof PiDirectoryError)) throw error
+      return {
+        id: "pi",
+        name: "Pi",
+        kind: "config",
+        enabled: false,
+        conflict: conflict ?? "invalid-config",
+        status: installations.length > 0 ? "ready" : "not-installed",
+        installs,
+        install,
+        config_directory: piAgentDirectoryInput(
+          directoryOptions(options?.configDirectory),
+        ),
+      }
+    }
     const inspected = inspectPiProvider(destination)
     return {
       id: "pi",
@@ -170,28 +206,25 @@ class PiIntegration {
         installations.length > 0 || inspected.enabled ?
           "ready"
         : "not-installed",
-      installs: installations.map((installation) => ({
-        ...installation,
-        kind: "cli",
-        source: "unknown",
-      })),
-      install:
-        installations.length > 0 ?
-          null
-        : {
-            method: "npm",
-            command: "npm install -g @earendil-works/pi-coding-agent",
-            automatic: null,
-          },
+      installs,
+      install,
       config_directory: path.dirname(destination.filePath),
     }
   }
 
   private async provision(options: ClientAppEnableOptions): Promise<Mutation> {
     const destination = this.target(options.configDirectory)
+    let current: PiTarget | null
+    try {
+      current = this.target()
+    } catch (error) {
+      if (!(error instanceof PiDirectoryError)) throw error
+      current = null
+    }
     if (
-      destination.filePath !== this.target().filePath
-      && inspectPiProvider(this.target()).enabled
+      current
+      && destination.filePath !== current.filePath
+      && inspectPiProvider(current).enabled
     ) {
       throw new Error(
         "Disable the current Pi integration before choosing another directory",
@@ -335,7 +368,14 @@ export function createPiApp(
       Promise.resolve(integration.details(conflict, enableOptions)),
     enable: (enableOptions) => integration.enable(enableOptions),
     disable: () => integration.disable(),
-    isEnabled: () => inspectPiProvider(integration.target()).enabled,
+    isEnabled: () => {
+      try {
+        return inspectPiProvider(integration.target()).enabled
+      } catch (error) {
+        if (error instanceof PiDirectoryError) return false
+        throw error
+      }
+    },
     async uninstall() {
       const wasEnabled = inspectPiProvider(integration.target()).enabled
       const result = await integration.disable()

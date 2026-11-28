@@ -3,6 +3,7 @@ import os from "node:os"
 import path from "node:path"
 import { z } from "zod"
 
+import { resolvePiAgentDirectory } from "~/apps/pi/paths"
 import { parseJsonText } from "~/lib/platform/json-text"
 
 const Manifest = z.object({
@@ -23,6 +24,7 @@ interface DetectOptions {
   pathEnv?: string
   platform?: NodeJS.Platform
   appDataDir?: string
+  agentDirectory?: string
 }
 const manifests = new Map<
   string,
@@ -47,6 +49,52 @@ function manifestAt(filePath: string) {
   }
 }
 
+function managedVersion(agentDirectory: string): string | null {
+  try {
+    const filePath = path.join(agentDirectory, "install", "current-version")
+    const stat = fs.statSync(filePath)
+    if (!stat.isFile() || stat.size > 128) return null
+    const version = fs.readFileSync(filePath, "utf8").split("\n", 1)[0]
+    if (
+      !version
+      || version === "."
+      || version === ".."
+      || !/^[\w.+-]+$/u.test(version)
+    )
+      return null
+    return version
+  } catch {
+    return null
+  }
+}
+
+function identifyManagedLauncher(
+  realPath: string,
+  platform: NodeJS.Platform,
+): PiInstallation | null {
+  const expectedName = platform === "win32" ? "pi.cmd" : "pi"
+  if (
+    path.basename(realPath).toLowerCase() !== expectedName
+    || path.basename(path.dirname(realPath)) !== "bin"
+  )
+    return null
+  const agentDirectory = path.dirname(path.dirname(realPath))
+  const version = managedVersion(agentDirectory)
+  if (!version) return null
+  const release = path.join(
+    agentDirectory,
+    "install",
+    "releases",
+    version,
+    "node_modules",
+  )
+  for (const name of Manifest.shape.name.options) {
+    const manifest = manifestAt(path.join(release, name, "package.json"))
+    if (manifest?.version === version) return { path: realPath, version }
+  }
+  return null
+}
+
 function identify(
   candidate: string,
   platform: NodeJS.Platform,
@@ -55,6 +103,8 @@ function identify(
     const realPath = fs.realpathSync(candidate)
     if (!fs.statSync(realPath).isFile()) return null
     if (platform !== "win32") fs.accessSync(realPath, fs.constants.X_OK)
+    const managed = identifyManagedLauncher(realPath, platform)
+    if (managed) return managed
     let directory = path.dirname(realPath)
     for (let depth = 0; depth < 3; depth += 1) {
       const manifest = manifestAt(path.join(directory, "package.json"))
@@ -87,6 +137,27 @@ function candidatesIn(
   return candidates
 }
 
+function addAgentDirectory(
+  directories: Set<string>,
+  agentDirectory: string | undefined,
+  homeDirectory: string,
+): void {
+  if (!agentDirectory) return
+  try {
+    directories.add(
+      path.join(
+        resolvePiAgentDirectory({
+          explicit: agentDirectory,
+          homeDirectory,
+        }),
+        "bin",
+      ),
+    )
+  } catch {
+    /* Invalid configuration is surfaced by the Pi app, not discovery. */
+  }
+}
+
 /** Identify official Pi packages by local metadata, never by executing a program named `pi`. */
 export function detectPiInstallations(
   options: DetectOptions = {},
@@ -101,6 +172,12 @@ export function detectPiInstallations(
   )
   directories.add(path.join(home, ".local", "bin"))
   directories.add(path.join(home, ".npm-global", "bin"))
+  directories.add(path.join(home, ".pi", "agent", "bin"))
+  addAgentDirectory(
+    directories,
+    options.agentDirectory ?? process.env.PI_CODING_AGENT_DIR,
+    home,
+  )
   const appData = options.appDataDir ?? process.env.APPDATA
   if (appData) directories.add(path.join(appData, "npm"))
   const candidates = [...directories].flatMap((directory) =>

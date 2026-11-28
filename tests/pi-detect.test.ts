@@ -63,6 +63,35 @@ describe("Pi installation discovery", () => {
     expect(found).toEqual([{ path: fs.realpathSync(binary), version: "1.5.2" }])
     expect(fs.existsSync(path.join(directory, "executed"))).toBe(false)
   })
+  test("finds the official managed installer without executing its launcher", () => {
+    const agent = path.join(directory, ".pi", "agent")
+    const version = "1.5.2"
+    const release = path.join(
+      agent,
+      "install",
+      "releases",
+      version,
+      "node_modules",
+      "@earendil-works",
+      "pi-coding-agent",
+    )
+    installation(release, undefined, "dist/cli.js")
+    const launcher = path.join(agent, "bin", "pi")
+    fs.mkdirSync(path.dirname(launcher), { recursive: true })
+    fs.writeFileSync(
+      launcher,
+      "#!/bin/sh\necho this launcher must not run\nexit 77\n",
+      { mode: 0o755 },
+    )
+    fs.mkdirSync(path.join(agent, "install"), { recursive: true })
+    fs.writeFileSync(path.join(agent, "install", "current-version"), version)
+
+    expect(detectPiInstallations(options())).toEqual([
+      { path: fs.realpathSync(launcher), version },
+    ])
+    expect(fs.existsSync(path.join(directory, "executed"))).toBe(false)
+  })
+
   test("finds mise distributions without executing their shims", () => {
     const binary = installation(
       path.join(

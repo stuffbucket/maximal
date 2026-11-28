@@ -49,7 +49,8 @@ proxy address, a command-backed Maximal API key, and the projected models. No
 GitHub token is copied into Pi. Other providers, root settings, and existing
 provider overrides are preserved. JSONC comments, trailing commas, BOMs, and
 newline style are supported. Duplicate keys, malformed documents, non-object
-providers, and symlink files are refused instead of guessed at.
+providers, and symlink files are reported as invalid configuration instead of
+guessed at. Settings can then target another agent directory under Advanced.
 
 The provider carries a versioned `_maximal` marker with its owning Maximal profile,
 a fingerprint, and the original provider text. A private, checksummed
@@ -101,10 +102,11 @@ older versions if necessary.
 ## Detection
 
 Settings probes allowlisted PATH/known installation locations and reads official
-Pi package metadata. It follows executable symlinks, recognizes npm and mise
-layouts, deduplicates targets, and caches manifest reads by file metadata. It
-never invokes a program merely because it is named `pi`, nor runs Windows command
-wrappers. Missing or unsupported installation metadata is shown as not installed;
+Pi package metadata. It follows executable symlinks, recognizes npm, mise, and the
+official managed installer’s versioned release layout, deduplicates targets, and
+caches manifest reads by file metadata. It never invokes a program merely because
+it is named `pi`, nor runs Windows command wrappers. Missing or unsupported
+installation metadata is shown as not installed;
 the official Pi website is offered for installation instructions. The explicit
 CLI can provision configuration even when conservative discovery cannot identify
 a custom installation.

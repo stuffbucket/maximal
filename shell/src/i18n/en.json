@@ -149,6 +149,7 @@
   "apps-connect": "Connect",
   "apps-pi-setup-body": "Maximal will keep Pi’s models, capabilities, and prices up to date. Your default model and other providers stay unchanged.",
   "apps-pi-adopt-body": "Pi already has a Maximal provider. Connecting lets Maximal manage it; disconnecting restores the original configuration.",
+  "apps-pi-invalid-config": "Pi’s models.json cannot be changed safely. Choose another agent directory under Advanced, or repair that file before connecting.",
   "apps-config-directory": "Agent directory",
   "apps-config-directory-hint": "Use the same directory as Pi’s PI_CODING_AGENT_DIR environment variable.",
   "apps-connect-failed": "Couldn’t connect {appName}",

@@ -462,6 +462,7 @@ export const AppEntry = z.object({
       "foreign-gateway-profile",
       "unreadable-profile",
       "other-maximal-config",
+      "invalid-config",
       "cleanup-required",
     ])
     .nullable(),
