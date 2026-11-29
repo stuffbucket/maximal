@@ -115,6 +115,7 @@ function projection(models: ReadonlyArray<Model>) {
 class PiIntegration {
   readonly options: PiAppOptions
   private unsubscribe: (() => void) | null = null
+  private subscribedTarget: PiTarget | null = null
   private queue = Promise.resolve()
   private lastError = ""
 
@@ -150,12 +151,24 @@ class PiIntegration {
     return next
   }
 
-  private subscribe(): void {
-    this.unsubscribe ??= subscribeModelCatalogChanged(() => this.reconcile())
+  private subscribe(target: PiTarget): void {
+    if (
+      this.unsubscribe
+      && this.subscribedTarget?.filePath === target.filePath
+      && this.subscribedTarget.journalPath === target.journalPath
+      && this.subscribedTarget.profileId === target.profileId
+    )
+      return
+    this.stop()
+    this.subscribedTarget = target
+    this.unsubscribe = subscribeModelCatalogChanged(() =>
+      this.reconcile(target),
+    )
   }
   stop(): void {
     this.unsubscribe?.()
     this.unsubscribe = null
+    this.subscribedTarget = null
   }
 
   details(
@@ -249,7 +262,7 @@ class PiIntegration {
       if (!inspection.enabled) revertPiProvider(destination)
       throw error
     }
-    this.subscribe()
+    this.subscribe(destination)
     return { success: true, conflict: null }
   }
 
@@ -266,10 +279,10 @@ class PiIntegration {
     })
   }
 
-  reconcile(): void {
+  private reconcile(target: PiTarget): void {
     if (!intended() || !state.models?.data.length) return
     try {
-      applyPiProvider(this.target(), {
+      applyPiProvider(target, {
         ...projection(state.models.data),
         apiKey: credentials(),
       })
@@ -288,8 +301,9 @@ class PiIntegration {
   }
 
   boot(): void {
-    this.subscribe()
-    this.reconcile()
+    const target = this.target()
+    this.subscribe(target)
+    this.reconcile(target)
   }
 
   refreshCredentials(): void {

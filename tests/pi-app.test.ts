@@ -18,6 +18,7 @@ describe("Pi app lifecycle", () => {
   let directory: string
   let filePath: string
   let app: ReturnType<typeof createPiApp>
+  let staleApp: ReturnType<typeof createPiApp> | undefined
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), "pi-app-"))
     filePath = path.join(directory, "agent", "models.json")
@@ -36,6 +37,8 @@ describe("Pi app lifecycle", () => {
   })
   afterEach(() => {
     app.onShutdown?.()
+    staleApp?.onShutdown?.()
+    staleApp = undefined
     writeConfig(originalConfig)
     if (originalModels) setModels(originalModels)
     else state.models = undefined
@@ -104,6 +107,30 @@ describe("Pi app lifecycle", () => {
     expect(read()).toMatchObject({
       providers: { maximal: { models: [{ id: "next-chat" }] } },
     })
+  })
+
+  test("catalog subscribers stay bound to the target they enabled", async () => {
+    const staleDirectory = path.join(directory, "stale-agent")
+    const staleFilePath = path.join(staleDirectory, "models.json")
+    const staleJournalPath = path.join(directory, "stale-journal.json")
+    staleApp = createPiApp({
+      journalPath: staleJournalPath,
+      profileId: "b".repeat(64),
+    })
+    await staleApp.enable({ configDirectory: staleDirectory })
+    fs.rmSync(staleJournalPath)
+    await app.enable()
+
+    setModels({ object: "list", data: [piModelFixture("new-chat")] })
+
+    expect(read()).toMatchObject({
+      providers: { maximal: { models: [{ id: "new-chat" }] } },
+    })
+    expect(parseJsonText(fs.readFileSync(staleFilePath, "utf8"))).toMatchObject(
+      {
+        providers: { maximal: { models: [{ id: "new-chat" }] } },
+      },
+    )
   })
 
   test("external edits and deletion stop automatic writes and remain safe on disable", async () => {
