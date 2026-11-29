@@ -19,58 +19,125 @@ export interface PiInstallation {
   path: string
   version: string
 }
+type DiscoveryFileSystem = Pick<
+  typeof fs,
+  "openSync" | "fstatSync" | "readSync" | "closeSync"
+>
 interface DetectOptions {
   homeDir?: string
   pathEnv?: string
   platform?: NodeJS.Platform
   appDataDir?: string
   agentDirectory?: string
+  fileSystem?: DiscoveryFileSystem
 }
 const manifests = new Map<
   string,
   { stamp: string; value: z.infer<typeof Manifest> | null }
 >()
 
-function manifestAt(filePath: string) {
+function readBoundedText(
+  descriptor: number,
+  maxBytes: number,
+  fileSystem: DiscoveryFileSystem,
+): string | null {
+  const buffer = Buffer.allocUnsafe(maxBytes + 1)
+  let length = 0
+  while (length < buffer.length) {
+    const bytesRead = fileSystem.readSync(
+      descriptor,
+      buffer,
+      length,
+      buffer.length - length,
+      length,
+    )
+    if (bytesRead === 0) break
+    length += bytesRead
+  }
+  if (length > maxBytes) return null
+  return buffer.toString("utf8", 0, length)
+}
+
+function withBoundedFile<T>(
+  filePath: string,
+  options: {
+    maxBytes: number
+    fileSystem: DiscoveryFileSystem
+    use: (descriptor: number, stat: fs.Stats) => T
+  },
+): T | null {
+  const { maxBytes, fileSystem, use } = options
+  let descriptor: number
   try {
-    const stat = fs.statSync(filePath)
-    if (!stat.isFile() || stat.size > 131072) return null
-    const stamp = `${stat.mtimeMs}:${stat.size}`
-    const cached = manifests.get(filePath)
-    if (cached?.stamp === stamp) return cached.value
-    const raw = parseJsonText(fs.readFileSync(filePath, "utf8"))
-    const parsed = Manifest.safeParse(raw)
-    const value = parsed.success ? parsed.data : null
-    if (manifests.size >= 128) manifests.clear()
-    manifests.set(filePath, { stamp, value })
-    return value
+    descriptor = fileSystem.openSync(filePath, "r")
   } catch {
     return null
+  }
+  try {
+    const stat = fileSystem.fstatSync(descriptor)
+    if (!stat.isFile() || stat.size > maxBytes) return null
+    return use(descriptor, stat)
+  } catch {
+    return null
+  } finally {
+    try {
+      fileSystem.closeSync(descriptor)
+    } catch {
+      /* Best effort after a failed metadata read. */
+    }
   }
 }
 
-function managedVersion(agentDirectory: string): string | null {
-  try {
-    const filePath = path.join(agentDirectory, "install", "current-version")
-    const stat = fs.statSync(filePath)
-    if (!stat.isFile() || stat.size > 128) return null
-    const version = fs.readFileSync(filePath, "utf8").split("\n", 1)[0]
-    if (
-      !version
-      || version === "."
-      || version === ".."
-      || !/^[\w.+-]+$/u.test(version)
-    )
-      return null
-    return version
-  } catch {
-    return null
-  }
+function manifestAt(filePath: string, fileSystem: DiscoveryFileSystem) {
+  return withBoundedFile(filePath, {
+    maxBytes: 131072,
+    fileSystem,
+    use: (descriptor, stat) => {
+      const stamp = `${stat.mtimeMs}:${stat.size}`
+      const cached = manifests.get(filePath)
+      if (cached?.stamp === stamp) return cached.value
+      const text = readBoundedText(descriptor, 131072, fileSystem)
+      if (text === null) return null
+      const raw = parseJsonText(text)
+      const parsed = Manifest.safeParse(raw)
+      const value = parsed.success ? parsed.data : null
+      if (manifests.size >= 128) manifests.clear()
+      manifests.set(filePath, { stamp, value })
+      return value
+    },
+  })
+}
+
+function managedVersion(
+  agentDirectory: string,
+  fileSystem: DiscoveryFileSystem,
+): string | null {
+  return withBoundedFile(
+    path.join(agentDirectory, "install", "current-version"),
+    {
+      maxBytes: 128,
+      fileSystem,
+      use: (descriptor) => {
+        const text = readBoundedText(descriptor, 128, fileSystem)
+        if (text === null) return null
+        const version = text.split("\n", 1)[0]
+        if (
+          !version
+          || version === "."
+          || version === ".."
+          || !/^[\w.+-]+$/u.test(version)
+        )
+          return null
+        return version
+      },
+    },
+  )
 }
 
 function identifyManagedLauncher(
   realPath: string,
   platform: NodeJS.Platform,
+  fileSystem: DiscoveryFileSystem,
 ): PiInstallation | null {
   const expectedName = platform === "win32" ? "pi.cmd" : "pi"
   if (
@@ -79,7 +146,7 @@ function identifyManagedLauncher(
   )
     return null
   const agentDirectory = path.dirname(path.dirname(realPath))
-  const version = managedVersion(agentDirectory)
+  const version = managedVersion(agentDirectory, fileSystem)
   if (!version) return null
   const release = path.join(
     agentDirectory,
@@ -89,7 +156,10 @@ function identifyManagedLauncher(
     "node_modules",
   )
   for (const name of Manifest.shape.name.options) {
-    const manifest = manifestAt(path.join(release, name, "package.json"))
+    const manifest = manifestAt(
+      path.join(release, name, "package.json"),
+      fileSystem,
+    )
     if (manifest?.version === version) return { path: realPath, version }
   }
   return null
@@ -98,16 +168,20 @@ function identifyManagedLauncher(
 function identify(
   candidate: string,
   platform: NodeJS.Platform,
+  fileSystem: DiscoveryFileSystem,
 ): PiInstallation | null {
   try {
     const realPath = fs.realpathSync(candidate)
     if (!fs.statSync(realPath).isFile()) return null
     if (platform !== "win32") fs.accessSync(realPath, fs.constants.X_OK)
-    const managed = identifyManagedLauncher(realPath, platform)
+    const managed = identifyManagedLauncher(realPath, platform, fileSystem)
     if (managed) return managed
     let directory = path.dirname(realPath)
     for (let depth = 0; depth < 3; depth += 1) {
-      const manifest = manifestAt(path.join(directory, "package.json"))
+      const manifest = manifestAt(
+        path.join(directory, "package.json"),
+        fileSystem,
+      )
       if (manifest) return { path: realPath, version: manifest.version }
       directory = path.dirname(directory)
     }
@@ -120,6 +194,7 @@ function identify(
 function candidatesIn(
   directory: string,
   platform: NodeJS.Platform,
+  fileSystem: DiscoveryFileSystem,
 ): Array<string> {
   if (platform !== "win32") return [path.join(directory, "pi")]
   const candidates = [
@@ -128,7 +203,7 @@ function candidatesIn(
   ]
   for (const name of Manifest.shape.name.options) {
     const root = path.join(directory, "node_modules", name)
-    const manifest = manifestAt(path.join(root, "package.json"))
+    const manifest = manifestAt(path.join(root, "package.json"), fileSystem)
     if (!manifest) continue
     const bin =
       typeof manifest.bin === "string" ? manifest.bin : manifest.bin.pi
@@ -163,6 +238,7 @@ export function detectPiInstallations(
   options: DetectOptions = {},
 ): Array<PiInstallation> {
   const platform = options.platform ?? process.platform
+  const fileSystem = options.fileSystem ?? fs
   const home = options.homeDir ?? os.homedir()
   const separator = platform === "win32" ? ";" : ":"
   const directories = new Set(
@@ -181,7 +257,7 @@ export function detectPiInstallations(
   const appData = options.appDataDir ?? process.env.APPDATA
   if (appData) directories.add(path.join(appData, "npm"))
   const candidates = [...directories].flatMap((directory) =>
-    candidatesIn(directory, platform),
+    candidatesIn(directory, platform, fileSystem),
   )
   // mise's shim is not Pi's identity. Inspect its versioned distributions instead.
   const mise = path.join(home, ".local", "share", "mise", "installs", "pi")
@@ -195,7 +271,7 @@ export function detectPiInstallations(
   }
   const found = new Map<string, PiInstallation>()
   for (const candidate of candidates) {
-    const installation = identify(candidate, platform)
+    const installation = identify(candidate, platform, fileSystem)
     if (installation) found.set(installation.path, installation)
   }
   return [...found.values()]

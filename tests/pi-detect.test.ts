@@ -5,6 +5,36 @@ import path from "node:path"
 
 import { detectPiInstallations } from "~/apps/pi/detect"
 
+function replaceAfterMetadataCheck<T>(
+  filePath: string,
+  replacement: string,
+  read: (
+    fileSystem: Pick<
+      typeof fs,
+      "openSync" | "fstatSync" | "readSync" | "closeSync"
+    >,
+  ) => T,
+): T {
+  let replaced = false
+  const fstatSync = ((fd: number) => {
+    const stat = fs.fstatSync(fd)
+    if (!replaced) {
+      fs.renameSync(filePath, `${filePath}.validated`)
+      fs.writeFileSync(filePath, replacement)
+      replaced = true
+    }
+    return stat
+  }) as typeof fs.fstatSync
+  const result = read({
+    openSync: fs.openSync,
+    fstatSync,
+    readSync: fs.readSync,
+    closeSync: fs.closeSync,
+  })
+  expect(replaced).toBe(true)
+  return result
+}
+
 describe("Pi installation discovery", () => {
   let directory: string
   beforeEach(() => {
@@ -119,6 +149,80 @@ describe("Pi installation discovery", () => {
     expect(detectPiInstallations({ ...options(), platform: "win32" })).toEqual([
       { path: fs.realpathSync(binary), version: "1.5.2" },
     ])
+  })
+  test("rejects an oversized manifest swapped in after metadata validation", () => {
+    const root = path.join(directory, "bin")
+    installation(root)
+    const manifest = path.join(root, "package.json")
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        name: "unrelated-package",
+        version: "1.5.2",
+        bin: { pi: "pi" },
+      }),
+    )
+    const replacement = JSON.stringify({
+      name: "@earendil-works/pi-coding-agent",
+      version: "9.9.9",
+      bin: { pi: "pi" },
+      padding: "x".repeat(131072),
+    })
+    expect(Buffer.byteLength(replacement)).toBeGreaterThan(131072)
+
+    expect(
+      replaceAfterMetadataCheck(manifest, replacement, (fileSystem) =>
+        detectPiInstallations({ ...options(), fileSystem }),
+      ),
+    ).toEqual([])
+  })
+  test("rejects an oversized managed version swapped in after metadata validation", () => {
+    const agent = path.join(directory, ".pi", "agent")
+    const release = path.join(
+      agent,
+      "install",
+      "releases",
+      "1.5.2",
+      "node_modules",
+      "@earendil-works",
+      "pi-coding-agent",
+    )
+    installation(release, undefined, "dist/cli.js")
+    const launcher = path.join(agent, "bin", "pi")
+    fs.mkdirSync(path.dirname(launcher), { recursive: true })
+    fs.writeFileSync(launcher, "#!/bin/sh\nexit 77\n", { mode: 0o755 })
+    const versionFile = path.join(agent, "install", "current-version")
+    fs.writeFileSync(versionFile, "bad/version")
+    const replacement = `1.5.2\n${"x".repeat(129)}`
+    expect(Buffer.byteLength(replacement)).toBeGreaterThan(128)
+
+    expect(
+      replaceAfterMetadataCheck(versionFile, replacement, (fileSystem) =>
+        detectPiInstallations({ ...options(), fileSystem }),
+      ),
+    ).toEqual([])
+  })
+  test("reuses an unchanged cached manifest without reading it again", () => {
+    const root = path.join(directory, "bin")
+    const binary = installation(root)
+    expect(detectPiInstallations(options())).toEqual([
+      { path: fs.realpathSync(binary), version: "1.5.2" },
+    ])
+    const readSync = (() => {
+      throw new Error("unchanged manifest was read again")
+    }) as typeof fs.readSync
+
+    expect(
+      detectPiInstallations({
+        ...options(),
+        fileSystem: {
+          openSync: fs.openSync,
+          fstatSync: fs.fstatSync,
+          readSync,
+          closeSync: fs.closeSync,
+        },
+      }),
+    ).toEqual([{ path: fs.realpathSync(binary), version: "1.5.2" }])
   })
   test("rechecks changed manifests and tolerates malformed metadata", () => {
     const root = path.join(directory, "bin")
