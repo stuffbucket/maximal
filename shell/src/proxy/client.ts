@@ -165,11 +165,13 @@ export type AppStatus = "ready" | "not-installed" | "coming-soon";
 /** Why enabling was refused. The app's config already carries a routing
  *  setting we don't own, so we backed off rather than clobber it. */
 export type AppConflict =
+  | "existing-provider"
   | "foreign-base-url"
   | "foreign-api-key-helper"
   | "foreign-gateway-profile"
   | "unreadable-profile"
   | "other-maximal-config"
+  | "invalid-config"
   | "cleanup-required";
 
 export interface AppInstall {
@@ -193,6 +195,7 @@ export interface AppEntry {
   enabled: boolean;
   status: AppStatus;
   installs: Array<AppInstall>;
+  config_directory?: string;
   /** Non-null only when claude-code has no installs (offer to install). */
   install: AppInstallHint | null;
   /** Non-null when the last enable attempt was refused. The card surfaces this
@@ -329,6 +332,18 @@ type Endpoint =
       body: ClaudeAutoModelsUpdateRequest;
     }
   | {
+      kind: "app-toggle";
+      method: "POST";
+      path: `/settings/api/apps/${AppId}/toggle`;
+      body: {
+        enabled: boolean;
+        overrideOtherMaximal?: boolean;
+        overrideForeignGateway?: boolean;
+        adoptExisting?: boolean;
+        configDirectory?: string;
+      };
+    }
+  | {
       kind: "claude-code-toggle";
       method: "POST";
       path: "/settings/api/apps/claude-code/toggle";
@@ -460,6 +475,7 @@ interface ResponseFor {
   "api-keys-enforce": ApiKeysListResponse;
   "active-clients": ActiveApiClientsResponse;
   "apps-list": AppsListResponse;
+  "app-toggle": AppEntry;
   "claude-code-toggle": AppEntry;
   "claude-desktop-toggle": AppEntry;
   "codex-toggle": AppEntry;

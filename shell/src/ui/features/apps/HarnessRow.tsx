@@ -20,6 +20,7 @@ const OFFICIAL_APP_URLS: Partial<Record<AppId, string>> = {
   "claude-code": "https://code.claude.com/docs/en/setup",
   "claude-desktop": "https://claude.ai/download",
   codex: "https://learn.chatgpt.com/docs/codex/cli",
+  pi: "https://pi.dev/",
 };
 
 const HARNESS_TYPES: Record<AppId, "terminal" | "window"> = {
@@ -52,8 +53,12 @@ function harnessName(app: AppEntry): string {
 function conflictDetail(app: AppEntry): string {
   const appName = harnessName(app);
   switch (app.conflict) {
+    case "existing-provider":
+      return t("apps-pi-adopt-body");
     case "other-maximal-config":
       return t("apps-override-body", { appName });
+    case "invalid-config":
+      return t("apps-pi-invalid-config");
     case "foreign-base-url":
       return t("apps-conflict-base-url", { appName });
     case "foreign-api-key-helper":
@@ -94,6 +99,9 @@ function HarnessTypeIcon({ appId }: { appId: AppId }): JSX.Element {
 export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
   const [connectOpen, setConnectOpen] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [configDirectory, setConfigDirectory] = useState(
+    app.config_directory ?? "",
+  );
   const [restartWarnOpen, setRestartWarnOpen] = useState(false);
   const [disabling, setDisabling] = useState(false);
   // Claude Desktop reads its gateway profile at launch, so a change in
@@ -116,8 +124,14 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
   const comingSoon = app.kind === "coming-soon";
   const notInstalled = app.status === "not-installed";
   const hasConflict = !notInstalled && app.conflict !== null;
-  const needsConnection = notInstalled || hasConflict;
+  const needsSetup = Boolean(app.config_directory) && !app.enabled;
+  const needsConnection = notInstalled || hasConflict || needsSetup;
+  const canAdopt = app.conflict === "existing-provider";
   const canTransfer = app.conflict === "other-maximal-config";
+  const canRepairPiConfig =
+    app.id === "pi" && app.conflict === "invalid-config";
+  const canConfigure =
+    canTransfer || canAdopt || canRepairPiConfig || (needsSetup && !hasConflict);
   // Only Claude Desktop can switch away from a gateway it didn't set up
   // without changing it (the other profile stays saved for disable).
   const canTakeOver =
@@ -132,21 +146,24 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
   // switch instead of leaving focus on the page — or on the just-closed
   // dialog itself, where a backdrop press leaves it.
   useEffect(() => {
-    if (restartNotice !== null) {
+    if (connectOpen || restartNotice !== null) {
       restartDialogWasOpen.current = true;
       return;
     }
     if (!restartDialogWasOpen.current) return;
     restartDialogWasOpen.current = false;
-    const active = document.activeElement;
-    if (
-      active === null ||
-      active === document.body ||
-      (active instanceof HTMLDialogElement && !active.open)
-    ) {
-      rowRef.current?.querySelector<HTMLInputElement>(".switch input")?.focus();
-    }
-  }, [restartNotice]);
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (
+        active === null || active === document.documentElement ||
+        active === document.body ||
+        (active instanceof HTMLDialogElement && !active.open)
+      ) {
+        rowRef.current?.querySelector<HTMLInputElement>(".switch input")?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [connectOpen, restartNotice]);
 
   const handleToggle = (next: boolean): void => {
     if (!next && needsWindowsRestartWarning) {
@@ -166,20 +183,36 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
       await openOfficialInstructions(app);
       return;
     }
-    if (canTransfer || canTakeOver) {
-      // Each override was confirmed in its own dialog; a second step (a
-      // transfer that then meets another gateway, or the reverse) sends
-      // both, never more than the person agreed to while this was open.
+    if (canConfigure || canTakeOver) {
+      const sameDirectory =
+        !app.config_directory
+        || configDirectory.trim() === app.config_directory;
+      // Each ownership change was confirmed for one target. If the directory
+      // changes after a refusal, retain unrelated grants but require fresh Pi
+      // adoption or transfer consent for the new target.
+      const retainedGrants = { ...granted.current };
+      if (!sameDirectory) {
+        delete retainedGrants.adoptExisting;
+        delete retainedGrants.overrideOtherMaximal;
+      }
       granted.current = {
-        ...granted.current,
-        ...(canTransfer
+        ...retainedGrants,
+        ...(canTransfer && sameDirectory
           ? { overrideOtherMaximal: true }
-          : { overrideForeignGateway: true }),
+          : {}),
+        ...(canTakeOver ? { overrideForeignGateway: true } : {}),
+        ...(canAdopt && sameDirectory ? { adoptExisting: true } : {}),
+        ...(app.config_directory
+          ? { configDirectory: configDirectory.trim() }
+          : {}),
       };
       setConnecting(true);
       setConnectProblem(null);
       const result = await onToggle(true, granted.current);
       setConnecting(false);
+      if (result.ok && !result.applied && result.configDirectory) {
+        setConfigDirectory(result.configDirectory);
+      }
       if (result.ok && result.applied) {
         setConnectOpen(false);
         setRestartNotice(desktopRestartChange(app.id, true, result));
@@ -192,7 +225,7 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
           ? { tone: "notice", title: t("apps-override-refused") }
           : {
               tone: "error",
-              title: t("apps-override-failed", { appName: displayName }),
+              title: t("apps-connect-failed", { appName: displayName }),
               detail: result.error,
             },
       );
@@ -203,6 +236,7 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
 
   const openConnect = (): void => {
     granted.current = {};
+    setConfigDirectory(app.config_directory ?? "");
     setConnectProblem(null);
     setConnectOpen(true);
   };
@@ -225,10 +259,12 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
       ? t("apps-override-body", { appName: displayName })
       : canTakeOver
         ? t("apps-takeover-body", { appName: displayName })
-        : conflictDetail(app);
+        : hasConflict
+          ? conflictDetail(app)
+          : t("apps-pi-setup-body");
   const connectConfirmLabel = notInstalled
     ? t("apps-download-confirm")
-    : canTransfer
+    : canConfigure
       ? t("apps-connect")
       : t("common-close");
   const connectDialogBody = (
@@ -239,6 +275,34 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
         </Callout>
       )}
       <p>{connectBody}</p>
+      {canConfigure && app.config_directory && (
+        <details>
+          <summary>{t("connectors-config-advanced")}</summary>
+          <div className="form">
+            <div className="form__label">
+              <label htmlFor={`${app.id}-config-directory`}>
+                {t("apps-config-directory")}
+              </label>
+            </div>
+            <input
+              id={`${app.id}-config-directory`}
+              className="input"
+              value={configDirectory}
+              onChange={(event) => setConfigDirectory(event.target.value)}
+              disabled={connecting}
+              spellCheck={false}
+              autoComplete="off"
+              aria-describedby={`${app.id}-config-directory-hint`}
+            />
+            <p
+              id={`${app.id}-config-directory-hint`}
+              className="form__hint"
+            >
+              {t("apps-config-directory-hint")}
+            </p>
+          </div>
+        </details>
+      )}
     </>
   );
 
@@ -314,7 +378,7 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
             title={connectTitle}
             body={connectDialogBody}
             confirmLabel={connectConfirmLabel}
-            cancelLabel={hasConflict && !canTransfer ? null : t("apps-cancel")}
+            cancelLabel={hasConflict && !canConfigure ? null : t("apps-cancel")}
             busy={connecting}
             onConfirm={confirmConnect}
             onCancel={() => setConnectOpen(false)}

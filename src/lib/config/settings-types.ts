@@ -448,6 +448,8 @@ export const AppEntry = z.object({
   status: z.enum(["ready", "not-installed", "coming-soon"]),
   installs: z.array(AppInstall),
   install: AppInstallHint.nullable(),
+  /** Pi agent directory currently selected by this profile. */
+  config_directory: z.string().optional(),
   /** Non-null when enabling was refused because the app's config already
    *  has a setting we don't own (e.g. a user-set ANTHROPIC_BASE_URL or
    *  apiKeyHelper). The UI surfaces this so the user knows why the toggle
@@ -455,10 +457,12 @@ export const AppEntry = z.object({
   conflict: z
     .enum([
       "foreign-base-url",
+      "existing-provider",
       "foreign-api-key-helper",
       "foreign-gateway-profile",
       "unreadable-profile",
       "other-maximal-config",
+      "invalid-config",
       "cleanup-required",
     ])
     .nullable(),
@@ -470,9 +474,19 @@ export const AppsListResponse = z.object({
 })
 export type AppsListResponse = z.infer<typeof AppsListResponse>
 
-export const CodexToggleRequest = z.object({
-  enabled: z.boolean(),
-  overrideOtherMaximal: z.boolean().optional(),
+export const AppToggleRequest = z
+  .object({
+    enabled: z.boolean(),
+    overrideOtherMaximal: z.boolean().optional(),
+    /** Claude Desktop only: explicitly switch away from another gateway. */
+    overrideForeignGateway: z.boolean().optional(),
+    adoptExisting: z.boolean().optional(),
+    configDirectory: z.string().trim().min(1).max(4096).optional(),
+  })
+  .strict()
+export const CodexToggleRequest = AppToggleRequest.pick({
+  enabled: true,
+  overrideOtherMaximal: true,
 })
 export type CodexToggleRequest = z.infer<typeof CodexToggleRequest>
 
