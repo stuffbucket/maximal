@@ -22,6 +22,10 @@ import {
   compactTextOnlyGuard,
   type CompactType,
 } from "~/lib/models/compact"
+import { nearestSupportedEffort } from "~/lib/models/reasoning-effort"
+
+/** The effort levels Anthropic's `output_config.effort` takes. */
+const MESSAGES_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
 
 export const TOOL_REFERENCE_TURN_BOUNDARY = "Tool loaded."
 
@@ -687,16 +691,19 @@ const applyAdaptiveThinking = (
   if (payload.model === "claude-opus-4.7") {
     payload.thinking.display = "summarized"
   }
-  let effort = getReasoningEffortForModel(payload.model)
+  // The client's effort wins; the per-model config is the default. Either
+  // way, send the nearest level the model supports.
+  let effort =
+    payload.output_config?.effort ?? getReasoningEffortForModel(payload.model)
   if (effort === "none" || effort === "minimal") {
     effort = "low"
   }
-  const reasoningEffort = selectedModel.capabilities.supports.reasoning_effort
-  if (reasoningEffort && !reasoningEffort.includes(effort)) {
-    effort = reasoningEffort.at(-1) as "low" | "medium" | "high"
-  }
   payload.output_config = {
-    effort: effort,
+    effort: nearestSupportedEffort(
+      effort,
+      selectedModel.capabilities.supports.reasoning_effort,
+      MESSAGES_EFFORTS,
+    ),
   }
 }
 
