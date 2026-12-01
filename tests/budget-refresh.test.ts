@@ -4,7 +4,15 @@
  * startup. Pinned by mutation testing (`bun run mutate`).
  */
 
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test"
 import consola from "consola"
 import { Hono } from "hono"
 
@@ -316,6 +324,7 @@ describe("POST /settings/api/budget/providers/:provider/refresh", () => {
 
   afterEach(() => {
     writeConfig({})
+    setSystemTime()
   })
 
   test("records the allowance and returns the new status", async () => {
@@ -345,6 +354,8 @@ describe("POST /settings/api/budget/providers/:provider/refresh", () => {
   })
 
   test("a rule that follows the window starts following it at once", async () => {
+    // The window's reset must still be ahead, or the rule falls back.
+    setSystemTime(new Date(OBSERVED))
     writeConfig({
       budget: {
         limits: [
