@@ -4,6 +4,8 @@ import type {
 } from "~/lib/config/config"
 import type { Model } from "~/services/copilot/get-models"
 
+import type { Modelfile } from "./modelfiles"
+
 import { resolveClaudeAutoModels } from "./claude-auto-models"
 import { type ModelMappingResult, resolveModelMapping } from "./model-mapping"
 import { normalizeSdkModelId } from "./models"
@@ -13,6 +15,7 @@ interface ResolveAnthropicModelAliasOptions {
   rules: ReadonlyArray<ModelMappingRule>
   config: AnthropicMessagesConfig
   models: ReadonlyArray<Model>
+  modelfiles?: ReadonlyMap<string, Modelfile>
 }
 
 function configuredTierIds(config: AnthropicMessagesConfig): {
@@ -37,8 +40,9 @@ function tierForModel(model: string): "fast" | "capable" | undefined {
 }
 
 /**
- * Resolve mappings owned by the root Anthropic Messages ingress. Advanced
- * `modelMappings` rules win first. Otherwise any normalized Haiku or Sonnet
+ * Resolve mappings owned by the root Anthropic Messages ingress. A
+ * Modelfile name wins first and is never tier-resolved. Advanced
+ * `modelMappings` rules come next. Otherwise any normalized Haiku or Sonnet
  * identifier uses the configured tier target, regardless of which client sent
  * it. The classifier selection is deliberately not an inbound alias: it tells
  * Claude Code which identifier to send for a client-side permission decision.
@@ -48,12 +52,14 @@ export function resolveAnthropicModelAlias({
   rules,
   config,
   models,
+  modelfiles,
 }: ResolveAnthropicModelAliasOptions): ModelMappingResult {
   const mapping = resolveModelMapping({
     requestedModel,
     rules,
     models,
     endpoint: null,
+    ...(modelfiles ? { modelfiles } : {}),
   })
   if (mapping.status !== "unmatched") return mapping
 

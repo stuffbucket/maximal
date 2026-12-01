@@ -1,8 +1,11 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
+import consola from "consola"
 
 import type { ModelMappingRule } from "~/lib/config/config"
+import type { Modelfile } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 
+import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases"
 import {
   modelMappingErrorBody,
   resolveModelMapping,
@@ -287,4 +290,231 @@ describe("resolveModelMapping target types", () => {
       ).toMatchObject({ status: "invalid-target", reason: "not-chat" })
     },
   )
+})
+
+function modelfile(name: string, from: string): Modelfile {
+  return { name, from, file: `${name}.Modelfile` }
+}
+
+/** Capture `consola.warn` without printing; the preload restores it. */
+function quietWarn() {
+  const silent = Object.assign(() => {}, { raw: () => {} })
+  return spyOn(consola, "warn").mockImplementation(silent)
+}
+
+function registry(...entries: Array<Modelfile>): Map<string, Modelfile> {
+  return new Map(entries.map((entry) => [entry.name, entry]))
+}
+
+describe("resolveModelMapping with Modelfiles", () => {
+  const catalog = [
+    ...models,
+    makeModel("claude-opus-5.5"),
+    makeModel("claude-haiku-5.5"),
+  ]
+
+  it("resolves a Modelfile name to its FROM model", () => {
+    const entry = modelfile("opus-high", "claude-opus-5.5")
+    expect(
+      resolveModelMapping({
+        requestedModel: "opus-high",
+        rules: [],
+        models: catalog,
+        endpoint: "/responses",
+        modelfiles: registry(entry),
+      }),
+    ).toEqual({
+      status: "resolved",
+      requestedModel: "opus-high",
+      resolvedModel: "claude-opus-5.5",
+      model: catalog[2],
+      modelfile: entry,
+    })
+  })
+
+  it("wins over a modelMappings rule for the same name", () => {
+    const result = resolveModelMapping({
+      requestedModel: "opus-high",
+      rules: [rule("exact", "opus-high", "gpt-5.6-luna")],
+      models: catalog,
+      endpoint: "/responses",
+      modelfiles: registry(modelfile("opus-high", "claude-opus-5.5")),
+    })
+    expect(result).toMatchObject({
+      status: "resolved",
+      resolvedModel: "claude-opus-5.5",
+    })
+    expect(result).toHaveProperty("modelfile.name", "opus-high")
+  })
+
+  it("ignores a Modelfile named like a real model and warns once", () => {
+    const warn = quietWarn()
+    const options = {
+      requestedModel: "claude-opus-5.5",
+      rules: [],
+      models: catalog,
+      endpoint: "/responses",
+      modelfiles: registry(modelfile("claude-opus-5.5", "gpt-6-sol")),
+    }
+    const first = resolveModelMapping(options)
+    const second = resolveModelMapping(options)
+
+    expect(first).toEqual({
+      status: "unmatched",
+      requestedModel: "claude-opus-5.5",
+      resolvedModel: "claude-opus-5.5",
+    })
+    expect(second).toEqual(first)
+    expect(first).not.toHaveProperty("modelfile")
+    expect(warn).toHaveBeenCalledTimes(1)
+    const message = String(warn.mock.calls[0]?.[0])
+    expect(message).toContain("claude-opus-5.5.Modelfile")
+    expect(message).toContain("ignored")
+    expect(message).toContain("real model")
+  })
+
+  it("lets a modelMappings rule apply to a shadowing Modelfile name", () => {
+    quietWarn()
+    expect(
+      resolveModelMapping({
+        requestedModel: "gpt-6-astra",
+        rules: [rule("exact", "gpt-6-astra", "gpt-5.6-luna")],
+        models: catalog,
+        endpoint: "/responses",
+        modelfiles: registry(modelfile("gpt-6-astra", "claude-opus-5.5")),
+      }),
+    ).toMatchObject({ status: "resolved", resolvedModel: "gpt-5.6-luna" })
+  })
+
+  it("reports a FROM missing from the catalog", () => {
+    const entry = modelfile("ghost", "no-such-model")
+    expect(
+      resolveModelMapping({
+        requestedModel: "ghost",
+        rules: [],
+        models: catalog,
+        endpoint: "/responses",
+        modelfiles: registry(entry),
+      }),
+    ).toEqual({
+      status: "invalid-target",
+      reason: "missing",
+      requestedModel: "ghost",
+      resolvedModel: "no-such-model",
+      modelfile: entry,
+    })
+  })
+
+  it("rejects a FROM that is not a chat model", () => {
+    const entry = modelfile("embedder", "text-embed")
+    expect(
+      resolveModelMapping({
+        requestedModel: "embedder",
+        rules: [],
+        models: [
+          ...catalog,
+          makeModel("text-embed", { type: "embeddings", enabled: false }),
+        ],
+        endpoint: "/responses",
+        modelfiles: registry(entry),
+      }),
+    ).toMatchObject({
+      status: "invalid-target",
+      reason: "not-chat",
+      modelfile: entry,
+    })
+  })
+
+  it("rejects a FROM without the route's endpoint", () => {
+    const entry = modelfile("chatty", "chat-only")
+    expect(
+      resolveModelMapping({
+        requestedModel: "chatty",
+        rules: [],
+        models: [
+          ...catalog,
+          makeModel("chat-only", { endpoints: ["/chat/completions"] }),
+        ],
+        endpoint: "/responses",
+        modelfiles: registry(entry),
+      }),
+    ).toMatchObject({
+      status: "invalid-target",
+      reason: "unsupported-endpoint",
+      modelfile: entry,
+    })
+  })
+
+  it("leaves names with no Modelfile to the rules", () => {
+    expect(
+      resolveModelMapping({
+        requestedModel: "other",
+        rules: [rule("exact", "other", "gpt-5.6-luna")],
+        models: catalog,
+        endpoint: "/responses",
+        modelfiles: registry(modelfile("opus-high", "claude-opus-5.5")),
+      }),
+    ).toEqual({
+      status: "resolved",
+      requestedModel: "other",
+      resolvedModel: "gpt-5.6-luna",
+      model: models[0],
+    })
+  })
+})
+
+describe("resolveAnthropicModelAlias with Modelfiles", () => {
+  const catalog = [
+    makeModel("claude-haiku-5.5"),
+    makeModel("claude-haiku-4.5"),
+    makeModel("claude-opus-5.5"),
+  ]
+
+  it("resolves a Modelfile before tier resolution", () => {
+    const entry = modelfile("haiku-fast", "claude-haiku-5.5")
+    const result = resolveAnthropicModelAlias({
+      requestedModel: "haiku-fast",
+      rules: [],
+      config: { haikuModel: "claude-haiku-4.5" },
+      models: catalog,
+      modelfiles: registry(entry),
+    })
+    expect(result).toMatchObject({
+      status: "resolved",
+      resolvedModel: "claude-haiku-5.5",
+      modelfile: entry,
+    })
+  })
+
+  it("returns an invalid Modelfile target without falling back to a tier", () => {
+    const entry = modelfile("haiku-gone", "claude-haiku-9")
+    expect(
+      resolveAnthropicModelAlias({
+        requestedModel: "haiku-gone",
+        rules: [],
+        config: { haikuModel: "claude-haiku-4.5" },
+        models: catalog,
+        modelfiles: registry(entry),
+      }),
+    ).toMatchObject({
+      status: "invalid-target",
+      reason: "missing",
+      modelfile: entry,
+    })
+  })
+
+  it("still tier-resolves a normal Haiku id when Modelfiles exist", () => {
+    const result = resolveAnthropicModelAlias({
+      requestedModel: "claude-haiku-4-5-20251001",
+      rules: [],
+      config: { haikuModel: "claude-haiku-5.5" },
+      models: catalog,
+      modelfiles: registry(modelfile("haiku-fast", "claude-haiku-5.5")),
+    })
+    expect(result).toMatchObject({
+      status: "resolved",
+      resolvedModel: "claude-haiku-5.5",
+    })
+    expect(result).not.toHaveProperty("modelfile")
+  })
 })

@@ -1,5 +1,9 @@
+import consola from "consola"
+
 import type { ModelMappingRule } from "~/lib/config/config"
 import type { Model } from "~/services/copilot/get-models"
+
+import type { Modelfile } from "./modelfiles"
 
 export type InvalidModelMappingReason =
   | "missing"
@@ -24,12 +28,14 @@ export type ModelMappingResult =
       requestedModel: string
       resolvedModel: string
       model: Model
+      modelfile?: Modelfile
     }
   | {
       status: "invalid-target"
       reason: InvalidModelMappingReason
       requestedModel: string
       resolvedModel: string
+      modelfile?: Modelfile
     }
 
 function globToRegExp(pattern: string): RegExp {
@@ -79,6 +85,34 @@ export interface ResolveModelMappingOptions {
   rules: ReadonlyArray<ModelMappingRule>
   models: ReadonlyArray<Model>
   endpoint: string | null
+  /** Modelfile aliases by name. They are checked before `rules`. */
+  modelfiles?: ReadonlyMap<string, Modelfile>
+}
+
+const warnedShadowedModelfiles = new Set<string>()
+
+/**
+ * The Modelfile that answers `requestedModel`, if any. A Modelfile never
+ * shadows a real model: when the live catalog has that id, the Modelfile is
+ * ignored, with one warning per name for the life of the process.
+ */
+function activeModelfile(
+  requestedModel: string,
+  models: ReadonlyArray<Model>,
+  modelfiles: ReadonlyMap<string, Modelfile> | undefined,
+): Modelfile | undefined {
+  const modelfile = modelfiles?.get(requestedModel)
+  if (!modelfile) return undefined
+  if (!models.some((candidate) => candidate.id === requestedModel)) {
+    return modelfile
+  }
+  if (!warnedShadowedModelfiles.has(requestedModel)) {
+    warnedShadowedModelfiles.add(requestedModel)
+    consola.warn(
+      `Modelfile ${modelfile.file} is ignored because a real model has the id "${requestedModel}".`,
+    )
+  }
+  return undefined
 }
 
 export function resolveModelMapping({
@@ -86,8 +120,18 @@ export function resolveModelMapping({
   rules,
   models,
   endpoint,
+  modelfiles,
 }: ResolveModelMappingOptions): ModelMappingResult {
-  const rule = rules.find((candidate) => matches(requestedModel, candidate))
+  const modelfile = activeModelfile(requestedModel, models, modelfiles)
+  // A Modelfile takes the same path as an exact rule on its name, so it gets
+  // the same target checks.
+  const rule =
+    modelfile ?
+      {
+        match: { type: "exact", value: requestedModel },
+        target: modelfile.from,
+      }
+    : rules.find((candidate) => matches(requestedModel, candidate))
   if (!rule) {
     return {
       status: "unmatched",
@@ -95,6 +139,7 @@ export function resolveModelMapping({
       resolvedModel: requestedModel,
     }
   }
+  const attached = modelfile ? { modelfile } : {}
 
   const model = models.find((candidate) => candidate.id === rule.target)
   if (!model) {
@@ -103,6 +148,7 @@ export function resolveModelMapping({
       reason: "missing",
       requestedModel,
       resolvedModel: rule.target,
+      ...attached,
     }
   }
   // Picker visibility doesn't matter: the catalog only holds hidden chat
@@ -118,6 +164,7 @@ export function resolveModelMapping({
       reason: "not-chat",
       requestedModel,
       resolvedModel: rule.target,
+      ...attached,
     }
   }
   if (endpoint && !model.supported_endpoints?.includes(endpoint)) {
@@ -126,6 +173,7 @@ export function resolveModelMapping({
       reason: "unsupported-endpoint",
       requestedModel,
       resolvedModel: rule.target,
+      ...attached,
     }
   }
 
@@ -134,5 +182,6 @@ export function resolveModelMapping({
     requestedModel,
     resolvedModel: model.id,
     model,
+    ...attached,
   }
 }
