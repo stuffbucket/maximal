@@ -10,7 +10,7 @@ import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/
 
 // Pins how /v1/messages chooses reasoning effort. The client's
 // `output_config.effort` wins; without one, the per-model config is the
-// default ("high" when unset). Either way the value becomes the level nearest
+// default ("medium" when unset). Either way the value becomes the level nearest
 // to it that the model supports (the lower one on a tie). Native Messages also
 // raises none/minimal to low, which Anthropic's effort does not take.
 
@@ -134,14 +134,14 @@ describe("/v1/messages native effort", () => {
   // the config default, translated.
   describe("native Messages, no client effort: config default", () => {
     const rows: Array<[ConfigEffort | undefined, Supported, string]> = [
-      [undefined, undefined, "high"],
+      [undefined, undefined, "medium"],
       ["none", undefined, "low"],
       ["minimal", undefined, "low"],
       ["low", undefined, "low"],
       ["medium", undefined, "medium"],
       ["high", undefined, "high"],
       ["xhigh", undefined, "xhigh"],
-      [undefined, LMH, "high"],
+      [undefined, LMH, "medium"],
       ["none", LMH, "low"],
       ["minimal", LMH, "low"],
       ["low", LMH, "low"],
@@ -155,7 +155,7 @@ describe("/v1/messages native effort", () => {
       ["medium", LM, "medium"],
       ["high", LM, "medium"],
       ["xhigh", LM, "medium"],
-      [undefined, MH, "high"],
+      [undefined, MH, "medium"],
       ["none", MH, "medium"],
       ["low", MH, "medium"],
       ["xhigh", MH, "high"],
@@ -308,7 +308,7 @@ describe("/v1/messages effort translated to Responses", () => {
         config: undefined,
         client: undefined,
         catalog: undefined,
-        sent: "high",
+        sent: "medium",
       },
       { config: "none", client: undefined, catalog: undefined, sent: "none" },
       {
@@ -330,7 +330,7 @@ describe("/v1/messages effort translated to Responses", () => {
       { config: "none", client: "high", catalog: undefined, sent: "high" },
       { config: "none", client: "xhigh", catalog: undefined, sent: "xhigh" },
       { config: "none", client: "max", catalog: undefined, sent: "max" },
-      { config: undefined, client: undefined, catalog: LMH, sent: "high" },
+      { config: undefined, client: undefined, catalog: LMH, sent: "medium" },
       { config: "none", client: undefined, catalog: LMH, sent: "low" },
       { config: "xhigh", client: undefined, catalog: LMH, sent: "high" },
       { config: "none", client: "max", catalog: LMH, sent: "high" },

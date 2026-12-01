@@ -405,7 +405,7 @@ export function getReasoningEffortForModel(
   return (
     config.modelReasoningEfforts?.[model]
     ?? defaultConfig.modelReasoningEfforts?.[model]
-    ?? "high"
+    ?? "medium"
   )
 }
 
