@@ -78,11 +78,10 @@ describe("prepareMessagesApiPayload — reasoning-effort normalization", () => {
     expect(payload.output_config).toEqual({ effort: "low" })
   })
 
-  // 2. Supported-tier clamp: a resolved effort of "high" that is NOT in the
-  //    model's advertised reasoning_effort set is clamped to the last element.
-  //    Kills the `!`-removal, the whole-condition → false, and the empty-body
-  //    mutants on the clamp line.
-  test("clamps an unsupported effort to the last supported tier", () => {
+  // 2. Supported-tier translation: a resolved effort of "high" that is NOT in
+  //    the model's advertised reasoning_effort set becomes the nearest level
+  //    it lists.
+  test("lowers an unsupported effort to the nearest supported level", () => {
     const payload: AnthropicMessagesPayload = {
       model: "test-effort-high",
       max_tokens: 64,
@@ -91,7 +90,7 @@ describe("prepareMessagesApiPayload — reasoning-effort normalization", () => {
 
     prepareMessagesApiPayload(payload, adaptiveModel(["low", "medium"]))
 
-    // "high" ∉ ["low","medium"] → clamp to reasoningEffort.at(-1) === "medium".
+    // "high" ∉ ["low","medium"] → the nearest listed level, "medium".
     expect(payload.output_config).toEqual({ effort: "medium" })
   })
 

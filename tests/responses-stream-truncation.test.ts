@@ -31,7 +31,7 @@ beforeEach(() => {
     object: "list",
     data: [
       {
-        capabilities: { limits: { max_prompt_tokens: 128000 } },
+        capabilities: { limits: { max_prompt_tokens: 128000 }, supports: {} },
         id: "gpt-test",
         supported_endpoints: ["/responses"],
       },

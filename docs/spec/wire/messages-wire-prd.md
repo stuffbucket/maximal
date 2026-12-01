@@ -183,7 +183,11 @@ translation**, only preprocessing:
   4. `applyAdaptiveThinking` — add `thinking: {type: "adaptive", display?}` +
      `output_config: {effort}` when the model supports it. Runs LAST: it reads
      the client's original thinking intent (`display` / `type: "disabled"`)
-     before overwriting `payload.thinking` — the #210 ordering contract.
+     before overwriting `payload.thinking` — the #210 ordering contract. The
+     effort is the client's `output_config.effort`, else the model's
+     `modelReasoningEfforts` entry (default `high`); `none`/`minimal` become
+     `low`, then `nearestSupportedEffort()` picks the nearest level the
+     model's `supports.reasoning_effort` lists (the lower one on a tie).
 - **Non-streaming:** upstream JSON returned as-is; usage recorded via
   `normalizeAnthropicUsage()`.
 - **Streaming:** upstream SSE event/data pairs are **forwarded
@@ -205,7 +209,9 @@ instructions`, `messages → input[]` (`tool_use` → `function_call`,
 `tool_result` → `function_call_output`, signed `thinking` →
 `reasoning`/`compaction` items, with `phase` resolution), `tools → {type:
 "function", …, strict:false}`, `max_tokens → max_output_tokens` (≥12800),
-`reasoning: {effort, summary:"detailed"}`, `include:
+`reasoning: {effort, summary:"detailed"}` (effort: the client's
+`output_config.effort`, else `modelReasoningEfforts`, default `high`, then the
+nearest level the catalog lists for the model), `include:
 ["reasoning.encrypted_content"]`. Response mapping inverts this back into
 Anthropic `content[]` blocks.
 

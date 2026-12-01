@@ -19,7 +19,9 @@ import {
   type AnthropicUserContentBlock,
   type AnthropicUserMessage,
 } from "~/lib/models/anthropic-types"
+import { nearestSupportedEffort } from "~/lib/models/reasoning-effort"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
+import { state } from "~/lib/runtime-state/state"
 import {
   type ResponsesPayload,
   type ResponseInputCompaction,
@@ -54,6 +56,32 @@ const COMPACTION_SIGNATURE_PREFIX = "cm1#"
 const COMPACTION_SIGNATURE_SEPARATOR = "@"
 
 export const THINKING_TEXT = "Thinking..."
+
+/** The effort levels Responses' `reasoning.effort` takes. */
+const RESPONSES_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const
+
+/** The client's effort, else the per-model config; the nearest level the
+ *  catalog lists for the model. */
+function responsesEffort(payload: AnthropicMessagesPayload) {
+  const wanted =
+    payload.output_config?.effort ?? getReasoningEffortForModel(payload.model)
+  const model = state.models?.data.find(
+    (candidate) => candidate.id === payload.model,
+  )
+  return nearestSupportedEffort(
+    wanted,
+    model?.capabilities.supports.reasoning_effort,
+    RESPONSES_EFFORTS,
+  )
+}
 
 export const translateAnthropicMessagesToResponsesPayload = (
   payload: AnthropicMessagesPayload,
@@ -91,7 +119,7 @@ export const translateAnthropicMessagesToResponsesPayload = (
     store: false,
     parallel_tool_calls: true,
     reasoning: {
-      effort: getReasoningEffortForModel(payload.model),
+      effort: responsesEffort(payload),
       summary: "detailed",
     },
     include: ["reasoning.encrypted_content"],
