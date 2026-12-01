@@ -1,3 +1,9 @@
+import consola from "consola"
+import fs from "node:fs"
+import path from "node:path"
+
+import { PATHS } from "~/lib/platform/paths"
+
 export type ModelfileEffort =
   | "none"
   | "minimal"
@@ -124,4 +130,104 @@ export function parseModelfile(file: string, text: string): ParseResult {
       file,
     },
   }
+}
+
+export interface ModelfileRegistry {
+  current(): ReadonlyMap<string, Modelfile>
+}
+
+interface CacheEntry {
+  mtimeMs: number
+  result: ParseResult
+}
+
+function describeFailure(
+  file: string,
+  failure: Extract<ParseResult, { ok: false }>,
+): string {
+  const where = failure.line === null ? "" : ` line ${failure.line}`
+  return `Modelfile ${file}${where}: ${failure.message}`
+}
+
+function listFiles(dir: string): Array<string> {
+  try {
+    return fs.readdirSync(dir).sort()
+  } catch {
+    return []
+  }
+}
+
+/** Reads and parses `file`; null when it vanished or can't be read. */
+function loadEntry(file: string, previous?: CacheEntry): CacheEntry | null {
+  try {
+    const { mtimeMs } = fs.statSync(file)
+    if (previous?.mtimeMs === mtimeMs) return previous
+    const result = parseModelfile(file, fs.readFileSync(file, "utf8"))
+    if (!result.ok) consola.warn(describeFailure(file, result))
+    return { mtimeMs, result }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A directory of Modelfiles, rescanned lazily: `current()` looks at the
+ * folder at most once per `minRescanMs` and reparses only files whose mtime
+ * changed. A broken file is skipped and warned about once per version.
+ */
+export function createModelfileRegistry(options: {
+  dir: string
+  minRescanMs?: number
+  now?: () => number
+}): ModelfileRegistry {
+  const { dir, minRescanMs = 1000, now = Date.now } = options
+  const cache = new Map<string, CacheEntry>()
+  let loaded: ReadonlyMap<string, Modelfile> = new Map()
+  let lastScan: number | undefined
+
+  function rescan(): ReadonlyMap<string, Modelfile> {
+    const seen = new Map<string, CacheEntry>()
+    const found = new Map<string, Modelfile>()
+    for (const entry of listFiles(dir)) {
+      if (modelfileName(entry) === null) continue
+      const file = path.join(dir, entry)
+      const next = loadEntry(file, cache.get(file))
+      if (next === null) continue
+      seen.set(file, next)
+      if (next.result.ok && !found.has(next.result.modelfile.name)) {
+        found.set(next.result.modelfile.name, next.result.modelfile)
+      }
+    }
+    cache.clear()
+    for (const [file, entry] of seen) cache.set(file, entry)
+    return found
+  }
+
+  return {
+    current() {
+      const at = now()
+      if (lastScan === undefined || at - lastScan >= minRescanMs) {
+        lastScan = at
+        loaded = rescan()
+      }
+      return loaded
+    },
+  }
+}
+
+let processRegistry: ModelfileRegistry | undefined
+
+/** The Modelfiles in `<app dir>/models`, as of the last rescan. */
+export function modelfiles(): ReadonlyMap<string, Modelfile> {
+  processRegistry ??= createModelfileRegistry({
+    dir: path.join(PATHS.APP_DIR, "models"),
+  })
+  return processRegistry.current()
+}
+
+/** Test seam: swap the process registry; `undefined` restores the default. */
+export function __setModelfileRegistryForTests(
+  registry: ModelfileRegistry | undefined,
+): void {
+  processRegistry = registry
 }
