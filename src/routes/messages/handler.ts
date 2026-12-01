@@ -15,7 +15,9 @@ import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases
 import { type AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import { modelfiles } from "~/lib/models/modelfiles"
 import { findEndpointModel } from "~/lib/models/models"
+import { toMessagesEffort } from "~/lib/models/reasoning-effort"
 import {
   createHandlerLogger,
   debugJson,
@@ -148,8 +150,10 @@ function resolveRequestId(
 }
 
 /**
- * Apply a configured model mapping, then pick the Copilot variant. Returns
- * the 400 to send when a mapping targets a model that isn't available.
+ * Apply a Modelfile or configured model mapping, then pick the Copilot
+ * variant. A Modelfile names its model outright, so it skips variant picking
+ * and replaces the client's effort with its own. Returns the 400 to send when
+ * a mapping targets a model that isn't available.
  */
 function applyModelMapping(
   c: Context,
@@ -161,9 +165,21 @@ function applyModelMapping(
     rules: config.modelMappings ?? [],
     config: anthropicMessagesConfig(config),
     models: state.models?.data ?? [],
+    modelfiles: modelfiles(),
   })
   if (mapping.status === "invalid-target") {
     return c.json(modelMappingErrorBody(mapping), 400)
+  }
+  if (mapping.status === "resolved" && mapping.modelfile) {
+    payload.model = mapping.resolvedModel
+    const { reasoningEffort } = mapping.modelfile
+    if (reasoningEffort) {
+      payload.output_config = {
+        ...payload.output_config,
+        effort: toMessagesEffort(reasoningEffort),
+      }
+    }
+    return null
   }
   payload.model = resolveCopilotVariant(c, payload, mapping.resolvedModel)
   return null

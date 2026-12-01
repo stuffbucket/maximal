@@ -19,7 +19,10 @@ import {
   type AnthropicUserContentBlock,
   type AnthropicUserMessage,
 } from "~/lib/models/anthropic-types"
-import { nearestSupportedEffort } from "~/lib/models/reasoning-effort"
+import {
+  nearestSupportedEffort,
+  RESPONSES_EFFORTS,
+} from "~/lib/models/reasoning-effort"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
 import { state } from "~/lib/runtime-state/state"
 import {
@@ -56,17 +59,6 @@ const COMPACTION_SIGNATURE_PREFIX = "cm1#"
 const COMPACTION_SIGNATURE_SEPARATOR = "@"
 
 export const THINKING_TEXT = "Thinking..."
-
-/** The effort levels Responses' `reasoning.effort` takes. */
-const RESPONSES_EFFORTS = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const
 
 /** The client's effort, else the per-model config; the nearest level the
  *  catalog lists for the model. */

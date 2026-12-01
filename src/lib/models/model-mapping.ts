@@ -72,9 +72,13 @@ function matches(modelId: string, rule: ModelMappingRule): boolean {
 export function modelMappingErrorBody(
   result: Extract<ModelMappingResult, { status: "invalid-target" }>,
 ): ModelMappingErrorBody {
+  const message =
+    result.modelfile ?
+      `Modelfile "${result.modelfile.name}" (${result.modelfile.file}) targets unavailable model "${result.resolvedModel}".`
+    : `Model mapping for "${result.requestedModel}" targets unavailable model "${result.resolvedModel}".`
   return {
     error: {
-      message: `Model mapping for "${result.requestedModel}" targets unavailable model "${result.resolvedModel}".`,
+      message,
       type: "invalid_request_error",
     },
   }

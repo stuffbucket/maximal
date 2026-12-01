@@ -1,3 +1,7 @@
+import type { Model } from "~/services/copilot/get-models"
+
+import type { Modelfile, ModelfileEffort } from "./modelfiles"
+
 /** Reasoning effort levels, lowest first. */
 const EFFORT_SCALE: ReadonlyArray<string> = [
   "none",
@@ -8,6 +12,34 @@ const EFFORT_SCALE: ReadonlyArray<string> = [
   "xhigh",
   "max",
 ]
+
+/** The effort levels Anthropic's `output_config.effort` takes. */
+export const MESSAGES_EFFORTS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const
+
+/** The effort levels Responses' `reasoning.effort` takes. */
+export const RESPONSES_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const
+
+/** A configured effort as `output_config.effort`, which has no `none` or
+ *  `minimal`: those become `low`. */
+export function toMessagesEffort(
+  effort: ModelfileEffort,
+): (typeof MESSAGES_EFFORTS)[number] {
+  return effort === "none" || effort === "minimal" ? "low" : effort
+}
 
 function rank(level: string): number {
   return EFFORT_SCALE.indexOf(level)
@@ -36,4 +68,25 @@ export function nearestSupportedEffort<T extends string>(
     }
   }
   return nearest ?? wanted
+}
+
+/** The Responses levels a Modelfile can name; `max` isn't one of them. */
+const MODELFILE_LEVELS = RESPONSES_EFFORTS.filter(
+  (level): level is ModelfileEffort => level !== "max",
+)
+
+/**
+ * The effort a Modelfile sets for a Responses or chat completions request, as
+ * the nearest level the model lists; undefined when it sets none.
+ */
+export function modelfileResponsesEffort(
+  modelfile: Modelfile | undefined,
+  model: Model | undefined,
+): ModelfileEffort | undefined {
+  if (!modelfile?.reasoningEffort) return undefined
+  return nearestSupportedEffort(
+    modelfile.reasoningEffort,
+    model?.capabilities.supports.reasoning_effort,
+    MODELFILE_LEVELS,
+  )
 }

@@ -10,9 +10,12 @@ import { setRequestUsage } from "~/lib/http/request-context"
 import { asRecord, readUsage } from "~/lib/http/untrusted-frame"
 import { reverseId } from "~/lib/models/anthropic-id-rewrite"
 import {
+  type ModelMappingResult,
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { modelfiles } from "~/lib/models/modelfiles"
+import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
 import {
   createHandlerLogger,
   debugJson,
@@ -51,21 +54,37 @@ function createUsageFinisher(
   )
 }
 
+function resolveChatModel(model: string): ModelMappingResult {
+  return resolveModelMapping({
+    requestedModel: model,
+    rules: getConfig().modelMappings ?? [],
+    models: state.models?.data ?? [],
+    endpoint: CHAT_COMPLETIONS_ENDPOINT,
+    modelfiles: modelfiles(),
+  })
+}
+
+/** A Modelfile's effort replaces the client's. */
+function applyModelfileEffort(
+  payload: ChatCompletionsPayload,
+  mapping: ModelMappingResult,
+): void {
+  if (mapping.status !== "resolved") return
+  const effort = modelfileResponsesEffort(mapping.modelfile, mapping.model)
+  if (effort) payload.reasoning_effort = effort
+}
+
 export async function handleCompletion(c: Context) {
   await checkRateLimit(state)
 
   let payload = await c.req.json<ChatCompletionsPayload>()
   payload.model = reverseId(payload.model)
-  const mapping = resolveModelMapping({
-    requestedModel: payload.model,
-    rules: getConfig().modelMappings ?? [],
-    models: state.models?.data ?? [],
-    endpoint: CHAT_COMPLETIONS_ENDPOINT,
-  })
+  const mapping = resolveChatModel(payload.model)
   if (mapping.status === "invalid-target") {
     return c.json(modelMappingErrorBody(mapping), 400)
   }
   payload.model = mapping.resolvedModel
+  applyModelfileEffort(payload, mapping)
   debugJsonTail(logger, "Request payload:", { value: payload, tailLength: 400 })
 
   const selectedModel = state.models?.data.find(

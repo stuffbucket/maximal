@@ -21,6 +21,8 @@ import {
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { modelfiles } from "~/lib/models/modelfiles"
+import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
 import {
   createHandlerLogger,
   debugJson,
@@ -114,6 +116,7 @@ export const handleResponses = async (c: Context) => {
     rules: getConfig().modelMappings ?? [],
     models: state.models?.data ?? [],
     endpoint: RESPONSES_ENDPOINT,
+    modelfiles: modelfiles(),
   })
   if (mapping.status === "invalid-target") {
     return c.json(modelMappingErrorBody(mapping), 400)
@@ -157,6 +160,14 @@ export const handleResponses = async (c: Context) => {
   const selectedModel = state.models?.data.find(
     (model) => model.id === payload.model,
   )
+  // A Modelfile's effort replaces the client's.
+  const modelfileEffort = modelfileResponsesEffort(
+    mapping.status === "resolved" ? mapping.modelfile : undefined,
+    selectedModel,
+  )
+  if (modelfileEffort) {
+    payload.reasoning = { ...payload.reasoning, effort: modelfileEffort }
+  }
   const supportsResponses =
     selectedModel?.supported_endpoints?.includes(RESPONSES_ENDPOINT) ?? false
 

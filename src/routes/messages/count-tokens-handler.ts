@@ -16,6 +16,7 @@ import {
   ANTHROPIC_API_VERSION,
 } from "~/lib/models/anthropic-types"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import { modelfiles } from "~/lib/models/modelfiles"
 import { getTokenCount } from "~/lib/models/tokenizer"
 import { state } from "~/lib/runtime-state/state"
 
@@ -102,6 +103,7 @@ export async function handleCountTokens(c: Context) {
       rules: config.modelMappings ?? [],
       config: anthropicMessagesConfig(config),
       models: state.models?.data ?? [],
+      modelfiles: modelfiles(),
     })
     if (mapping.status === "invalid-target") {
       return c.json(modelMappingErrorBody(mapping), 400)

@@ -4,6 +4,7 @@ import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 
 import { getConfig, writeConfig } from "~/lib/config/config"
 import { pickCopilotVariantId } from "~/lib/models/anthropic-id-rewrite"
+import { toMessagesEffort } from "~/lib/models/reasoning-effort"
 import { state } from "~/lib/runtime-state/state"
 import { prepareMessagesApiPayload } from "~/routes/messages/preprocess"
 import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
@@ -359,6 +360,70 @@ describe("/v1/messages effort translated to Responses", () => {
       },
     )
   })
+})
+
+// A Modelfile's effort replaces the client's and is set as `output_config`
+// before preprocessing, so the config default and the client never change it.
+// none/minimal become low; the result is then the nearest level the model
+// supports.
+describe("Modelfile effort", () => {
+  restoreAfterEach()
+
+  describe("toMessagesEffort", () => {
+    const rows: Array<[ConfigEffort, string]> = [
+      ["none", "low"],
+      ["minimal", "low"],
+      ["low", "low"],
+      ["medium", "medium"],
+      ["high", "high"],
+      ["xhigh", "xhigh"],
+    ]
+
+    test.each(rows)("%p becomes %p", (effort, expected) => {
+      expect(toMessagesEffort(effort)).toBe(expected as never)
+    })
+  })
+
+  const rows: Array<[ConfigEffort, Supported, string]> = [
+    ["none", undefined, "low"],
+    ["minimal", undefined, "low"],
+    ["low", undefined, "low"],
+    ["medium", undefined, "medium"],
+    ["high", undefined, "high"],
+    ["xhigh", undefined, "xhigh"],
+    ["none", LMH, "low"],
+    ["minimal", LMH, "low"],
+    ["low", LMH, "low"],
+    ["medium", LMH, "medium"],
+    ["high", LMH, "high"],
+    ["xhigh", LMH, "high"],
+    ["none", MH, "medium"],
+    ["minimal", MH, "medium"],
+    ["low", MH, "medium"],
+    ["medium", MH, "medium"],
+    ["high", MH, "high"],
+    ["xhigh", MH, "high"],
+  ]
+
+  test.each(rows)(
+    "Modelfile %p, supported %p sends %p for every client effort and config",
+    (modelfileEffort, supported, sentEffort) => {
+      const actual: Array<string> = []
+      const expected: Array<string> = []
+      for (const configEffort of CONFIG_EFFORTS) {
+        setConfigEffort(configEffort)
+        for (const client of CLIENT_EFFORTS) {
+          const payload = request(client)
+          payload.output_config = { effort: toMessagesEffort(modelfileEffort) }
+          prepareMessagesApiPayload(payload, adaptiveModel(supported))
+          const label = `config ${configEffort ?? "-"} / client ${client ?? "-"}`
+          actual.push(`${label}: ${JSON.stringify(payload.output_config)}`)
+          expected.push(`${label}: ${JSON.stringify({ effort: sentEffort })}`)
+        }
+      }
+      expect(actual).toEqual(expected)
+    },
+  )
 })
 
 // Before the payload is built, the client's effort can switch a Claude model
