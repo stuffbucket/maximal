@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.6.1-rc.1](https://github.com/stuffbucket/maximal/compare/v0.6.0-rc.1...v0.6.1-rc.1) (2026-12-01)
+
+
+### Features
+
+* **figjam:** dev profiles, port walking, attention dialog and connector activity ([db5d9e5](https://github.com/stuffbucket/maximal/commit/db5d9e5f7315c6f86a604d89284123d7e94ef1bc))
+* **figjam:** relay the panel through Maximal's origin on the relay key ([bdc8794](https://github.com/stuffbucket/maximal/commit/bdc87945b643c6ed78fddf3df2f98f34ae5099f9))
+* **pi:** add a table model picker with names and prices ([8a4ddff](https://github.com/stuffbucket/maximal/commit/8a4ddffc8fe8649102cd0782671644fe4519dc74))
+* **pi:** add managed Pi integration ([153678d](https://github.com/stuffbucket/maximal/commit/153678d64a6823af7ffd3a2c5a181712e08863a9))
+* **pi:** add reversible profile-owned provider provisioning ([8d45bbe](https://github.com/stuffbucket/maximal/commit/8d45bbef7e2f32229d0e6b1b29e3cd4f9df6638c))
+* **pi:** add Settings onboarding through registry-driven app toggles ([40e2ee4](https://github.com/stuffbucket/maximal/commit/40e2ee434bd7a2586988340d4e552638b0b64046))
+* **pi:** sync Copilot catalog and pricing into existing configuration ([4a70fa4](https://github.com/stuffbucket/maximal/commit/4a70fa402033737b8f4e98dd53d32636fa17e5f3))
+* **pi:** wire installation discovery and managed catalog lifecycle ([cc1f41d](https://github.com/stuffbucket/maximal/commit/cc1f41de44212ddd5735e472d81b627c8820e3f6))
+
+
+### Bug Fixes
+
+* **auth:** pick up a sign-in written by maximal auth in a running sidecar ([03b4ce5](https://github.com/stuffbucket/maximal/commit/03b4ce5727bc2ca77b4394b3f82758e65249d740))
+* **auth:** point revoked-token messages at Maximal's own sign-in ([a103d8a](https://github.com/stuffbucket/maximal/commit/a103d8a1a5a42afbf4e4b4f67a7ecad56b9a11e6))
+* **connector-kit:** await upstream pool disposal ([#691](https://github.com/stuffbucket/maximal/issues/691)) ([95eb370](https://github.com/stuffbucket/maximal/commit/95eb370d348a57733a7e0b84d0c5a034e4631dc9))
+* **dashboard:** refresh quotas on auth changes and polish previews ([2a6e232](https://github.com/stuffbucket/maximal/commit/2a6e2329cf0f589e633394a01c2afc807daf18e7))
+* log Copilot inference socket closures ([d0676b0](https://github.com/stuffbucket/maximal/commit/d0676b0e49df2a4ff5789374b192cd85b45701ed))
+* **messages:** default reasoning effort to medium ([5f7e358](https://github.com/stuffbucket/maximal/commit/5f7e3582b4b4f64a649111d765e84d46518783c2))
+* **messages:** honor the client's reasoning effort ([d00cc65](https://github.com/stuffbucket/maximal/commit/d00cc657e3ac09f4d0dd016a3a4ffa3496531552))
+* **messages:** honor the client's reasoning effort ([1fa8bfb](https://github.com/stuffbucket/maximal/commit/1fa8bfbaf070755c432ef213f0828d6006193fa7))
+* **pi:** align integration with current toolchain ([53712e4](https://github.com/stuffbucket/maximal/commit/53712e45ececd2fb98a9d141940b662ce1d4d2e3))
+* **pi:** bind catalog subscribers to lifecycle targets ([64bf03c](https://github.com/stuffbucket/maximal/commit/64bf03cf47375feba57bf4accf5c9539b8da9053))
+* **pi:** bind discovery reads to validated files ([1655919](https://github.com/stuffbucket/maximal/commit/1655919719fef2ba09fc1c601cd9ee32d64100f2))
+* **pi:** harden discovery and recovery ([dc79f40](https://github.com/stuffbucket/maximal/commit/dc79f40880a1755a44e0fb970c7ddc415874faaf))
+* **pi:** preserve ownership and external edits across model refreshes ([c84d167](https://github.com/stuffbucket/maximal/commit/c84d1677025febeba0ddb3b2fdd7c9d0eb0a351d))
+* **sessions:** scope connector activity to the plugin gateway that ran it ([596be6e](https://github.com/stuffbucket/maximal/commit/596be6ee310386998bea245cef9a2ed59e55536b))
+
 ## [0.6.0-rc.1](https://github.com/stuffbucket/maximal/compare/v0.5.2...v0.6.0-rc.1) (2026-11-18)
 
 
