@@ -47,6 +47,10 @@ const OPUS = model("claude-opus-5.5", ["/v1/messages"], {
   max_prompt_tokens: 200_000,
   max_output_tokens: 32_000,
 })
+const OPUS_XHIGH = model("claude-opus-5.5-xhigh", ["/v1/messages"], {
+  max_prompt_tokens: 150_000,
+  max_output_tokens: 16_000,
+})
 const GPT = model("gpt-test", ["/responses", "/chat/completions"], {
   max_prompt_tokens: 272_000,
   max_output_tokens: 64_000,
@@ -218,5 +222,39 @@ describe("alias in the model lists", () => {
   test("the base list keeps its entries ahead of the aliases", async () => {
     const ids = (await list("/v1/models")).map((m) => m.id)
     expect(ids.slice(-2)).toEqual(["chat-only", "opus-high"])
+  })
+})
+
+describe("variant ids in the catalog", () => {
+  beforeEach(() => {
+    setModels({ object: "list", data: [OPUS, OPUS_XHIGH, GPT] })
+  })
+
+  test("a Modelfile named like a hidden variant is in no list", async () => {
+    writeModelfile("claude-opus-5.5-xhigh", "FROM gpt-test\n")
+    for (const [url, headers] of [
+      ["/v1/models", {}],
+      ["/v1/models", ANTHROPIC],
+      ["/v1/models?client_version=0.146.1", {}],
+    ] as const) {
+      const rows = await list(url, headers)
+      expect(
+        rows.filter((m) => (m.id ?? m.slug) === "claude-opus-5.5-xhigh"),
+      ).toEqual([])
+    }
+  })
+
+  test("a Modelfile whose FROM is a hidden variant is listed with its entry", async () => {
+    writeModelfile("opus-deep", "FROM claude-opus-5.5-xhigh\n")
+    for (const headers of [{}, ANTHROPIC]) {
+      const alias = (await list("/v1/models", headers)).find(
+        (m) => m.id === "opus-deep",
+      )
+      expect(alias).toMatchObject({
+        display_name: "opus-deep",
+        max_input_tokens: 150_000,
+        max_tokens: 16_000,
+      })
+    }
   })
 })

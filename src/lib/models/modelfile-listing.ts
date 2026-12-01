@@ -2,21 +2,31 @@ import type { Model } from "~/services/copilot/get-models"
 
 import type { Modelfile } from "./modelfiles"
 
+import { resolveModelMapping } from "./model-mapping"
+
 /**
- * The catalog rows a Modelfile alias adds to a model list: a copy of its
- * `FROM` model under the alias name. A Modelfile whose `FROM` isn't listed is
- * skipped, and so is one named like a listed model — the real model wins,
- * matching how the routes resolve the name.
+ * The catalog rows Modelfile aliases add to a model list: a copy of the
+ * resolved `FROM` model under the alias name. `models` is the full catalog,
+ * and a Modelfile is listed exactly when a request for its name resolves to
+ * it, so the list and the routes agree on a name that shadows a real model
+ * (variant ids included), a missing `FROM`, and a `FROM` that isn't a chat model.
  */
 export function aliasModels(
   models: ReadonlyArray<Model>,
   files: ReadonlyMap<string, Modelfile>,
 ): Array<Model> {
-  const byId = new Map(models.map((model) => [model.id, model]))
   const aliases: Array<Model> = []
-  for (const { name, from } of files.values()) {
-    const base = byId.get(from)
-    if (base && !byId.has(name)) aliases.push({ ...base, id: name, name })
+  for (const name of files.keys()) {
+    const result = resolveModelMapping({
+      requestedModel: name,
+      rules: [],
+      models,
+      endpoint: null,
+      modelfiles: files,
+    })
+    if (result.status === "resolved" && result.modelfile) {
+      aliases.push({ ...result.model, id: name, name })
+    }
   }
   return aliases
 }

@@ -40,11 +40,11 @@ modelRoutes.get("/", async (c) => {
       (state.models?.data ?? []).filter((model) => !isVariantId(model.id)),
       getPluginGateway()?.operations().servedModels(),
     )
-    // Modelfile aliases join after the variant filter, so an alias named like
-    // a variant id is still listed. Codex builds its alias entries from the
-    // base list's catalog.
+    // Modelfile aliases join after the variant filter, so one named like a
+    // variant id is judged by the full catalog, as the routes judge it. Codex
+    // builds its alias entries from the base list's catalog.
     const files = modelfiles()
-    const aliases = aliasModels(base, files)
+    const aliases = aliasModels(state.models?.data ?? [], files)
     const models = [...base, ...aliases]
 
     // Serve the shape the client's protocol expects. Anthropic clients
