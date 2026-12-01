@@ -19,7 +19,13 @@
  * bigger model than the task.
  */
 
+import type { Modelfile } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
+
+import {
+  nearestSupportedEffort,
+  RESPONSES_EFFORTS,
+} from "~/lib/models/reasoning-effort"
 
 import pinned from "./data/codex-catalog.json" with { type: "json" }
 
@@ -176,6 +182,39 @@ export function codexModelCatalog(models: Array<Model>): Array<CodexModelInfo> {
       entry.auto_review_model_override = model.id
       return entry
     })
+}
+
+/**
+ * One catalog entry per Modelfile whose `FROM` model is in `catalog`: a copy
+ * of the FROM entry (so Codex keeps its tuned prompt) under the alias slug.
+ * The Modelfile's effort, clipped to the levels the model lists, becomes the
+ * default; the review model stays the real `FROM` model.
+ */
+export function codexAliasEntries(
+  catalog: ReadonlyArray<CodexModelInfo>,
+  files: ReadonlyMap<string, Modelfile>,
+): Array<CodexModelInfo> {
+  const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]))
+  const aliases: Array<CodexModelInfo> = []
+  for (const { name, from, reasoningEffort } of files.values()) {
+    const base = bySlug.get(from)
+    if (!base || bySlug.has(name)) continue
+    const entry = structuredClone(base)
+    entry.slug = name
+    entry.display_name = name
+    const levels = (
+      entry.supported_reasoning_levels as Array<ReasoningLevel>
+    ).map((level) => level.effort)
+    if (reasoningEffort && levels.length > 0) {
+      entry.default_reasoning_level = nearestSupportedEffort(
+        reasoningEffort,
+        levels,
+        RESPONSES_EFFORTS,
+      )
+    }
+    aliases.push(entry)
+  }
+  return aliases
 }
 
 const catalogByModels = new WeakMap<Array<Model>, Array<CodexModelInfo>>()

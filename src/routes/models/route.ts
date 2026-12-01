@@ -1,11 +1,14 @@
 import { Hono } from "hono"
 
 import {
+  codexAliasEntries,
   codexModelCatalog,
   wantsCodexCatalog,
 } from "~/apps/codex/models-catalog"
 import { forwardError } from "~/lib/errors/error"
 import { isVariantId } from "~/lib/models/anthropic-id-rewrite"
+import { aliasModels } from "~/lib/models/modelfile-listing"
+import { modelfiles } from "~/lib/models/modelfiles"
 import { cacheModels } from "~/lib/platform/utils"
 import { getPluginGateway } from "~/lib/plugins/gateway"
 import { state } from "~/lib/runtime-state/state"
@@ -33,10 +36,16 @@ modelRoutes.get("/", async (c) => {
     // upstream variant when output_config.effort or the 1M-context beta
     // header is set.
     // Operation models (decisions) are listed only while a plugin serves them.
-    const models = withoutUnservedModels(
+    const base = withoutUnservedModels(
       (state.models?.data ?? []).filter((model) => !isVariantId(model.id)),
       getPluginGateway()?.operations().servedModels(),
     )
+    // Modelfile aliases join after the variant filter, so an alias named like
+    // a variant id is still listed. Codex builds its alias entries from the
+    // base list's catalog.
+    const files = modelfiles()
+    const aliases = aliasModels(base, files)
+    const models = [...base, ...aliases]
 
     // Serve the shape the client's protocol expects. Anthropic clients
     // (Claude Desktop, the anthropic SDK) are detected via the
@@ -46,9 +55,17 @@ modelRoutes.get("/", async (c) => {
     // Codex adds `?client_version=` and reads its own catalog from `models`.
     // The OpenAI list stays alongside, so a misdetected caller loses nothing.
     if (wantsCodexCatalog(c.req.url)) {
+      // Only the aliases the other lists show: a Modelfile named like a real
+      // model that Codex can't drive is still shadowed by that model.
+      const listed = new Map(
+        [...files].filter(([name]) =>
+          aliases.some((alias) => alias.id === name),
+        ),
+      )
+      const catalog = codexModelCatalog(base)
       return c.json({
         ...openAiModelList(models),
-        models: codexModelCatalog(models),
+        models: [...catalog, ...codexAliasEntries(catalog, listed)],
       })
     }
 
