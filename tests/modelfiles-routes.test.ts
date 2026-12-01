@@ -86,6 +86,9 @@ function seedCatalog(): void {
       catalogModel("gpt-test", ["/responses", "/chat/completions"], {
         reasoning_effort: LMH,
       }),
+      catalogModel("gpt-none", ["/responses"], {
+        reasoning_effort: ["none", ...LMH],
+      }),
     ],
   }
 }
@@ -285,6 +288,26 @@ describe("POST /v1/messages with a Modelfile", () => {
     })
 
     expect(onlySent().body.output_config).toEqual({ effort: "low" })
+  })
+
+  test("keeps none for a Responses model that supports it", async () => {
+    writeModelfile(
+      "gpt-quick",
+      "FROM gpt-none\nPARAMETER reasoning_effort none\n",
+    )
+
+    const response = await post("/v1/messages", {
+      model: "gpt-quick",
+      max_tokens: 64,
+      messages: hello,
+      output_config: { effort: "high" },
+    })
+
+    expect(response.status).toBe(200)
+    const request = onlySent()
+    expect(request.url).toEndWith("/responses")
+    expect(request.body.model).toBe("gpt-none")
+    expect(request.body.reasoning).toMatchObject({ effort: "none" })
   })
 
   test("leaves the client's effort when the Modelfile sets none", async () => {

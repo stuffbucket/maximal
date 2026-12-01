@@ -17,7 +17,6 @@ import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { findEndpointModel } from "~/lib/models/models"
-import { toMessagesEffort } from "~/lib/models/reasoning-effort"
 import {
   createHandlerLogger,
   debugJson,
@@ -176,7 +175,7 @@ function applyModelMapping(
     if (reasoningEffort) {
       payload.output_config = {
         ...payload.output_config,
-        effort: toMessagesEffort(reasoningEffort),
+        effort: reasoningEffort,
       }
     }
     return null

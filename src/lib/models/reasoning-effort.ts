@@ -36,7 +36,7 @@ export const RESPONSES_EFFORTS = [
 /** A configured effort as `output_config.effort`, which has no `none` or
  *  `minimal`: those become `low`. */
 export function toMessagesEffort(
-  effort: ModelfileEffort,
+  effort: ModelfileEffort | "max",
 ): (typeof MESSAGES_EFFORTS)[number] {
   return effort === "none" || effort === "minimal" ? "low" : effort
 }

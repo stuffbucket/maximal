@@ -695,11 +695,10 @@ const applyAdaptiveThinking = (
   // The client's effort wins; the per-model config is the default. Either
   // way, send the nearest level the model supports.
   const effort =
-    payload.output_config?.effort
-    ?? toMessagesEffort(getReasoningEffortForModel(payload.model))
+    payload.output_config?.effort ?? getReasoningEffortForModel(payload.model)
   payload.output_config = {
     effort: nearestSupportedEffort(
-      effort,
+      toMessagesEffort(effort),
       selectedModel.capabilities.supports.reasoning_effort,
       MESSAGES_EFFORTS,
     ),

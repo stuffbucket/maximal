@@ -364,8 +364,8 @@ describe("/v1/messages effort translated to Responses", () => {
 
 // A Modelfile's effort replaces the client's and is set as `output_config`
 // before preprocessing, so the config default and the client never change it.
-// none/minimal become low; the result is then the nearest level the model
-// supports.
+// Native Messages raises none/minimal to low, then sends the nearest level the
+// model supports.
 describe("Modelfile effort", () => {
   restoreAfterEach()
 
@@ -383,6 +383,16 @@ describe("Modelfile effort", () => {
       expect(toMessagesEffort(effort)).toBe(expected as never)
     })
   })
+
+  // Clients not bound by the types send none/minimal too: the same floor.
+  test.each(["none", "minimal"] as const)(
+    "untyped client effort %p on a model with no supported list sends low",
+    (effort) => {
+      const payload = request(undefined, { output_config: { effort } })
+      prepareMessagesApiPayload(payload, adaptiveModel(undefined))
+      expect(payload.output_config).toEqual({ effort: "low" })
+    },
+  )
 
   const rows: Array<[ConfigEffort, Supported, string]> = [
     ["none", undefined, "low"],
@@ -414,7 +424,8 @@ describe("Modelfile effort", () => {
         setConfigEffort(configEffort)
         for (const client of CLIENT_EFFORTS) {
           const payload = request(client)
-          payload.output_config = { effort: toMessagesEffort(modelfileEffort) }
+          // The handler writes the Modelfile's level as is.
+          payload.output_config = { effort: modelfileEffort }
           prepareMessagesApiPayload(payload, adaptiveModel(supported))
           const label = `config ${configEffort ?? "-"} / client ${client ?? "-"}`
           actual.push(`${label}: ${JSON.stringify(payload.output_config)}`)
