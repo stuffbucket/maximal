@@ -168,4 +168,9 @@ describe("modelfileName", () => {
   ])("%s -> %p", (file, expected) => {
     expect(modelfileName(file)).toBe(expected)
   })
+
+  test("accepts an 80-character name and rejects an 81-character one", () => {
+    expect(modelfileName(`/d/${"a".repeat(80)}.Modelfile`)).toBe("a".repeat(80))
+    expect(modelfileName(`/d/${"a".repeat(81)}.Modelfile`)).toBeNull()
+  })
 })

@@ -36,7 +36,7 @@ const UNSUPPORTED_INSTRUCTIONS: ReadonlySet<string> = new Set([
   "REQUIRES",
 ])
 
-const MODELFILE_NAME = /^([A-Z0-9][\w.-]*)\.modelfile$/i
+const MODELFILE_NAME = /^([A-Z0-9][\w.-]{0,79})\.modelfile$/i
 
 function baseName(file: string): string {
   return file.split(/[\\/]/).pop() ?? file
