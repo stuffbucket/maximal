@@ -97,6 +97,11 @@ brew update && brew upgrade maximal
 
 Work IQ is a built-in plugin (Settings → Integrations → Connectors). See [`docs/workiq.md`](docs/workiq.md).
 
+### Modelfiles
+
+Give a model a name of your own, with its own reasoning effort, by saving a
+`<name>.Modelfile` in `<app dir>/models`. See [`docs/modelfiles.md`](docs/modelfiles.md).
+
 ## Run
 
 From source (for development), substitute `maximal` with `bun run ./src/main.ts`:

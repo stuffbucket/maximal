@@ -34,13 +34,14 @@ with `#` is a comment, and blank lines are ignored.
 
 | Instruction | Meaning |
 | --- | --- |
-| `FROM <model id>` | The model to run. Required, exactly once. It must be a chat model in the Copilot catalog. Another Modelfile's name isn't allowed. |
+| `FROM <model id>` | The model to run. Required, exactly once. It must be a chat model in the Copilot catalog, by its Copilot id (`claude-opus-4.7`) or the dash-date form Maximal's Anthropic model list shows (`claude-opus-4-7-20260301`). Another Modelfile's name isn't allowed. |
 | `PARAMETER reasoning_effort <level>` | Optional, at most once. The level is `none`, `minimal`, `low`, `medium`, `high` or `xhigh`. |
 
-Anything else is an error that names it: `SYSTEM`, `MESSAGE`, `TEMPLATE`,
-`ADAPTER`, `LICENSE` and `REQUIRES` "aren't supported yet", other parameters
-"aren't supported yet", and unknown words "aren't Modelfile instructions".
-Nothing is ignored silently.
+Anything else is an error that names it. For `SYSTEM`, `MESSAGE`, `TEMPLATE`,
+`ADAPTER`, `LICENSE` and `REQUIRES` the message is `<INSTRUCTION> isn't
+supported yet`; for another parameter, `PARAMETER <name> isn't supported yet`;
+for any other word, `<WORD> isn't a Modelfile instruction`. Nothing is ignored
+silently.
 
 ```
 # fast-review.Modelfile
@@ -59,17 +60,24 @@ A Modelfile never shadows a real model. If its name is any model id in the
 catalog (including Copilot's `-high`, `-xhigh` and `-1m` variant ids, which the
 lists hide), the file is ignored and Maximal logs one warning for it.
 
-Reasoning effort:
+Reasoning effort depends on how the request reaches Copilot:
 
 - `/responses` and `/chat/completions`: the Modelfile's effort replaces the
-  client's, moved to the nearest level the model lists.
-- `/v1/messages` to a Claude model: the effort is the Modelfile's, else the
-  client's, else the per-model setting (`modelReasoningEfforts`), else
-  `medium`. `none` and `minimal` become `low`, then the effort moves to the
-  nearest level the model lists. Maximal sends it with adaptive thinking, for
-  models that support it.
+  client's, moved to the nearest level the `FROM` model lists. When the model
+  lists no levels, Maximal sets no effort: the client's, if any, is sent as is.
+- `/v1/messages` to a model on the native Messages API (Claude): the effort is
+  the Modelfile's, else the client's, else the per-model setting
+  (`modelReasoningEfforts`), else `medium`. `none` and `minimal` become `low`,
+  then the effort moves to the nearest level the model lists. Maximal sets it
+  only together with adaptive thinking. When the model has no adaptive
+  thinking, the client turned thinking off (`thinking.type: "disabled"`), or
+  `tool_choice` forces a tool (`any` or `tool`), the Modelfile's effort isn't
+  applied and `output_config` goes upstream as the client sent it.
 - `/v1/messages` to a model served through Responses (GPT): the same order,
-  but `none` and `minimal` stay when the model lists them.
+  moved to the nearest level the model lists (as is when it lists none);
+  `none` and `minimal` stay when the model lists them.
+- `/v1/messages` to a model served only through chat completions: no effort is
+  sent, so the Modelfile's is dropped.
 
 Copilot variant picking (the `-high`, `-xhigh` and `-1m` ids Maximal otherwise
 chooses from the effort and the 1M-context beta) is skipped for a Modelfile
@@ -78,18 +86,25 @@ name: the file names the model outright.
 ## Model lists
 
 `GET /models` lists a Modelfile as a copy of its `FROM` model under the new
-name, in the OpenAI, Anthropic and Codex shapes. A file is listed exactly when
-a request for it would work: its name is not a catalog model id and its `FROM`
-is a chat model in the catalog. A file whose `FROM` is a variant id is in the
-OpenAI and Anthropic lists but not Codex's. Codex's entry takes the `FROM`
-model's catalog entry and sets its default reasoning level to the Modelfile's
-effort.
+name, in the OpenAI, Anthropic and Codex shapes. A file is listed when its name
+is not a catalog model id and its `FROM` is a chat model in the catalog.
+Listing doesn't check which endpoints the `FROM` model serves: an alias of a
+model that serves only `/chat/completions` is listed, and a `/responses`
+request for it gets a `400`. Codex's list holds only aliases of models Codex
+can drive, so a file whose `FROM` is a variant id is in the OpenAI and
+Anthropic lists but not Codex's. Codex's entry takes the `FROM` model's catalog
+entry and sets its default reasoning level to the Modelfile's effort.
 
 ## When something is wrong
 
 - A file that can't be parsed (bad instruction, missing `FROM`, repeated
   `FROM`, unknown effort level) is skipped. Maximal logs the file, line and
   message once each time the file is saved, and loads the other files.
-- A file whose `FROM` isn't an available chat model isn't listed, and a request
-  for it gets a `400`: `Modelfile "<name>" (<file>) targets unavailable model
-  "<from>".`
+- A file whose `FROM` isn't in the catalog, or isn't a chat model, isn't
+  listed. Maximal logs it once each time the file is saved, with the reason:
+  `Modelfile <path>: FROM "<from>" isn't in the model catalog.` or
+  `Modelfile <path>: FROM "<from>" isn't a chat model.` A request for it, or
+  for an alias whose `FROM` lacks the route's endpoint, gets a `400`:
+  `Modelfile "<name>" (<file name>) targets unavailable model "<from>".`
+- A file whose name is a catalog model id is ignored, with one warning per
+  name (see above).
