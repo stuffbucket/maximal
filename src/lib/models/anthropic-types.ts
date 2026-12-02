@@ -28,8 +28,8 @@ export interface AnthropicMessagesPayload {
   }
   service_tier?: "auto" | "standard_only"
   output_config?: {
-    // `none` and `minimal` aren't Anthropic levels, but clients send them and a
-    // Modelfile can name them; native Messages raises them to `low`.
+    // `none` and `minimal` aren't Anthropic levels, but clients send them;
+    // native Messages raises them to `low`.
     effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   }
   context_management?: {

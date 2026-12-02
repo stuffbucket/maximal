@@ -19,6 +19,7 @@ import {
   type AnthropicUserContentBlock,
   type AnthropicUserMessage,
 } from "~/lib/models/anthropic-types"
+import { type ModelfileEffort } from "~/lib/models/modelfiles"
 import {
   nearestSupportedEffort,
   RESPONSES_EFFORTS,
@@ -60,11 +61,16 @@ const COMPACTION_SIGNATURE_SEPARATOR = "@"
 
 export const THINKING_TEXT = "Thinking..."
 
-/** The client's effort, else the per-model config; the nearest level the
- *  catalog lists for the model. */
-function responsesEffort(payload: AnthropicMessagesPayload) {
+/** A Modelfile's effort, else the client's, else the per-model config; the
+ *  nearest level the catalog lists for the model. */
+function responsesEffort(
+  payload: AnthropicMessagesPayload,
+  modelfileEffort: ModelfileEffort | undefined,
+) {
   const wanted =
-    payload.output_config?.effort ?? getReasoningEffortForModel(payload.model)
+    modelfileEffort
+    ?? payload.output_config?.effort
+    ?? getReasoningEffortForModel(payload.model)
   const model = state.models?.data.find(
     (candidate) => candidate.id === payload.model,
   )
@@ -75,8 +81,10 @@ function responsesEffort(payload: AnthropicMessagesPayload) {
   )
 }
 
+/** `modelfileEffort` is the effort of the Modelfile the request named, if any. */
 export const translateAnthropicMessagesToResponsesPayload = (
   payload: AnthropicMessagesPayload,
+  modelfileEffort?: ModelfileEffort,
 ): ResponsesPayload => {
   const input: Array<ResponseInputItem> = []
   const applyPhase = shouldApplyPhase(payload.model)
@@ -111,7 +119,7 @@ export const translateAnthropicMessagesToResponsesPayload = (
     store: false,
     parallel_tool_calls: true,
     reasoning: {
-      effort: responsesEffort(payload),
+      effort: responsesEffort(payload, modelfileEffort),
       summary: "detailed",
     },
     include: ["reasoning.encrypted_content"],

@@ -62,13 +62,18 @@ export async function handleWithWebToolsAgent(args: WebToolsFlowArgs) {
 
   const transport = selectTurnTransport(selectedModel, args.transportPolicy)
   if (transport === "messages") {
-    prepareNativeMessagesPayload(payload, selectedModel)
+    prepareNativeMessagesPayload(
+      payload,
+      selectedModel,
+      options.modelfileEffort,
+    )
   }
   const upstream = buildTurnUpstream({
     transport,
     options,
     // Only the `messages` transport sends it, filtered as on the Messages flow.
     anthropicBetaHeader: c.req.header("anthropic-beta"),
+    modelfileEffort: options.modelfileEffort,
     deps: args.deps,
   })
 

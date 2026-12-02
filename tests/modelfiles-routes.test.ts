@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import consola from "consola"
 import { Hono } from "hono"
 import fs from "node:fs"
 import path from "node:path"
@@ -79,6 +80,10 @@ function seedCatalog(): void {
         adaptive_thinking: true,
         reasoning_effort: LMH,
       }),
+      catalogModel("claude-opus-5.5-high", ["/v1/messages"], {
+        adaptive_thinking: true,
+        reasoning_effort: LMH,
+      }),
       catalogModel("claude-opus-5.5-xhigh", ["/v1/messages"], {
         adaptive_thinking: true,
         reasoning_effort: LMH,
@@ -89,6 +94,7 @@ function seedCatalog(): void {
       catalogModel("gpt-none", ["/responses"], {
         reasoning_effort: ["none", ...LMH],
       }),
+      catalogModel("gpt-flat", ["/responses", "/chat/completions"], {}),
     ],
   }
 }
@@ -178,7 +184,19 @@ function onlySent(): Sent {
 
 const hello = [{ role: "user", content: "hello" }]
 
+const readTool = {
+  name: "Read",
+  description: "Read a file",
+  input_schema: { type: "object", properties: {} },
+}
+
 beforeEach(async () => {
+  // The upstream calls log the model and the unusable-FROM case warns; keep
+  // the output quiet. The preload restores the spies.
+  const silent = Object.assign(() => {}, { raw: () => {} })
+  for (const level of ["log", "info", "warn"] as const) {
+    spyOn(consola, level).mockImplementation(silent)
+  }
   process.env[DB_PATH_ENV] = ":memory:"
   await closeUsageStore()
   __resetBudgetServiceForTests()
@@ -310,6 +328,43 @@ describe("POST /v1/messages with a Modelfile", () => {
     expect(request.body.reasoning).toMatchObject({ effort: "none" })
   })
 
+  // Adaptive thinking is skipped for a forced tool choice and for a client
+  // that turns thinking off; the Modelfile's effort isn't applied then.
+  const skipped: Array<[string, string, Record<string, unknown>]> = [
+    [
+      "tool_choice any",
+      "none",
+      { tools: [readTool], tool_choice: { type: "any" } },
+    ],
+    ["thinking disabled", "xhigh", { thinking: { type: "disabled" } }],
+  ]
+
+  test.each(skipped)(
+    "%s: sends the client's output_config, not the Modelfile's effort",
+    async (_name, effort, extra) => {
+      writeModelfile(
+        "opus-skip",
+        `FROM claude-opus-5.5\nPARAMETER reasoning_effort ${effort}\n`,
+      )
+
+      for (const outputConfig of [undefined, { effort: "high" }]) {
+        sent = []
+        const response = await post("/v1/messages", {
+          model: "opus-skip",
+          max_tokens: 64,
+          messages: hello,
+          ...extra,
+          ...(outputConfig ? { output_config: outputConfig } : {}),
+        })
+
+        expect(response.status).toBe(200)
+        const request = onlySent()
+        expect(request.body.model).toBe("claude-opus-5.5")
+        expect(request.body.output_config).toEqual(outputConfig)
+      }
+    },
+  )
+
   test("leaves the client's effort when the Modelfile sets none", async () => {
     writeModelfile("opus-plain", "FROM claude-opus-5.5\n")
 
@@ -364,6 +419,27 @@ describe("POST /v1/responses with a Modelfile", () => {
     expect(request.body.reasoning).toEqual({ effort: "high", summary: "auto" })
   })
 
+  test("sets no effort when FROM lists no levels", async () => {
+    writeModelfile(
+      "flat-high",
+      "FROM gpt-flat\nPARAMETER reasoning_effort high\n",
+    )
+
+    for (const reasoning of [undefined, { effort: "low" }]) {
+      sent = []
+      const response = await post("/v1/responses", {
+        model: "flat-high",
+        input: "hello",
+        ...(reasoning ? { reasoning } : {}),
+      })
+
+      expect(response.status).toBe(200)
+      const request = onlySent()
+      expect(request.body.model).toBe("gpt-flat")
+      expect(request.body.reasoning).toEqual(reasoning)
+    }
+  })
+
   test("keeps the client's effort when the Modelfile sets none", async () => {
     writeModelfile("gpt-plain", "FROM gpt-test\n")
 
@@ -397,6 +473,27 @@ describe("POST /v1/chat/completions with a Modelfile", () => {
     expect(request.body.model).toBe("gpt-test")
     // minimal isn't listed for gpt-test, so the nearest level it lists.
     expect(request.body.reasoning_effort).toBe("low")
+  })
+
+  test("sets no reasoning_effort when FROM lists no levels", async () => {
+    writeModelfile(
+      "flat-high",
+      "FROM gpt-flat\nPARAMETER reasoning_effort high\n",
+    )
+
+    for (const effort of [undefined, "low"]) {
+      sent = []
+      const response = await post("/v1/chat/completions", {
+        model: "flat-high",
+        messages: hello,
+        ...(effort ? { reasoning_effort: effort } : {}),
+      })
+
+      expect(response.status).toBe(200)
+      const request = onlySent()
+      expect(request.body.model).toBe("gpt-flat")
+      expect(request.body.reasoning_effort).toBe(effort)
+    }
   })
 
   test("sends no reasoning_effort when neither side sets one", async () => {

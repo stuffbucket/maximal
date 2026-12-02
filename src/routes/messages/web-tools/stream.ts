@@ -43,6 +43,7 @@ import type {
   AnthropicToolUseBlock,
 } from "~/lib/models/anthropic-types"
 import type { CompactType } from "~/lib/models/compact"
+import type { ModelfileEffort } from "~/lib/models/modelfiles"
 import type { SubagentMarker } from "~/lib/runtime-state/subagent"
 
 import { debugLazy } from "~/lib/platform/logger"
@@ -89,6 +90,8 @@ interface StreamingAgentArgs {
     compactType?: CompactType
     subagentMarker?: SubagentMarker | null
     logger: ConsolaInstance
+    /** The effort of the Modelfile the request named. */
+    modelfileEffort?: ModelfileEffort
   }
   /** How each turn reaches Copilot (`./transport`). Defaults to `chat`. */
   transport?: TurnTransport
@@ -136,6 +139,7 @@ export async function runStreamingAgent(
     transport: args.transport,
     options: args.options,
     anthropicBetaHeader: args.anthropicBetaHeader,
+    modelfileEffort: args.options.modelfileEffort,
     deps: args.deps,
   })
 
@@ -404,6 +408,7 @@ async function* createResponsesTurnEventStream(
 ): AsyncGenerator<AnthropicStreamEventData> {
   const responsesPayload = translateAnthropicMessagesToResponsesPayload(
     args.payload,
+    args.upstream.modelfileEffort,
   )
   responsesPayload.stream = true
   const { vision, initiator } = getResponsesRequestOptions(responsesPayload)

@@ -15,7 +15,7 @@ import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases
 import { type AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
-import { modelfiles } from "~/lib/models/modelfiles"
+import { type ModelfileEffort, modelfiles } from "~/lib/models/modelfiles"
 import { findEndpointModel } from "~/lib/models/models"
 import {
   createHandlerLogger,
@@ -150,14 +150,15 @@ function resolveRequestId(
 
 /**
  * Apply a Modelfile or configured model mapping, then pick the Copilot
- * variant. A Modelfile names its model outright, so it skips variant picking
- * and replaces the client's effort with its own. Returns the 400 to send when
- * a mapping targets a model that isn't available.
+ * variant. A Modelfile names its model outright, so it skips variant picking;
+ * its effort is returned for the flows to apply, which leaves the client's
+ * `output_config` as sent. `error` is the 400 to send when a mapping targets a
+ * model that isn't available.
  */
 function applyModelMapping(
   c: Context,
   payload: AnthropicMessagesPayload,
-): Response | null {
+): { error?: Response; modelfileEffort?: ModelfileEffort } {
   const config = getConfig()
   const mapping = resolveAnthropicModelAlias({
     requestedModel: reverseId(payload.model),
@@ -167,21 +168,14 @@ function applyModelMapping(
     modelfiles: modelfiles(),
   })
   if (mapping.status === "invalid-target") {
-    return c.json(modelMappingErrorBody(mapping), 400)
+    return { error: c.json(modelMappingErrorBody(mapping), 400) }
   }
   if (mapping.status === "resolved" && mapping.modelfile) {
     payload.model = mapping.resolvedModel
-    const { reasoningEffort } = mapping.modelfile
-    if (reasoningEffort) {
-      payload.output_config = {
-        ...payload.output_config,
-        effort: reasoningEffort,
-      }
-    }
-    return null
+    return { modelfileEffort: mapping.modelfile.reasoningEffort }
   }
   payload.model = resolveCopilotVariant(c, payload, mapping.resolvedModel)
-  return null
+  return {}
 }
 
 /** How a request's server tools take it through the loop. */
@@ -299,7 +293,10 @@ export async function handleCompletion(c: Context) {
   stripUnsupportedTopLevelAnthropicFields(anthropicPayload)
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
-  const mappingError = applyModelMapping(c, anthropicPayload)
+  const { error: mappingError, modelfileEffort } = applyModelMapping(
+    c,
+    anthropicPayload,
+  )
   if (mappingError) return mappingError
 
   sanitizeIdeTools(anthropicPayload)
@@ -399,7 +396,14 @@ export async function handleCompletion(c: Context) {
     return await handleViaServerToolLoop(loop, {
       c,
       payload: anthropicPayload,
-      options: { subagentMarker, requestId, sessionId, compactType, logger },
+      options: {
+        subagentMarker,
+        requestId,
+        sessionId,
+        compactType,
+        logger,
+        modelfileEffort,
+      },
       webPolicy: webToolPolicy,
       selectedModel,
     })
@@ -416,6 +420,7 @@ export async function handleCompletion(c: Context) {
       sessionId,
       compactType,
       logger,
+      modelfileEffort,
     })
   }
 
@@ -428,9 +433,11 @@ export async function handleCompletion(c: Context) {
       sessionId,
       compactType,
       logger,
+      modelfileEffort,
     })
   }
 
+  // Chat completions carries no effort, so a Modelfile's is dropped here.
   return await handleWithChatCompletions(c, anthropicPayload, {
     hold,
     subagentMarker,

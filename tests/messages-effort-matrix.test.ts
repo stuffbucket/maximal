@@ -362,10 +362,10 @@ describe("/v1/messages effort translated to Responses", () => {
   })
 })
 
-// A Modelfile's effort replaces the client's and is set as `output_config`
-// before preprocessing, so the config default and the client never change it.
-// Native Messages raises none/minimal to low, then sends the nearest level the
-// model supports.
+// A Modelfile's effort comes beside the payload, not in it, and wins over the
+// client's and the config default where effort is set. Native Messages raises
+// none/minimal to low, then sends the nearest level the model supports; when
+// adaptive thinking is skipped it sets no effort at all.
 describe("Modelfile effort", () => {
   restoreAfterEach()
 
@@ -424,9 +424,11 @@ describe("Modelfile effort", () => {
         setConfigEffort(configEffort)
         for (const client of CLIENT_EFFORTS) {
           const payload = request(client)
-          // The handler writes the Modelfile's level as is.
-          payload.output_config = { effort: modelfileEffort }
-          prepareMessagesApiPayload(payload, adaptiveModel(supported))
+          prepareMessagesApiPayload(
+            payload,
+            adaptiveModel(supported),
+            modelfileEffort,
+          )
           const label = `config ${configEffort ?? "-"} / client ${client ?? "-"}`
           actual.push(`${label}: ${JSON.stringify(payload.output_config)}`)
           expected.push(`${label}: ${JSON.stringify({ effort: sentEffort })}`)
@@ -435,6 +437,103 @@ describe("Modelfile effort", () => {
       expect(actual).toEqual(expected)
     },
   )
+
+  // Where adaptive thinking is skipped, `output_config` stays as the client
+  // sent it: the Modelfile's effort isn't applied.
+  describe("native Messages, adaptive thinking skipped", () => {
+    const cases: Array<{
+      name: string
+      extra: Partial<AnthropicMessagesPayload>
+      model: SelectedModel
+    }> = [
+      { name: "no model info", extra: {}, model: undefined },
+      {
+        name: "model without adaptive thinking",
+        extra: {},
+        model: adaptiveModel(LMH, false),
+      },
+      {
+        name: "client disables thinking",
+        extra: { thinking: { type: "disabled" } },
+        model: adaptiveModel(LMH),
+      },
+      {
+        name: "tool_choice any",
+        extra: { tool_choice: { type: "any" } },
+        model: adaptiveModel(LMH),
+      },
+      {
+        name: "tool_choice tool",
+        extra: { tool_choice: { type: "tool", name: "x" } },
+        model: adaptiveModel(LMH),
+      },
+    ]
+
+    test.each(cases)(
+      "$name: output_config is the client's for every Modelfile effort",
+      ({ extra, model }) => {
+        const actual: Array<string> = []
+        const expected: Array<string> = []
+        for (const modelfileEffort of ["none", "minimal", "xhigh"] as const) {
+          for (const client of CLIENT_EFFORTS) {
+            const payload = request(client, extra)
+            prepareMessagesApiPayload(payload, model, modelfileEffort)
+            const label = `Modelfile ${modelfileEffort} / client ${client ?? "-"}`
+            actual.push(`${label}: ${JSON.stringify(payload.output_config)}`)
+            expected.push(`${label}: ${JSON.stringify(sentByClient(client))}`)
+          }
+        }
+        expect(actual).toEqual(expected)
+      },
+    )
+  })
+
+  // Messages translated to Responses: the Modelfile's level, moved to the
+  // nearest one the catalog lists (as is when it lists none). none and minimal
+  // stay when listed.
+  describe("translated to Responses", () => {
+    const rows: Array<{
+      modelfile: ConfigEffort
+      catalog: Supported
+      sent: string
+    }> = [
+      { modelfile: "none", catalog: undefined, sent: "none" },
+      { modelfile: "minimal", catalog: undefined, sent: "minimal" },
+      { modelfile: "xhigh", catalog: undefined, sent: "xhigh" },
+      { modelfile: "none", catalog: LMH, sent: "low" },
+      { modelfile: "xhigh", catalog: LMH, sent: "high" },
+      { modelfile: "low", catalog: MH, sent: "medium" },
+      { modelfile: "none", catalog: ["none", ...ALL_LEVELS], sent: "none" },
+      { modelfile: "minimal", catalog: ["none", ...ALL_LEVELS], sent: "none" },
+      {
+        modelfile: "minimal",
+        catalog: ["minimal", ...ALL_LEVELS],
+        sent: "minimal",
+      },
+    ]
+
+    test.each(rows)(
+      "Modelfile $modelfile, catalog $catalog sends $sent for every client effort and config",
+      ({ modelfile, catalog, sent }) => {
+        setCatalogLevels(catalog)
+        const actual: Array<string> = []
+        const expected: Array<string> = []
+        for (const configEffort of CONFIG_EFFORTS) {
+          setConfigEffort(configEffort)
+          for (const client of CLIENT_EFFORTS) {
+            const result = translateAnthropicMessagesToResponsesPayload(
+              request(client),
+              modelfile,
+            )
+            const label = `config ${configEffort ?? "-"} / client ${client ?? "-"}`
+            actual.push(`${label}: ${result.reasoning?.effort}`)
+            expected.push(`${label}: ${sent}`)
+          }
+        }
+        expect(actual).toEqual(expected)
+      },
+    )
+  })
 })
 
 // Before the payload is built, the client's effort can switch a Claude model

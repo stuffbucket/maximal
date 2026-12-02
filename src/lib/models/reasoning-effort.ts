@@ -77,16 +77,19 @@ const MODELFILE_LEVELS = RESPONSES_EFFORTS.filter(
 
 /**
  * The effort a Modelfile sets for a Responses or chat completions request, as
- * the nearest level the model lists; undefined when it sets none.
+ * the nearest level the model lists; undefined when it sets none or the model
+ * lists no levels (the client's effort, if any, is left alone).
  */
 export function modelfileResponsesEffort(
   modelfile: Modelfile | undefined,
   model: Model | undefined,
 ): ModelfileEffort | undefined {
   if (!modelfile?.reasoningEffort) return undefined
+  const supported = model?.capabilities.supports.reasoning_effort
+  if (!supported?.length) return undefined
   return nearestSupportedEffort(
     modelfile.reasoningEffort,
-    model?.capabilities.supports.reasoning_effort,
+    supported,
     MODELFILE_LEVELS,
   )
 }
