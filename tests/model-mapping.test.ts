@@ -387,6 +387,7 @@ describe("resolveModelMapping with Modelfiles", () => {
   })
 
   it("reports a FROM missing from the catalog", () => {
+    quietWarn()
     const entry = modelfile("ghost", "no-such-model")
     expect(
       resolveModelMapping({
@@ -406,6 +407,7 @@ describe("resolveModelMapping with Modelfiles", () => {
   })
 
   it("rejects a FROM that is not a chat model", () => {
+    quietWarn()
     const entry = modelfile("embedder", "text-embed")
     expect(
       resolveModelMapping({
@@ -463,6 +465,105 @@ describe("resolveModelMapping with Modelfiles", () => {
   })
 })
 
+describe("a Modelfile whose FROM can't be used", () => {
+  const catalog = [...models, makeModel("claude-opus-5.5")]
+
+  it("warns once per Modelfile version when FROM isn't in the catalog", () => {
+    const warn = quietWarn()
+    const entry = modelfile("ghost", "claude-opus-5-5")
+    const options = {
+      requestedModel: "ghost",
+      rules: [],
+      models: catalog,
+      endpoint: null,
+      modelfiles: registry(entry),
+    }
+    resolveModelMapping(options)
+    resolveModelMapping({ ...options, endpoint: "/responses" })
+
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.[0]).toBe(
+      `Modelfile ghost.Modelfile: FROM "claude-opus-5-5" isn't in the model catalog.`,
+    )
+
+    // A file saved again is parsed into a new Modelfile: it warns again.
+    resolveModelMapping({
+      ...options,
+      modelfiles: registry(modelfile("ghost", "claude-opus-5-5")),
+    })
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it("warns once when FROM isn't a chat model", () => {
+    const warn = quietWarn()
+    const options = {
+      requestedModel: "embedder",
+      rules: [],
+      models: [
+        ...catalog,
+        makeModel("text-embed", { type: "embeddings", enabled: false }),
+      ],
+      endpoint: null,
+      modelfiles: registry(modelfile("embedder", "text-embed")),
+    }
+    resolveModelMapping(options)
+    resolveModelMapping(options)
+
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.[0]).toBe(
+      `Modelfile embedder.Modelfile: FROM "text-embed" isn't a chat model.`,
+    )
+  })
+
+  it("doesn't warn about a FROM the route can't serve", () => {
+    const warn = quietWarn()
+    resolveModelMapping({
+      requestedModel: "chatty",
+      rules: [],
+      models: [
+        ...catalog,
+        makeModel("chat-only", { endpoints: ["/chat/completions"] }),
+      ],
+      endpoint: "/responses",
+      modelfiles: registry(modelfile("chatty", "chat-only")),
+    })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it("doesn't warn before the catalog has loaded", () => {
+    const warn = quietWarn()
+    expect(
+      resolveModelMapping({
+        requestedModel: "early",
+        rules: [],
+        models: [],
+        endpoint: null,
+        modelfiles: registry(modelfile("early", "claude-opus-5.5")),
+      }),
+    ).toMatchObject({ status: "invalid-target", reason: "missing" })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it("resolves a FROM in the dash-date form the Anthropic list shows", () => {
+    const entry = modelfile("opus-dated", "claude-opus-5-5-20260301")
+    expect(
+      resolveModelMapping({
+        requestedModel: "opus-dated",
+        rules: [],
+        models: catalog,
+        endpoint: null,
+        modelfiles: registry(entry),
+      }),
+    ).toEqual({
+      status: "resolved",
+      requestedModel: "opus-dated",
+      resolvedModel: "claude-opus-5.5",
+      model: catalog[2],
+      modelfile: entry,
+    })
+  })
+})
+
 describe("resolveAnthropicModelAlias with Modelfiles", () => {
   const catalog = [
     makeModel("claude-haiku-5.5"),
@@ -487,6 +588,7 @@ describe("resolveAnthropicModelAlias with Modelfiles", () => {
   })
 
   it("returns an invalid Modelfile target without falling back to a tier", () => {
+    quietWarn()
     const entry = modelfile("haiku-gone", "claude-haiku-9")
     expect(
       resolveAnthropicModelAlias({

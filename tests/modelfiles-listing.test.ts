@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import consola from "consola"
 import { Hono } from "hono"
 import fs from "node:fs"
 import os from "node:os"
@@ -6,13 +7,15 @@ import path from "node:path"
 
 import type { Model } from "~/services/copilot/get-models"
 
+import { resolveModelMapping } from "~/lib/models/model-mapping"
 import { aliasModels } from "~/lib/models/modelfile-listing"
 import {
   __setModelfileRegistryForTests,
   createModelfileRegistry,
   type Modelfile,
+  modelfiles,
 } from "~/lib/models/modelfiles"
-import { setModels } from "~/lib/runtime-state/state"
+import { setModels, state } from "~/lib/runtime-state/state"
 import { modelRoutes } from "~/routes/models/route"
 
 // Aliases appear in every model list the route serves. The registry reads a
@@ -61,6 +64,7 @@ const CHAT_ONLY = model("chat-only", ["/chat/completions"], {
 })
 
 let dir: string
+let warn: ReturnType<typeof spyOn<typeof consola, "warn">>
 
 function writeModelfile(name: string, text: string): void {
   fs.writeFileSync(path.join(dir, `${name}.Modelfile`), text)
@@ -90,6 +94,9 @@ async function list(
 const ANTHROPIC = { "anthropic-version": "2023-06-01" }
 
 beforeEach(() => {
+  // Capture warnings without printing them; the preload restores the spy.
+  const silent = Object.assign(() => {}, { raw: () => {} })
+  warn = spyOn(consola, "warn").mockImplementation(silent)
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "modelfiles-listing-"))
   __setModelfileRegistryForTests(
     createModelfileRegistry({ dir, minRescanMs: 0 }),
@@ -191,6 +198,47 @@ describe("alias in the model lists", () => {
       const rows = await list(url, headers)
       expect(rows.some((m) => (m.id ?? m.slug) === "ghost")).toBe(false)
     }
+    // A request for it afterwards doesn't warn again.
+    resolveModelMapping({
+      requestedModel: "ghost",
+      rules: [],
+      models: state.models?.data ?? [],
+      endpoint: "/responses",
+      modelfiles: modelfiles(),
+    })
+    expect(warn.mock.calls.map(([message]) => message as unknown)).toEqual([
+      `Modelfile ${path.join(dir, "ghost.Modelfile")}: FROM "not-a-model" isn't in the model catalog.`,
+    ])
+  })
+
+  test("an alias whose FROM isn't a chat model is in no list, with one warning", async () => {
+    const embedder = {
+      ...model("text-embed", [], {
+        max_prompt_tokens: 8000,
+        max_output_tokens: 0,
+      }),
+      capabilities: { ...GPT.capabilities, type: "embeddings" },
+    }
+    setModels({ object: "list", data: [OPUS, GPT, CHAT_ONLY, embedder] })
+    writeModelfile("embedder", "FROM text-embed\n")
+    for (const headers of [{}, ANTHROPIC]) {
+      const ids = (await list("/v1/models", headers)).map((m) => m.id)
+      expect(ids).not.toContain("embedder")
+    }
+    expect(warn.mock.calls.map(([message]) => message as unknown)).toEqual([
+      `Modelfile ${path.join(dir, "embedder.Modelfile")}: FROM "text-embed" isn't a chat model.`,
+    ])
+  })
+
+  test("a FROM in the dash-date form is listed with its model's entry", async () => {
+    writeModelfile("opus-dated", "FROM claude-opus-5-5-20260301\n")
+    const alias = (await list("/v1/models")).find((m) => m.id === "opus-dated")
+    expect(alias).toMatchObject({
+      display_name: "opus-dated",
+      max_input_tokens: 200_000,
+      max_tokens: 32_000,
+    })
+    expect(warn).not.toHaveBeenCalled()
   })
 
   test("a Modelfile named like a real model isn't listed twice", async () => {
