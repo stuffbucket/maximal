@@ -1,4 +1,5 @@
 import consola from "consola"
+import path from "node:path"
 
 import type { ModelMappingRule } from "~/lib/config/config"
 import type { Model } from "~/services/copilot/get-models"
@@ -71,12 +72,14 @@ function matches(modelId: string, rule: ModelMappingRule): boolean {
   }
 }
 
+/** The client's 400. A Modelfile is named by its file name only: the full
+ *  path would show the user's home folder. */
 export function modelMappingErrorBody(
   result: Extract<ModelMappingResult, { status: "invalid-target" }>,
 ): ModelMappingErrorBody {
   const message =
     result.modelfile ?
-      `Modelfile "${result.modelfile.name}" (${result.modelfile.file}) targets unavailable model "${result.resolvedModel}".`
+      `Modelfile "${result.modelfile.name}" (${path.basename(result.modelfile.file)}) targets unavailable model "${result.resolvedModel}".`
     : `Model mapping for "${result.requestedModel}" targets unavailable model "${result.resolvedModel}".`
   return {
     error: {

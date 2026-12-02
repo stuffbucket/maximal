@@ -515,6 +515,32 @@ describe("a Modelfile whose FROM can't be used", () => {
     )
   })
 
+  it("names the Modelfile in a 400 without its folder", () => {
+    quietWarn()
+    const entry = {
+      ...modelfile("ghost", "no-such-model"),
+      file: "/home/someone/.local/share/maximal/models/ghost.Modelfile",
+    }
+    const result = resolveModelMapping({
+      requestedModel: "ghost",
+      rules: [],
+      models: catalog,
+      endpoint: null,
+      modelfiles: registry(entry),
+    })
+    if (result.status !== "invalid-target") {
+      throw new Error(`expected invalid target, got ${result.status}`)
+    }
+
+    expect(modelMappingErrorBody(result)).toEqual({
+      error: {
+        message:
+          'Modelfile "ghost" (ghost.Modelfile) targets unavailable model "no-such-model".',
+        type: "invalid_request_error",
+      },
+    })
+  })
+
   it("doesn't warn about a FROM the route can't serve", () => {
     const warn = quietWarn()
     resolveModelMapping({

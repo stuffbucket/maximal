@@ -525,7 +525,7 @@ describe("a Modelfile whose FROM isn't in the catalog", () => {
       expect(response.status).toBe(400)
       expect(await response.json()).toEqual({
         error: {
-          message: `Modelfile "ghost" (${path.join(modelfileDir, "ghost.Modelfile")}) targets unavailable model "no-such-model".`,
+          message: `Modelfile "ghost" (ghost.Modelfile) targets unavailable model "no-such-model".`,
           type: "invalid_request_error",
         },
       })
