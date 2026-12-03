@@ -26,6 +26,12 @@ function withContextWindow(model: Model, window: number | undefined): Model {
   }
 }
 
+/** A catalog row a Modelfile serves: the model to list, and the file. */
+export interface ModelfileRow {
+  model: Model
+  modelfile: Modelfile
+}
+
 /**
  * The catalog rows Modelfile aliases add to a model list: a copy of the
  * resolved `FROM` model under the alias name. `models` is the full catalog.
@@ -36,13 +42,14 @@ function withContextWindow(model: Model, window: number | undefined): Model {
  * answers 400. The row is the model that serves the alias (a long-context
  * variant when `num_ctx` needs one), with `num_ctx` as its window. An
  * `ALIAS` that is a real model id gives a row that replaces that model's,
- * keeping its display name; one that is a hidden variant id gives none.
+ * keeping its display name; one that is a hidden variant id gives none. Each
+ * row carries its Modelfile, so a list can mark it.
  */
 export function aliasModels(
   models: ReadonlyArray<Model>,
   files: ReadonlyMap<string, Modelfile>,
-): Array<Model> {
-  const aliases: Array<Model> = []
+): Array<ModelfileRow> {
+  const rows: Array<ModelfileRow> = []
   for (const name of files.keys()) {
     const result = resolveModelMapping({
       requestedModel: name,
@@ -54,11 +61,14 @@ export function aliasModels(
     if (result.status !== "resolved" || !result.modelfile) continue
     const real = models.find((model) => model.id === name)
     if (real && isVariantId(name)) continue
-    aliases.push({
-      ...withContextWindow(result.model, result.modelfile.contextWindow),
-      id: name,
-      name: real?.name ?? name,
+    rows.push({
+      model: {
+        ...withContextWindow(result.model, result.modelfile.contextWindow),
+        id: name,
+        name: real?.name ?? name,
+      },
+      modelfile: result.modelfile,
     })
   }
-  return aliases
+  return rows
 }

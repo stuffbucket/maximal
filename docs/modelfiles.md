@@ -272,6 +272,22 @@ Anthropic lists but not Codex's. Codex's entry takes the `FROM` model's catalog
 entry and sets its default reasoning level to the Modelfile's effort and its
 context window to `num_ctx`.
 
+In the OpenAI and Anthropic shapes, every row a Modelfile serves has one extra
+field, `modelfile`, which tells it from a real model:
+
+```json
+"modelfile": { "name": "opus-high", "from": "claude-opus-5.5", "aliases": ["claude-opus-5.5"] }
+```
+
+`name` is the file's own name, `from` its `FROM`, and `aliases` its `ALIAS`
+names (`[]` when it has none). The file-name row, each `ALIAS` row, and an
+`ALIAS` row that replaces a real model's row all carry it, and it names the
+file in each case, not the name that row is listed under. A real model's row
+has no `modelfile` field. Every other field of a row is the same with or
+without it. Codex's `models` catalog entries have no `modelfile` field, since
+Codex parses that catalog strictly; the OpenAI-shaped `data` list sent
+alongside it does.
+
 ## Status
 
 Every file in the folder has a status:
