@@ -22,6 +22,8 @@ import { subscribeModelCatalogChanged } from "~/lib/runtime-state/state"
 
 import type { Modelfile, ModelfileOptions } from "./modelfile-parse"
 
+import { RESPONSES_MIN_OUTPUT_TOKENS } from "./responses-limits"
+
 /** The sampling settings a request field carries. */
 export type SamplingSetting =
   | "temperature"
@@ -67,7 +69,19 @@ const WIRE_TAKES: Readonly<
   chat: new Set(["temperature", "top_p", "stop", "seed"]),
 }
 
-/** The wire a `route` request for `model` travels on. */
+/** The wire a `/v1/messages` request travels on, from the transport the
+ *  handler chose for it. */
+export function messagesWire(
+  transport: "messages" | "responses" | "chat",
+): ModelfileWire {
+  if (transport === "messages") return "messages"
+  return transport === "responses" ?
+      "messages-via-responses"
+    : "messages-via-chat"
+}
+
+/** The wire a `route` request for `model` usually travels on (the status
+ *  uses it; a request uses the transport the handler actually chose). */
 export function wireFor(
   route: "messages" | "responses" | "chat",
   model: Model,
@@ -248,25 +262,52 @@ export function modelfileAdjustments(
       `num_predict ${wanted} is cut to ${model.id}'s ${limit}-token output limit`,
     )
   }
+  const sent =
+    wanted === undefined || limit === undefined ?
+      wanted
+    : Math.min(wanted, limit)
+  if (
+    wire === "messages-via-responses"
+    && sent !== undefined
+    && sent < RESPONSES_MIN_OUTPUT_TOKENS
+  ) {
+    adjustments.push(
+      `num_predict ${sent} is raised to ${RESPONSES_MIN_OUTPUT_TOKENS} (the least sent through the Responses API)`,
+    )
+  }
   return adjustments
 }
 
+/** What a request is being served with. */
+export interface ModelfileTarget {
+  modelfile: Modelfile
+  model: Model
+  wire: ModelfileWire
+}
+
 /**
- * Starts applying `modelfile` to the current request: records its
- * `on_unsupported` policy for the request, and returns the client's 400
- * message when the policy is `error` and a setting can't be applied as
- * written. With `warn`, what changes goes in the response's warning header.
+ * Starts applying a Modelfile to the current request: records its
+ * `on_unsupported` policy and the sampling settings it applies (the only
+ * ones a refusal retry may drop), and returns the client's 400 message when
+ * the policy is `error` and a setting can't be applied as written. With
+ * `warn`, what changes goes in the response's warning header.
  */
 function startModelfileRequest(
-  modelfile: Modelfile,
-  model: Model,
-  wire: ModelfileWire,
+  { modelfile, model, wire }: ModelfileTarget,
+  extra: ReadonlyArray<string> = [],
 ): string | undefined {
   const policy = modelfile.onUnsupported ?? "warn"
+  const off = switchedOffSampling(modelfile, model, wire)
+  const applied = setSampling(modelfile.options).filter(
+    (setting) => !off.has(setting),
+  )
+  const context = { policy, notes: [] as Array<string>, applied }
   const store = requestContext.getStore()
-  const context = { policy, notes: [] as Array<string> }
   if (store) store.modelfile = context
-  const adjustments = modelfileAdjustments(modelfile, model, wire)
+  const adjustments = [
+    ...modelfileAdjustments(modelfile, model, wire),
+    ...extra,
+  ]
   if (adjustments.length === 0) return undefined
   const named = `Modelfile "${modelfile.name}" (${modelfile.file.split(/[\\/]/).pop() ?? modelfile.file})`
   if (policy === "error") {
@@ -276,18 +317,12 @@ function startModelfileRequest(
   return undefined
 }
 
-/** Applies `modelfile` to a `/v1/messages` request served by `model`. */
-export function applyModelfileToMessages(
+/** Puts the Modelfile's `SYSTEM` and example turns into a `/v1/messages`
+ *  payload (also used to count its tokens). */
+export function applyModelfilePrompt(
   payload: AnthropicMessagesPayload,
   modelfile: Modelfile,
-  model: Model,
-): string | undefined {
-  const refusal = startModelfileRequest(
-    modelfile,
-    model,
-    wireFor("messages", model),
-  )
-  if (refusal) return refusal
+): void {
   const system = systemText(modelfile)
   if (system !== undefined) {
     payload.system =
@@ -297,11 +332,63 @@ export function applyModelfileToMessages(
   }
   const turns = exampleTurns(modelfile)
   if (turns.length > 0) payload.messages = [...turns, ...payload.messages]
+}
+
+/** A thinking budget that fits under `limit`: Anthropic needs it below
+ *  `max_tokens` and at least 1024. Undefined when nothing has to change. */
+function fittedThinkingBudget(
+  payload: AnthropicMessagesPayload,
+  limit: number | undefined,
+): number | undefined {
+  const thinking = payload.thinking as
+    | { type?: string; budget_tokens?: number }
+    | undefined
+  const budget = thinking?.budget_tokens
+  if (thinking?.type !== "enabled" || budget === undefined) return undefined
+  if (limit === undefined || budget < limit) return undefined
+  return Math.max(1024, limit - 1)
+}
+
+/**
+ * Applies a Modelfile to a `/v1/messages` request travelling on `wire` (from
+ * the transport the handler chose). The file's choice between
+ * `temperature` and `top_p` wins over the client's on Claude, which takes
+ * only one; a client's thinking budget is lowered to fit `num_predict`.
+ */
+export function applyModelfileToMessages(
+  payload: AnthropicMessagesPayload,
+  target: ModelfileTarget,
+): string | undefined {
+  const { modelfile, model, wire } = target
   const limit = outputLimit(modelfile, model)
-  if (limit !== undefined) payload.max_tokens = limit
+  const budget =
+    wire === "messages" ? fittedThinkingBudget(payload, limit) : undefined
+  const extra =
+    budget === undefined ?
+      []
+    : [`the thinking budget is lowered to ${budget} to fit num_predict`]
+  const refusal = startModelfileRequest(target, extra)
+  if (refusal) return refusal
+  applyModelfilePrompt(payload, modelfile)
+  if (limit !== undefined) {
+    payload.max_tokens =
+      budget !== undefined && budget >= limit ? budget + 1 : limit
+  }
+  if (budget !== undefined && payload.thinking) {
+    payload.thinking = { ...payload.thinking, budget_tokens: budget }
+  }
   const options = modelfile.options ?? {}
-  const off = switchedOffSampling(modelfile, model, wireFor("messages", model))
+  const off = switchedOffSampling(modelfile, model, wire)
   applySampling(payload, options, off)
+  if (
+    wire === "messages"
+    && options.top_p !== undefined
+    && !off.has("top_p")
+    && options.temperature === undefined
+  ) {
+    // Claude takes temperature or top_p, not both; the file chose top_p.
+    payload.temperature = undefined
+  }
   if (off.has("stop")) delete payload.stop_sequences
   else if (options.stop) payload.stop_sequences = options.stop
   return undefined
@@ -313,7 +400,7 @@ export function applyModelfileToResponses(
   modelfile: Modelfile,
   model: Model,
 ): string | undefined {
-  const refusal = startModelfileRequest(modelfile, model, "responses")
+  const refusal = startModelfileRequest({ modelfile, model, wire: "responses" })
   if (refusal) return refusal
   const system = systemText(modelfile)
   if (system !== undefined) {
@@ -341,7 +428,7 @@ export function applyModelfileToChat(
   modelfile: Modelfile,
   model: Model,
 ): string | undefined {
-  const refusal = startModelfileRequest(modelfile, model, "chat")
+  const refusal = startModelfileRequest({ modelfile, model, wire: "chat" })
   if (refusal) return refusal
   const system = systemText(modelfile)
   const turns = exampleTurns(modelfile)
@@ -442,13 +529,20 @@ export async function retryWithoutRefusedSampling(
   // A file set to error gets the model's refusal as it is.
   if (!context || context.policy === "error") return response
   const body = payload as Record<string, unknown>
-  const present = Object.keys(FIELDS).filter(
-    (field) => body[field] !== undefined && body[field] !== null,
-  )
+  // Only settings the file applied: a field the client sent alone is the
+  // client's, and is left as it was.
+  const present = Object.entries(FIELDS)
+    .filter(
+      ([field, setting]) =>
+        context.applied.includes(setting)
+        && body[field] !== undefined
+        && body[field] !== null,
+    )
+    .map(([field]) => field)
   if (present.length === 0) return response
   const text = await response.clone().text()
-  const named = present.filter((field) => mentions(text, field))
-  const dropped = named.length > 0 ? named : present
+  const dropped = present.filter((field) => mentions(text, field))
+  if (dropped.length === 0) return response
   const retry = Object.fromEntries(
     Object.entries(body).filter(([key]) => !dropped.includes(key)),
   )

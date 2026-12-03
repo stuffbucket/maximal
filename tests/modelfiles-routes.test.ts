@@ -1223,3 +1223,73 @@ describe("on_unsupported", () => {
     )
   })
 })
+
+describe("review fixes for settings", () => {
+  test("a field only the client sent is never retried or learned", async () => {
+    refusing("temperature")
+    writeModelfile("plain", "FROM gpt-test\nPARAMETER top_p 0.5\n")
+
+    const response = await post("/v1/chat/completions", {
+      model: "plain",
+      messages: hello,
+      temperature: 1.5,
+    })
+
+    expect(response.status).toBe(400)
+    expect(sent).toHaveLength(1)
+  })
+
+  test("on Claude, the file's top_p wins over the client's temperature", async () => {
+    writeModelfile("nucleus", "FROM claude-ctx\nPARAMETER top_p 0.5\n")
+
+    await post("/v1/messages", {
+      model: "nucleus",
+      max_tokens: 64,
+      messages: hello,
+      temperature: 1,
+    })
+
+    const body = onlySent().body
+    expect(body.top_p).toBe(0.5)
+    expect("temperature" in body).toBe(false)
+  })
+
+  test("a thinking budget is lowered to fit num_predict", async () => {
+    writeModelfile("short", "FROM claude-ctx\nPARAMETER num_predict 800\n")
+
+    const response = await post("/v1/messages", {
+      model: "short",
+      max_tokens: 32_000,
+      messages: hello,
+      thinking: { type: "enabled", budget_tokens: 31_999 },
+    })
+
+    const body = onlySent().body
+    expect(body.max_tokens).toBe(1025)
+    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 1024 })
+    expect(response.headers.get("Maximal-Modelfile-Warning")).toBe(
+      "the thinking budget is lowered to 1024 to fit num_predict",
+    )
+  })
+
+  test("count_tokens counts the Modelfile's SYSTEM and example turns", async () => {
+    process.env.ANTHROPIC_API_KEY = "test-key"
+    writeModelfile(
+      "sys",
+      "FROM claude-ctx\nSYSTEM Be terse.\nMESSAGE user Example\n",
+    )
+
+    await post("/v1/messages/count_tokens", {
+      model: "sys",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    const body = onlySent().body
+    expect(body.system).toBe("Be terse.")
+    expect((body.messages as Array<unknown>)[0]).toEqual({
+      role: "user",
+      content: "Example",
+    })
+  })
+})

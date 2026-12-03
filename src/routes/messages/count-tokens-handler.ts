@@ -16,6 +16,7 @@ import {
   ANTHROPIC_API_VERSION,
 } from "~/lib/models/anthropic-types"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import { applyModelfilePrompt } from "~/lib/models/modelfile-apply"
 import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { getTokenCount } from "~/lib/models/tokenizer"
@@ -116,6 +117,10 @@ export async function handleCountTokens(c: Context) {
       mapping.status === "resolved" && mapping.modelfile ?
         reverseId(mapping.modelfile.from)
       : mapping.resolvedModel
+    // Its SYSTEM and example turns are part of what the model reads.
+    if (mapping.status === "resolved" && mapping.modelfile) {
+      applyModelfilePrompt(anthropicPayload, mapping.modelfile)
+    }
 
     // Try Anthropic's real endpoint first (Claude models only)
     const anthropicResult = await countTokensViaAnthropic(c, anthropicPayload)

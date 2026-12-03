@@ -15,7 +15,10 @@ import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases
 import { type AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
-import { applyModelfileToMessages } from "~/lib/models/modelfile-apply"
+import {
+  applyModelfileToMessages,
+  messagesWire,
+} from "~/lib/models/modelfile-apply"
 import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import {
   type Modelfile,
@@ -189,6 +192,17 @@ function applyModelMapping(
   }
   payload.model = resolveCopilotVariant(c, payload, mapping.resolvedModel)
   return {}
+}
+
+/** The transport a request goes upstream on: the loop's when server tools
+ *  drive it, else the one the endpoint selection picks below. */
+function messagesTransport(
+  loop: ServerToolLoop,
+  selectedModel: Model,
+): "messages" | "responses" | "chat" {
+  if (loop.active) return loop.transport
+  if (shouldUseMessagesApi(selectedModel)) return "messages"
+  return shouldUseResponsesApi(selectedModel) ? "responses" : "chat"
 }
 
 /** How a request's server tools take it through the loop. */
@@ -398,11 +412,11 @@ export async function handleCompletion(c: Context) {
   // classified (session, subagent, compaction), which reads the client's own
   // system prompt and first message.
   if (modelfile && selectedModel) {
-    const refusal = applyModelfileToMessages(
-      anthropicPayload,
+    const refusal = applyModelfileToMessages(anthropicPayload, {
       modelfile,
-      selectedModel,
-    )
+      model: selectedModel,
+      wire: messagesWire(messagesTransport(loop, selectedModel)),
+    })
     if (refusal) {
       return c.json(
         { error: { message: refusal, type: "invalid_request_error" } },

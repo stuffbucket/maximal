@@ -115,6 +115,7 @@ describe("modelfileWarnings", () => {
       "min_p is off (Copilot models don't take it) on /v1/messages, /responses, /chat/completions",
       "top_k is off (this route has no such field for the model) on /v1/messages, /responses, /chat/completions",
       "num_predict 4000 is cut to gpt-x's 1000-token output limit on /v1/messages, /responses, /chat/completions",
+      "num_predict 1000 is raised to 12800 (the least sent through the Responses API) on /v1/messages",
       "REQUIRES is ignored for a Copilot model",
     ])
   })

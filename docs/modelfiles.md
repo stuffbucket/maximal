@@ -115,7 +115,12 @@ How each setting is applied:
   in file order (on `/chat/completions`, after the system messages).
 - `num_predict` becomes `max_tokens` (`/v1/messages`, `/chat/completions`)
   or `max_output_tokens` (`/responses`). Above the model's output limit it is
-  cut to the limit.
+  cut to the limit. A `/v1/messages` request served through the Responses
+  API is sent with at least 12,800, so a smaller `num_predict` is raised to
+  that. When the client asks for a thinking budget that doesn't fit under
+  `num_predict` (Anthropic needs it lower), the budget is lowered to fit (at
+  least 1,024). Each of these counts as a change for `on_unsupported`.
+- `/v1/messages/count_tokens` counts the `SYSTEM` text and example turns too.
 - `temperature`, `top_p`, `top_k`, `seed` and `stop` are sent where the
   route has a field for them: `/v1/messages` takes `temperature`, `top_p`,
   `top_k` and `stop` (as `stop_sequences`); `/responses` takes `temperature`
@@ -124,17 +129,21 @@ How each setting is applied:
   `top_p`, and one served through chat completions `temperature`, `top_p` and
   `stop`. Claude models with adaptive thinking take none of `temperature`,
   `top_p` and `top_k`, and other Claude models take `temperature` or `top_p`,
-  not both (`top_p` is switched off).
+  not both: when the file sets only `top_p`, a `temperature` from the client
+is removed so the file's choice stands, and when it sets both, `top_p` is
+switched off. Which of these applies follows the route the request actually
+takes, including the one Maximal picks for server tools.
 - `TEMPLATE`, `ADAPTER`, `min_p`, `repeat_penalty`, `repeat_last_n` and
   `draft_num_predict` are switched off for every Copilot model.
 
 A sampling setting a model refuses is learned. When Copilot answers a
-Modelfile request with a `400` that names `temperature`, `top_p`, `top_k`,
-`seed` or `stop` (or names none of them while the request carries some),
-Maximal sends the request once more without them. If that works, the model
-is remembered to refuse them, and they are switched off for it until
-Copilot's model list is fetched again or Maximal restarts. If it doesn't, the
-first error is returned.
+Modelfile request with a `400` that names a sampling setting the file
+applied (`temperature`, `top_p`, `top_k`, `seed` or `stop`), Maximal sends
+the request once more without it. If that works, the model is remembered to
+refuse it, and it is switched off for that model until Copilot's model list
+is fetched again or Maximal restarts. If it doesn't, the first error is
+returned. A field the client sent on its own is never dropped or learned,
+and an error that names none of the file's settings isn't retried.
 
 `on_unsupported` says what happens when a setting is switched off or
 `num_predict` is cut:
@@ -142,7 +151,7 @@ first error is returned.
 | Value | The request | The client | The log |
 | --- | --- | --- | --- |
 | `drop` | Sent without it. | Nothing. | Nothing (the file's status still lists it). |
-| `warn` (default) | Sent without it. | A `Maximal-Modelfile-Warning` response header saying what changed. | Once, when it starts. |
+| `warn` (default) | Sent without it. | A `Maximal-Modelfile-Warning` response header saying what changed (a refusal learned partway through a streamed server-tool request is logged only, as the headers have gone). | Once, when it starts. |
 | `error` | Not sent. | `400`: `Modelfile "<name>" (<file name>) can't be applied as written to <model> on <route>: <what>. Remove those settings, or set PARAMETER on_unsupported to warn or drop.` A refusal from the model is returned as it is, without a retry. | Once, when it starts. |
 
 ## How a request is served

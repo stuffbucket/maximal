@@ -453,3 +453,20 @@ describe("on_unsupported", () => {
     )
   })
 })
+
+describe("parser edge cases from review", () => {
+  test("num_predict -1 then a value is still a repeat", () => {
+    expect(
+      failure("FROM a\nPARAMETER num_predict -1\nPARAMETER num_predict 100\n")
+        .message,
+    ).toBe("num_predict appears more than once")
+  })
+
+  test('text after a closing """ is an error', () => {
+    expect(failure('FROM a\nSYSTEM """hi""" there\n')).toEqual({
+      ok: false,
+      line: 2,
+      message: 'SYSTEM has text after its closing """',
+    })
+  })
+})

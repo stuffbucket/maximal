@@ -135,6 +135,14 @@ function instructionsOf(
       if (!closed) return { line, message: `${word}'s """ is never closed` }
       rest = parts.join("\n")
     }
+    const closes = rest.lastIndexOf(TRIPLE)
+    if (
+      closes !== -1
+      && rest.indexOf(TRIPLE) !== closes
+      && rest.slice(closes + TRIPLE.length).trim() !== ""
+    ) {
+      return { line, message: `${word} has text after its closing """` }
+    }
     out.push({ line, word, rest })
   }
   return out
@@ -174,6 +182,9 @@ interface Draft {
   contextWindow?: number
   onUnsupported?: ModelfilePolicy
   options: ModelfileOptions
+  /** Every parameter set so far, including a `num_predict -1` that leaves
+   *  nothing stored. */
+  seen: Set<string>
   system?: string
   messages: Array<ModelfileMessage>
   template?: string
@@ -256,7 +267,8 @@ function applyNumber(
     && (rule.max === undefined || number <= rule.max)
     && (parameter !== "num_predict" || number !== 0)
   if (!valid) return `${parameter} must be ${rule.hint}`
-  if (parameter in draft.options) return `${parameter} appears more than once`
+  if (draft.seen.has(parameter)) return `${parameter} appears more than once`
+  draft.seen.add(parameter)
   // Ollama's -1 means no limit: the same as leaving it out.
   if (parameter === "num_predict" && number === -1) return null
   draft.options[parameter] = number
@@ -503,6 +515,7 @@ export function parseModelfile(file: string, text: string): ParseResult {
     name,
     aliases: [],
     options: {},
+    seen: new Set(),
     messages: [],
     license: [],
     capabilities: [],
