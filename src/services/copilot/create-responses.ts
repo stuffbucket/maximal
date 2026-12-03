@@ -3,6 +3,7 @@ import { events } from "fetch-event-stream"
 
 import { copilotBaseUrl } from "~/lib/config/api-config"
 import { sendRequest } from "~/lib/http/send-request"
+import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { state } from "~/lib/runtime-state/state"
 
 import type { Initiator } from "./agent-initiator"
@@ -429,6 +430,14 @@ export const createResponses = async (
       })
     }
   }
+
+  response = await retryWithoutRefusedSampling(response, payload, (body) =>
+    sendRequest(`${copilotBaseUrl(state)}/responses`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    }),
+  )
 
   return finishUpstreamResponse<ResponsesResult>(response, {
     stream: Boolean(payload.stream),

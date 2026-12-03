@@ -15,8 +15,13 @@ import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases
 import { type AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import { applyModelfileToMessages } from "~/lib/models/modelfile-apply"
 import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
-import { type ModelfileEffort, modelfiles } from "~/lib/models/modelfiles"
+import {
+  type Modelfile,
+  type ModelfileEffort,
+  modelfiles,
+} from "~/lib/models/modelfiles"
 import { findEndpointModel } from "~/lib/models/models"
 import {
   createHandlerLogger,
@@ -159,7 +164,11 @@ function resolveRequestId(
 function applyModelMapping(
   c: Context,
   payload: AnthropicMessagesPayload,
-): { error?: Response; modelfileEffort?: ModelfileEffort } {
+): {
+  error?: Response
+  modelfile?: Modelfile
+  modelfileEffort?: ModelfileEffort
+} {
   const config = getConfig()
   const mapping = resolveAnthropicModelAlias({
     requestedModel: reverseId(payload.model),
@@ -173,7 +182,10 @@ function applyModelMapping(
   }
   if (mapping.status === "resolved" && mapping.modelfile) {
     payload.model = mapping.resolvedModel
-    return { modelfileEffort: mapping.modelfile.reasoningEffort }
+    return {
+      modelfile: mapping.modelfile,
+      modelfileEffort: mapping.modelfile.reasoningEffort,
+    }
   }
   payload.model = resolveCopilotVariant(c, payload, mapping.resolvedModel)
   return {}
@@ -295,10 +307,11 @@ export async function handleCompletion(c: Context) {
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
   await prepareModelfileContext(reverseId(anthropicPayload.model))
-  const { error: mappingError, modelfileEffort } = applyModelMapping(
-    c,
-    anthropicPayload,
-  )
+  const {
+    error: mappingError,
+    modelfile,
+    modelfileEffort,
+  } = applyModelMapping(c, anthropicPayload)
   if (mappingError) return mappingError
 
   sanitizeIdeTools(anthropicPayload)
@@ -380,6 +393,23 @@ export async function handleCompletion(c: Context) {
     isCompact: compactType === COMPACT_REQUEST,
     viaWebTools: loop.active && loop.transport !== "messages",
   })
+
+  // The Modelfile's other settings go in after the request has been
+  // classified (session, subagent, compaction), which reads the client's own
+  // system prompt and first message.
+  if (modelfile && selectedModel) {
+    const refusal = applyModelfileToMessages(
+      anthropicPayload,
+      modelfile,
+      selectedModel,
+    )
+    if (refusal) {
+      return c.json(
+        { error: { message: refusal, type: "invalid_request_error" } },
+        400,
+      )
+    }
+  }
 
   const budgetRequest = {
     model: anthropicPayload.model,

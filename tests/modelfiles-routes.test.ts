@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- every inference route driven through one shared Modelfile harness */
 import {
   afterEach,
   beforeEach,
@@ -14,13 +15,15 @@ import path from "node:path"
 
 import { __resetBudgetServiceForTests } from "~/lib/budget/runtime"
 import { getConfig, writeConfig } from "~/lib/config/config"
+import { traceIdMiddleware } from "~/lib/http/trace"
+import { __resetRefusedSettingsForTests } from "~/lib/models/modelfile-apply"
 import { __setContextLookupForTests } from "~/lib/models/modelfile-context"
 import {
   __setModelfileRegistryForTests,
   createModelfileRegistry,
 } from "~/lib/models/modelfiles"
 import { PATHS } from "~/lib/platform/paths"
-import { state } from "~/lib/runtime-state/state"
+import { setModels, state } from "~/lib/runtime-state/state"
 import { closeUsageStore } from "~/lib/token-usage"
 import { completionRoutes } from "~/routes/chat-completions/route"
 import { messageRoutes } from "~/routes/messages/route"
@@ -195,6 +198,7 @@ function upstream(input: string | URL | Request, init?: RequestInit): Response {
 
 function app(): Hono {
   const hono = new Hono()
+  hono.use(traceIdMiddleware)
   hono.route("/v1/messages", messageRoutes)
   hono.route("/v1/responses", responsesRoutes)
   hono.route("/v1/chat/completions", completionRoutes)
@@ -268,6 +272,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  __resetRefusedSettingsForTests()
   __setContextLookupForTests(undefined)
   __setModelfileRegistryForTests(undefined)
   fs.rmSync(modelfileDir, { recursive: true, force: true })
@@ -916,5 +921,305 @@ describe("ALIAS", () => {
 
     expect(response.status).toBe(200)
     expect(onlySent().body.model).toBe("gpt-test")
+  })
+})
+
+describe("the rest of a Modelfile's settings", () => {
+  const FULL = [
+    "FROM claude-ctx",
+    "SYSTEM Be terse.",
+    "MESSAGE user Example question",
+    "MESSAGE assistant Example answer",
+    "PARAMETER num_predict 300",
+    "PARAMETER temperature 0.4",
+    "PARAMETER top_k 20",
+    "PARAMETER seed 7",
+    'PARAMETER stop "END"',
+  ].join("\n")
+
+  test("/v1/messages: system first, example turns first, settings applied, seed off", async () => {
+    writeModelfile("full", FULL)
+
+    await post("/v1/messages", {
+      model: "full",
+      max_tokens: 64,
+      system: "Client system.",
+      messages: hello,
+      temperature: 1,
+    })
+
+    const body = onlySent().body
+    expect(body.system).toBe("Be terse.\n\nClient system.")
+    expect(body.messages).toEqual([
+      { role: "user", content: "Example question" },
+      { role: "assistant", content: "Example answer" },
+      { role: "user", content: "hello" },
+    ])
+    expect(body.max_tokens).toBe(300)
+    expect(body.temperature).toBe(0.4)
+    expect(body.top_k).toBe(20)
+    expect(body.stop_sequences).toEqual(["END"])
+    expect("seed" in body).toBe(false)
+  })
+
+  test("/v1/messages to a model that takes no sampling settings removes them, the client's too", async () => {
+    writeModelfile("warm", "FROM claude-opus-5.5\nPARAMETER temperature 0.4\n")
+
+    await post("/v1/messages", {
+      model: "warm",
+      max_tokens: 64,
+      messages: hello,
+      temperature: 0.9,
+    })
+
+    expect("temperature" in onlySent().body).toBe(false)
+  })
+
+  test("leaves a setting the Modelfile doesn't set as the client sent it", async () => {
+    writeModelfile("plain", "FROM claude-ctx\nSYSTEM Hi.\n")
+
+    await post("/v1/messages", {
+      model: "plain",
+      max_tokens: 64,
+      messages: hello,
+      temperature: 0.9,
+    })
+
+    expect(onlySent().body.temperature).toBe(0.9)
+  })
+
+  test("clamps num_predict to the model's output limit", async () => {
+    writeModelfile("long", "FROM claude-ctx\nPARAMETER num_predict 5000\n")
+
+    await post("/v1/messages", {
+      model: "long",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(onlySent().body.max_tokens).toBe(1000)
+  })
+
+  test("/v1/responses: instructions first, turns before the input, top_k and stop off", async () => {
+    writeModelfile("resp", FULL.replace("FROM claude-ctx", "FROM gpt-test"))
+
+    await post("/v1/responses", {
+      model: "resp",
+      input: "hello",
+      instructions: "Client says.",
+    })
+
+    const body = onlySent().body
+    expect(body.instructions).toBe("Be terse.\n\nClient says.")
+    expect(body.input).toEqual([
+      { role: "user", content: "Example question" },
+      { role: "assistant", content: "Example answer" },
+      { role: "user", content: "hello" },
+    ])
+    expect(body.max_output_tokens).toBe(300)
+    expect(body.temperature).toBe(0.4)
+    expect("top_k" in body).toBe(false)
+    expect("stop" in body).toBe(false)
+  })
+
+  test("/v1/chat/completions: system before the client's, turns after it, seed and stop applied", async () => {
+    writeModelfile("chat", FULL.replace("FROM claude-ctx", "FROM gpt-test"))
+
+    await post("/v1/chat/completions", {
+      model: "chat",
+      messages: [
+        { role: "system", content: "Client system." },
+        { role: "user", content: "hello" },
+      ],
+    })
+
+    const body = onlySent().body
+    expect(body.messages).toEqual([
+      { role: "system", content: "Be terse." },
+      { role: "system", content: "Client system." },
+      { role: "user", content: "Example question" },
+      { role: "assistant", content: "Example answer" },
+      { role: "user", content: "hello" },
+    ])
+    expect(body.max_tokens).toBe(300)
+    expect(body.seed).toBe(7)
+    expect(body.stop).toEqual(["END"])
+    expect("top_k" in body).toBe(false)
+  })
+})
+
+/** An upstream that rejects any request carrying `field`, as a model
+ *  that refuses a sampling setting does. */
+function refusing(field: string, retryOk = true) {
+  let calls = 0
+  ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    calls += 1
+    const body = JSON.parse(
+      (init?.body as string | undefined) ?? "{}",
+    ) as Record<string, unknown>
+    if (field in body || (calls > 1 && !retryOk)) {
+      sent.push({
+        url: input instanceof Request ? input.url : input.toString(),
+        body,
+      })
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            error: { message: `${field} is not supported for this model` },
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        ),
+      )
+    }
+    return Promise.resolve(upstream(input, init))
+  }) as unknown as typeof fetch
+}
+
+describe("a sampling setting the model refuses", () => {
+  test("is dropped, retried once, and off for later requests", async () => {
+    refusing("temperature")
+    writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
+
+    const first = await post("/v1/chat/completions", {
+      model: "cool",
+      messages: hello,
+    })
+    expect(first.status).toBe(200)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.body.temperature).toBeUndefined()
+
+    sent = []
+    const second = await post("/v1/chat/completions", {
+      model: "cool",
+      messages: hello,
+      temperature: 0.8,
+    })
+    expect(second.status).toBe(200)
+    expect(sent).toHaveLength(1)
+    expect("temperature" in (sent[0]?.body ?? {})).toBe(false)
+  })
+
+  test("keeps the first error when the retry fails too, and learns nothing", async () => {
+    refusing("temperature", false)
+    writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
+
+    const response = await post("/v1/chat/completions", {
+      model: "cool",
+      messages: hello,
+    })
+    expect(response.status).toBe(400)
+
+    sent = []
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => Promise.resolve(upstream(input, init))) as unknown as typeof fetch
+    await post("/v1/chat/completions", { model: "cool", messages: hello })
+    expect(onlySent().body.temperature).toBe(0.2)
+  })
+
+  test("isn't retried for a request that doesn't go through a Modelfile", async () => {
+    refusing("temperature")
+
+    const response = await post("/v1/chat/completions", {
+      model: "gpt-test",
+      messages: hello,
+      temperature: 0.5,
+    })
+
+    expect(response.status).toBe(400)
+    expect(sent).toHaveLength(1)
+  })
+
+  test("is forgotten when Copilot's model list is replaced", async () => {
+    refusing("temperature")
+    writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
+    await post("/v1/chat/completions", { model: "cool", messages: hello })
+
+    setModels({ ...(state.models ?? { object: "list", data: [] }) })
+    sent = []
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => Promise.resolve(upstream(input, init))) as unknown as typeof fetch
+    await post("/v1/chat/completions", { model: "cool", messages: hello })
+    expect(onlySent().body.temperature).toBe(0.2)
+  })
+})
+
+describe("on_unsupported", () => {
+  const TOP_K = "FROM gpt-test\nPARAMETER top_k 20\nPARAMETER temperature 0.3\n"
+
+  test("warn (the default) sends without the setting and says so in a header", async () => {
+    writeModelfile("k", TOP_K)
+
+    const response = await post("/v1/responses", { model: "k", input: "hello" })
+
+    expect(response.status).toBe(200)
+    expect("top_k" in onlySent().body).toBe(false)
+    expect(onlySent().body.temperature).toBe(0.3)
+    expect(response.headers.get("Maximal-Modelfile-Warning")).toBe(
+      "top_k is off (this route has no such field for the model)",
+    )
+  })
+
+  test("drop sends without the setting and says nothing", async () => {
+    writeModelfile("k", `${TOP_K}PARAMETER on_unsupported drop\n`)
+
+    const response = await post("/v1/responses", { model: "k", input: "hello" })
+
+    expect(response.status).toBe(200)
+    expect("top_k" in onlySent().body).toBe(false)
+    expect(response.headers.get("Maximal-Modelfile-Warning")).toBeNull()
+  })
+
+  test("error answers 400 naming the setting, the model and the fix", async () => {
+    writeModelfile("k", `${TOP_K}PARAMETER on_unsupported error\n`)
+
+    const response = await post("/v1/responses", { model: "k", input: "hello" })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: {
+        message:
+          'Modelfile "k" (k.Modelfile) can\'t be applied as written to gpt-test on /responses: top_k is off (this route has no such field for the model). Remove those settings, or set PARAMETER on_unsupported to warn or drop.',
+        type: "invalid_request_error",
+      },
+    })
+    expect(sent).toHaveLength(0)
+  })
+
+  test("error passes a model's refusal through without retrying", async () => {
+    refusing("temperature")
+    writeModelfile(
+      "cool",
+      "FROM gpt-test\nPARAMETER temperature 0.2\nPARAMETER on_unsupported error\n",
+    )
+
+    const response = await post("/v1/chat/completions", {
+      model: "cool",
+      messages: hello,
+    })
+
+    expect(response.status).toBe(400)
+    expect(sent).toHaveLength(1)
+  })
+
+  test("warn reports a refused setting in the header of the retried response", async () => {
+    refusing("temperature")
+    writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
+
+    const response = await post("/v1/chat/completions", {
+      model: "cool",
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get("Maximal-Modelfile-Warning")).toBe(
+      "gpt-test refused temperature; sent without it, and switched off from now on",
+    )
   })
 })

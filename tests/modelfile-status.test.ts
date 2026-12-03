@@ -94,6 +94,7 @@ describe("modelfileStatuses", () => {
         name: "opus",
         state: "active",
         from: "claude-opus-5.5",
+        policy: "warn",
       },
     ])
   })

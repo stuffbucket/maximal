@@ -2,6 +2,8 @@ import type { Context } from "hono"
 
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
+import type { Model } from "~/services/copilot/get-models"
+
 import { admitChat, createBudgetUsageFinisher } from "~/lib/budget/runtime"
 import { getConfig } from "~/lib/config/config"
 import { awaitApproval } from "~/lib/http/approval"
@@ -14,6 +16,7 @@ import {
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { applyModelfileToChat } from "~/lib/models/modelfile-apply"
 import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
@@ -84,6 +87,36 @@ function applyModelfileEffort(
   payload.reasoning_effort = effort === "max" && !listsMax ? "xhigh" : effort
 }
 
+/** Applies a Modelfile's settings; the 400 when its on_unsupported is
+ *  error and one can't be applied. */
+function applyChatModelfile(
+  c: Context,
+  {
+    payload,
+    mapping,
+    selectedModel,
+  }: {
+    payload: ChatCompletionsPayload
+    mapping: ModelMappingResult
+    selectedModel: Model | undefined
+  },
+): Response | undefined {
+  if (mapping.status !== "resolved" || !mapping.modelfile || !selectedModel) {
+    return undefined
+  }
+  const refusal = applyModelfileToChat(
+    payload,
+    mapping.modelfile,
+    selectedModel,
+  )
+  return refusal ?
+      c.json(
+        { error: { message: refusal, type: "invalid_request_error" } },
+        400,
+      )
+    : undefined
+}
+
 export async function handleCompletion(c: Context) {
   await checkRateLimit(state)
 
@@ -115,6 +148,9 @@ export async function handleCompletion(c: Context) {
   }
 
   if (state.manualApprove) await awaitApproval()
+
+  const refused = applyChatModelfile(c, { payload, mapping, selectedModel })
+  if (refused) return refused
 
   const advertisedMaxTokens = payload.max_tokens
   if (isNullish(payload.max_tokens)) {

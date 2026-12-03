@@ -97,35 +97,6 @@ describe("parseModelfile", () => {
     })
   })
 
-  test.each([
-    "SYSTEM",
-    "MESSAGE",
-    "TEMPLATE",
-    "ADAPTER",
-    "LICENSE",
-    "REQUIRES",
-  ])("rejects %s as not supported yet", (instruction) => {
-    expect(failure(`FROM a\n${instruction.toLowerCase()} "hi"\n`)).toEqual({
-      ok: false,
-      line: 2,
-      message: `${instruction} isn't supported yet`,
-    })
-  })
-
-  test("rejects other parameters as not supported yet", () => {
-    expect(failure("FROM a\nPARAMETER temperature 0.2\n")).toEqual({
-      ok: false,
-      line: 2,
-      message: "PARAMETER temperature isn't supported yet",
-    })
-  })
-
-  test("compares parameter names case-sensitively", () => {
-    expect(failure("FROM a\nPARAMETER Reasoning_Effort high\n").message).toBe(
-      "PARAMETER Reasoning_Effort isn't supported yet",
-    )
-  })
-
   test("rejects a PARAMETER without a name", () => {
     expect(failure("FROM a\nPARAMETER\n")).toEqual({
       ok: false,
@@ -275,7 +246,7 @@ describe("ALIAS", () => {
     ).toEqual({
       ok: false,
       line: 3,
-      message: "PARAMETER reasoning_efort isn't supported yet",
+      message: "PARAMETER reasoning_efort isn't a Modelfile parameter",
       aliases: ["claude-opus-5.5", "later"],
     })
   })
@@ -290,12 +261,19 @@ describe("ALIAS", () => {
 })
 
 describe("Modelfiles written for Ollama", () => {
-  test("names the first problem in Ollama's Mario example", () => {
+  test("reads Ollama's Mario example", () => {
     const file = path.join(OLLAMA_FIXTURES, "mario.Modelfile")
-    expect(parseModelfile(file, readFileSync(file, "utf8"))).toEqual({
-      ok: false,
-      line: 3,
-      message: "PARAMETER temperature isn't supported yet",
+    const result = parseModelfile(file, readFileSync(file, "utf8"))
+    expect(result).toEqual({
+      ok: true,
+      modelfile: {
+        name: "mario",
+        from: "llama3.2",
+        contextWindow: 4096,
+        options: { temperature: 1 },
+        system: "You are Mario from super mario bros, acting as an assistant.",
+        file,
+      },
     })
   })
 
@@ -324,5 +302,154 @@ describe("modelfileName", () => {
   test("accepts an 80-character name and rejects an 81-character one", () => {
     expect(modelfileName(`/d/${"a".repeat(80)}.Modelfile`)).toBe("a".repeat(80))
     expect(modelfileName(`/d/${"a".repeat(81)}.Modelfile`)).toBeNull()
+  })
+})
+
+describe("the rest of Ollama's grammar", () => {
+  test("reads every instruction and parameter", () => {
+    const text = [
+      "FROM claude-opus-5.5",
+      'SYSTEM """You are terse.',
+      'Answer in one line."""',
+      'TEMPLATE """{{ .Prompt }}"""',
+      "MESSAGE user Is the sky blue?",
+      'MESSAGE assistant """Yes."""',
+      "MESSAGE system Prefer metric units.",
+      "PARAMETER temperature 0.7",
+      "PARAMETER top_p 0.9",
+      "PARAMETER top_k 40",
+      "PARAMETER min_p 0.05",
+      "PARAMETER seed 42",
+      'PARAMETER stop "<|eot_id|>"',
+      "PARAMETER stop END",
+      "PARAMETER num_predict 512",
+      "PARAMETER repeat_penalty 1.1",
+      "PARAMETER repeat_last_n 64",
+      "PARAMETER draft_num_predict 8",
+      "ADAPTER ./lora.gguf",
+      "LICENSE MIT",
+      'LICENSE """Second part"""',
+      "REQUIRES 0.40.0",
+      "CAPABILITY tools",
+    ].join("\n")
+    const result = parseModelfile(FILE, text)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.modelfile).toMatchObject({
+      system: "You are terse.\nAnswer in one line.",
+      template: "{{ .Prompt }}",
+      messages: [
+        { role: "user", content: "Is the sky blue?" },
+        { role: "assistant", content: "Yes." },
+        { role: "system", content: "Prefer metric units." },
+      ],
+      options: {
+        temperature: 0.7,
+        top_p: 0.9,
+        top_k: 40,
+        min_p: 0.05,
+        seed: 42,
+        stop: ["<|eot_id|>", "END"],
+        num_predict: 512,
+        repeat_penalty: 1.1,
+        repeat_last_n: 64,
+        draft_num_predict: 8,
+      },
+      adapter: "./lora.gguf",
+      license: "MIT\n\nSecond part",
+      requires: "0.40.0",
+      capabilities: ["tools"],
+    })
+  })
+
+  test("num_predict -1 is Ollama's no limit: left unset", () => {
+    const result = parseModelfile(FILE, "FROM a\nPARAMETER num_predict -1\n")
+    expect(result.ok && result.modelfile.options).toBeUndefined()
+  })
+
+  test.each([
+    ["temperature", "2.5", "temperature must be a number from 0 to 2"],
+    ["top_p", "1.5", "top_p must be a number from 0 to 1"],
+    ["min_p", "-0.1", "min_p must be a number from 0 to 1"],
+    ["top_k", "0", "top_k must be a whole number of 1 or more"],
+    ["top_k", "4.5", "top_k must be a whole number of 1 or more"],
+    ["seed", "abc", "seed must be a whole number"],
+    [
+      "num_predict",
+      "0",
+      "num_predict must be a whole number of 1 or more, or -1 for no limit",
+    ],
+    ["repeat_penalty", "-1", "repeat_penalty must be a number of 0 or more"],
+    [
+      "repeat_last_n",
+      "-2",
+      "repeat_last_n must be a whole number of -1 or more",
+    ],
+    [
+      "draft_num_predict",
+      "-1",
+      "draft_num_predict must be a whole number of 0 or more",
+    ],
+  ])("rejects %s %s", (parameter, value, message) => {
+    expect(failure(`FROM a\nPARAMETER ${parameter} ${value}\n`)).toEqual({
+      ok: false,
+      line: 2,
+      message,
+    })
+  })
+
+  test("rejects a number parameter given twice", () => {
+    expect(
+      failure("FROM a\nPARAMETER temperature 1\nPARAMETER temperature 0\n")
+        .message,
+    ).toBe("temperature appears more than once")
+  })
+
+  test("rejects an unknown parameter", () => {
+    expect(failure("FROM a\nPARAMETER mirostat 1\n").message).toBe(
+      "PARAMETER mirostat isn't a Modelfile parameter",
+    )
+  })
+
+  test("rejects a MESSAGE without a known role", () => {
+    expect(failure("FROM a\nMESSAGE tool hi\n").message).toBe(
+      "MESSAGE needs a role: system, user, assistant",
+    )
+  })
+
+  test("rejects SYSTEM given twice", () => {
+    expect(failure("FROM a\nSYSTEM a\nSYSTEM b\n")).toEqual({
+      ok: false,
+      line: 3,
+      message: "SYSTEM appears more than once",
+    })
+  })
+
+  test('rejects a """ that is never closed, on its first line', () => {
+    expect(failure('FROM a\nSYSTEM """never\nclosed\n')).toEqual({
+      ok: false,
+      line: 2,
+      message: 'SYSTEM\'s """ is never closed',
+    })
+  })
+})
+
+describe("on_unsupported", () => {
+  test.each(["drop", "warn", "error"])("reads %s", (policy) => {
+    const result = parseModelfile(
+      FILE,
+      `FROM a\nPARAMETER on_unsupported ${policy}\n`,
+    )
+    expect(result.ok && result.modelfile.onUnsupported).toBe(policy)
+  })
+
+  test("leaves it unset (warn) when the file doesn't say", () => {
+    const result = parseModelfile(FILE, "FROM a\n")
+    expect(result.ok && "onUnsupported" in result.modelfile).toBe(false)
+  })
+
+  test("rejects another value", () => {
+    expect(failure("FROM a\nPARAMETER on_unsupported ignore\n").message).toBe(
+      "on_unsupported must be one of drop, warn, error",
+    )
   })
 })

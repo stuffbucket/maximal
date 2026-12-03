@@ -99,8 +99,9 @@ Work IQ is a built-in plugin (Settings → Integrations → Connectors). See [`d
 
 ### Modelfiles
 
-Give a model a name of your own, with its own reasoning effort and context
-window, by saving a `<name>.Modelfile` in `<app dir>/models`. See [`docs/modelfiles.md`](docs/modelfiles.md).
+Give a model a name of your own, with its own settings (effort, context
+window, system prompt, sampling and more, in Ollama's Modelfile format), by
+saving a `<name>.Modelfile` in `<app dir>/models`. See [`docs/modelfiles.md`](docs/modelfiles.md).
 
 ## Run
 

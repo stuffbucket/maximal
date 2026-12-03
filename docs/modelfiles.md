@@ -36,21 +36,40 @@ names, so it blocks them too.
 
 ## The format
 
-One instruction per line. Instructions are case-insensitive, a line starting
-with `#` is a comment, and blank lines are ignored.
+The format is Ollama's, plus two things of Maximal's: `ALIAS` and
+`PARAMETER reasoning_effort` / `on_unsupported`. Instructions are
+case-insensitive, a line starting with `#` is a comment, and blank lines are
+ignored. A value may be quoted with `"` or, across lines, with `"""`.
 
 | Instruction | Meaning |
 | --- | --- |
 | `FROM <model id>` | The model to run. Required, exactly once. It must be a chat model in the Copilot catalog, by its Copilot id (`claude-opus-4.7`) or the dash-date form Maximal's Anthropic model list shows (`claude-opus-4-7-20260301`). Another Modelfile's name isn't allowed, and neither is a file path. |
-| `PARAMETER reasoning_effort <level>` | Optional, at most once. The level is `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. This parameter is Maximal's: Ollama sets thinking per request, not in a Modelfile. |
-| `ALIAS <name>` | Optional, any number of times. Another name the file answers to: letters, digits, `_`, `.`, `-`, `:` and `/`, starting with a letter or digit, up to 128 characters. It may be a real model id: then requests for that id get this file (see below). Not the file's own name, and not twice. This instruction is Maximal's. |
-| `PARAMETER num_ctx <tokens>` | Optional, at most once. The context window, as in Ollama: a whole number of tokens, or a number followed by `k` (thousand) or `m` (million), such as `200k` or `1m`. |
+| `ALIAS <name>` | Any number of times. Another name the file answers to: letters, digits, `_`, `.`, `-`, `:` and `/`, starting with a letter or digit, up to 128 characters. It may be a real model id: then requests for that id get this file (see below). Not the file's own name, and not twice. Maximal's. |
+| `PARAMETER <name> <value>` | At most once each, except `stop`. See the table below. |
+| `SYSTEM <text>` | At most once. A system prompt (see Settings for how it combines with the client's). |
+| `MESSAGE <role> <text>` | Any number of times; the role is `system`, `user` or `assistant`. Example turns placed before the client's conversation; a `system` one is added to the system prompt after `SYSTEM`. |
+| `TEMPLATE`, `ADAPTER` | At most once each. For local models; a Copilot model can't use them. |
+| `LICENSE <text>` | Any number of times; kept with the file. |
+| `REQUIRES <version>` | At most once. Ignored for a Copilot model. |
+| `CAPABILITY <name>` | Any number of times; kept with the file. |
 
-Anything else is an error that names it. For `SYSTEM`, `MESSAGE`, `TEMPLATE`,
-`ADAPTER`, `LICENSE` and `REQUIRES` the message is `<INSTRUCTION> isn't
-supported yet`; for another parameter, `PARAMETER <name> isn't supported yet`;
-for any other word, `<WORD> isn't a Modelfile instruction`. Nothing is ignored
-silently. Only the first error in a file is reported.
+| Parameter | Value |
+| --- | --- |
+| `reasoning_effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. Maximal's: Ollama sets thinking per request. |
+| `num_ctx` | The context window: a whole number of tokens, or a number followed by `k` or `m`, such as `200k` or `1m`. |
+| `num_predict` | The output token limit: a whole number of 1 or more, or `-1` for no limit (the same as leaving it out). |
+| `temperature` | 0 to 2. |
+| `top_p`, `min_p` | 0 to 1. |
+| `top_k` | A whole number of 1 or more. |
+| `seed` | A whole number. |
+| `stop` | A stop sequence; repeat the line for more. |
+| `repeat_penalty` | 0 or more. |
+| `repeat_last_n` | A whole number of -1 or more. |
+| `draft_num_predict` | A whole number of 0 or more. |
+| `on_unsupported` | `drop`, `warn` (the default) or `error`: what happens when a setting can't be applied (see Settings). Maximal's. |
+
+Anything else, or a value out of range, is an error that names the line.
+Only the first error in a file is reported.
 
 ```
 # fast-review.Modelfile
@@ -59,25 +78,72 @@ PARAMETER reasoning_effort low
 ```
 
 ```
-# opus-1m.Modelfile
-FROM claude-opus-4.7
-PARAMETER reasoning_effort max
-PARAMETER num_ctx 1m
-```
-
-```
 # opus.Modelfile: a client that can only send claude-opus-5.5 gets these
 # settings, and one that can be configured can send opus.
 FROM claude-opus-5.5
 PARAMETER reasoning_effort high
 ALIAS claude-opus-5.5
+SYSTEM """Answer in British English.
+Keep replies short."""
 ```
 
-A file written for Ollama won't load as it is. Its `FROM` names an Ollama
-model, and most of them use `TEMPLATE`, `SYSTEM` or sampling parameters. A
-file exported by `ollama show --modelfile` starts with a `FROM` that is the
-path of a weights file, and Maximal names that line:
+A file written for Ollama loads, but its `FROM` names an Ollama model, so it
+is `unavailable` until `FROM` names a Copilot model. A file exported by
+`ollama show --modelfile` starts with a `FROM` that is the path of a weights
+file, and Maximal names that line:
 `FROM "<path>" is a file path; FROM names a Copilot model id`.
+
+## Settings
+
+For the model serving a request, each setting in the file is in exactly one
+of three states:
+
+| State | When | The request sent upstream |
+| --- | --- | --- |
+| unset | The file doesn't set it. | Untouched: the client's value, if any, is sent. |
+| applied | The file sets it and the model takes it. | The file's value, replacing the client's. |
+| switched off | The file sets it, but this model can't take it. | Without that field, whichever side sent it. |
+
+Requests that don't go through a Modelfile are never changed.
+
+How each setting is applied:
+
+- `SYSTEM` (and `MESSAGE system`) goes before the client's system prompt:
+  `system` on `/v1/messages`, `instructions` on `/responses`, a system message
+  ahead of the client's on `/chat/completions`.
+- `MESSAGE user` and `assistant` turns go before the client's conversation,
+  in file order (on `/chat/completions`, after the system messages).
+- `num_predict` becomes `max_tokens` (`/v1/messages`, `/chat/completions`)
+  or `max_output_tokens` (`/responses`). Above the model's output limit it is
+  cut to the limit.
+- `temperature`, `top_p`, `top_k`, `seed` and `stop` are sent where the
+  route has a field for them: `/v1/messages` takes `temperature`, `top_p`,
+  `top_k` and `stop` (as `stop_sequences`); `/responses` takes `temperature`
+  and `top_p`; `/chat/completions` takes `temperature`, `top_p`, `stop` and
+  `seed`. A `/v1/messages` request served through Responses keeps only
+  `top_p`, and one served through chat completions `temperature`, `top_p` and
+  `stop`. Claude models with adaptive thinking take none of `temperature`,
+  `top_p` and `top_k`, and other Claude models take `temperature` or `top_p`,
+  not both (`top_p` is switched off).
+- `TEMPLATE`, `ADAPTER`, `min_p`, `repeat_penalty`, `repeat_last_n` and
+  `draft_num_predict` are switched off for every Copilot model.
+
+A sampling setting a model refuses is learned. When Copilot answers a
+Modelfile request with a `400` that names `temperature`, `top_p`, `top_k`,
+`seed` or `stop` (or names none of them while the request carries some),
+Maximal sends the request once more without them. If that works, the model
+is remembered to refuse them, and they are switched off for it until
+Copilot's model list is fetched again or Maximal restarts. If it doesn't, the
+first error is returned.
+
+`on_unsupported` says what happens when a setting is switched off or
+`num_predict` is cut:
+
+| Value | The request | The client | The log |
+| --- | --- | --- | --- |
+| `drop` | Sent without it. | Nothing. | Nothing (the file's status still lists it). |
+| `warn` (default) | Sent without it. | A `Maximal-Modelfile-Warning` response header saying what changed. | Once, when it starts. |
+| `error` | Not sent. | `400`: `Modelfile "<name>" (<file name>) can't be applied as written to <model> on <route>: <what>. Remove those settings, or set PARAMETER on_unsupported to warn or drop.` A refusal from the model is returned as it is, without a retry. | Once, when it starts. |
 
 ## How a request is served
 
@@ -194,7 +260,7 @@ Every file in the folder has a status:
 
 | Status | Meaning | A request for its name |
 | --- | --- | --- |
-| `active` | It is served. | Served. |
+| `active` | It is served. Its status also lists the settings switched off for its model, and its `on_unsupported`. | Served. |
 | `invalid` | It doesn't parse (a bad instruction, missing or repeated `FROM`, a `FROM` file path, an unknown effort level, a bad `num_ctx`). | `400`: `Modelfile "<name>" (<file name>) can't be used: <message> (line <n>).` |
 | `conflict` | Another file gives the same name, or its name is a real model id. | Two files: `400`: `Modelfile name "<name>" is claimed by <file> and <file>, so none of them is used. Rename or remove all but one.` A real model id: the real model. |
 | `unavailable` | Its `FROM` isn't in the catalog or isn't a chat model, or its `num_ctx` is too large or can't be checked. | `400` saying why (see Context window). |

@@ -21,6 +21,7 @@ import {
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { applyModelfileToResponses } from "~/lib/models/modelfile-apply"
 import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
@@ -170,6 +171,19 @@ export const handleResponses = async (c: Context) => {
   )
   if (modelfileEffort) {
     payload.reasoning = { ...payload.reasoning, effort: modelfileEffort }
+  }
+  if (mapping.status === "resolved" && mapping.modelfile && selectedModel) {
+    const refusal = applyModelfileToResponses(
+      payload,
+      mapping.modelfile,
+      selectedModel,
+    )
+    if (refusal) {
+      return c.json(
+        { error: { message: refusal, type: "invalid_request_error" } },
+        400,
+      )
+    }
   }
   const supportsResponses =
     selectedModel?.supported_endpoints?.includes(RESPONSES_ENDPOINT) ?? false

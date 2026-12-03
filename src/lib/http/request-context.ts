@@ -26,6 +26,10 @@ export interface RequestContext {
   /** Set when a person let this request through a budget rule that was
    *  holding it: the budget gate lets it pass. */
   budgetCleared?: boolean
+  /** Set when a Modelfile serves this request: what its `on_unsupported`
+   *  says to do with a setting the model can't take, and the notes a `warn`
+   *  file sends back in the `Maximal-Modelfile-Warning` header. */
+  modelfile?: { policy: "drop" | "warn" | "error"; notes: Array<string> }
 }
 
 const TRACE_ID_MAX_LENGTH = 64

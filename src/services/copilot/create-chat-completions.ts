@@ -3,6 +3,7 @@ import { events } from "fetch-event-stream"
 
 import { copilotBaseUrl } from "~/lib/config/api-config"
 import { sendRequest } from "~/lib/http/send-request"
+import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { state } from "~/lib/runtime-state/state"
 
 import type { CopilotCallOptions } from "./upstream-request"
@@ -39,13 +40,16 @@ export const createChatCompletions = async (
 
   consola.log(`<-- model: ${payload.model}`)
 
-  const response = await sendRequest(
-    `${copilotBaseUrl(state)}/chat/completions`,
-    {
+  const send = (body: object) =>
+    sendRequest(`${copilotBaseUrl(state)}/chat/completions`, {
       method: "POST",
       headers,
-      body: JSON.stringify(payload),
-    },
+      body: JSON.stringify(body),
+    })
+  const response = await retryWithoutRefusedSampling(
+    await send(payload),
+    payload,
+    send,
   )
 
   return finishUpstreamResponse<ChatCompletionResponse>(response, {

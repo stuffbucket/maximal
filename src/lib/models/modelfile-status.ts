@@ -7,6 +7,7 @@ import { state, subscribeModelCatalogChanged } from "~/lib/runtime-state/state"
 
 import { reverseId } from "./anthropic-id-rewrite"
 import { modelfileUnusableReason, resolveModelMapping } from "./model-mapping"
+import { modelfileWarnings, refusalsVersion } from "./modelfile-apply"
 import { contextLookupVersion } from "./modelfile-context"
 import { type ModelfileFile, type ModelfileSet, modelfiles } from "./modelfiles"
 
@@ -27,6 +28,10 @@ export interface ModelfileStatus {
   reason?: string
   /** Its `FROM`, when it parses. */
   from?: string
+  /** For an active file: settings switched off for its model, and why. */
+  warnings?: Array<string>
+  /** Its `on_unsupported`, when it parses. */
+  policy?: "drop" | "warn" | "error"
 }
 
 /** The catalog hasn't loaded: every `FROM` would look missing, so this
@@ -39,7 +44,13 @@ function statusOf(
   models: ReadonlyArray<Model>,
 ): ModelfileStatus {
   const { file, name, result } = entry
-  const from = result.ok ? { from: result.modelfile.from } : {}
+  const from =
+    result.ok ?
+      {
+        from: result.modelfile.from,
+        policy: result.modelfile.onUnsupported ?? ("warn" as const),
+      }
+    : {}
   const clashes = set.clashes.get(file)
   if (clashes) {
     const described = clashes.map((clash) => {
@@ -85,6 +96,16 @@ function statusOf(
     endpoint: null,
     modelfiles: set,
   })
+  if (resolution.status === "resolved") {
+    const warnings = modelfileWarnings(result.modelfile, resolution.model)
+    return {
+      file,
+      name,
+      state: "active",
+      ...from,
+      ...(warnings.length > 0 ? { warnings } : {}),
+    }
+  }
   if (resolution.status !== "invalid-target") {
     return { file, name, state: "active", ...from }
   }
@@ -111,7 +132,7 @@ export function modelfileStatuses(
 }
 
 function describe(status: ModelfileStatus): string {
-  return `${status.state}: ${status.reason ?? ""}`
+  return `${status.state}: ${status.reason ?? ""} ${(status.warnings ?? []).join("; ")}`
 }
 
 /** What was last reported per file, so only changes are logged. */
@@ -134,8 +155,13 @@ export function reportModelfileStatuses(
     if (previous === key) continue
     reported.set(status.file, key)
     if (status.state === "active") {
-      if (previous !== undefined) {
+      if (previous !== undefined && !previous.startsWith("active")) {
         consola.info(`Modelfile ${status.file} is usable again.`)
+      }
+      if (status.warnings && status.policy !== "drop") {
+        consola.warn(
+          `Modelfile ${status.file} has settings off: ${status.warnings.join("; ")}.`,
+        )
       }
       continue
     }
@@ -151,6 +177,7 @@ let memo:
       set: ModelfileSet
       models: ReadonlyArray<Model>
       lookups: number
+      refusals: number
       statuses: Array<ModelfileStatus>
     }
   | undefined
@@ -168,8 +195,20 @@ export function currentModelfileStatuses(): ReadonlyArray<ModelfileStatus> {
   const set = modelfiles()
   const models = state.models?.data ?? []
   const lookups = contextLookupVersion()
-  if (memo?.set !== set || memo.models !== models || memo.lookups !== lookups) {
-    memo = { set, models, lookups, statuses: modelfileStatuses(set, models) }
+  const refusals = refusalsVersion()
+  if (
+    memo?.set !== set
+    || memo.models !== models
+    || memo.lookups !== lookups
+    || memo.refusals !== refusals
+  ) {
+    memo = {
+      set,
+      models,
+      lookups,
+      refusals,
+      statuses: modelfileStatuses(set, models),
+    }
     reportModelfileStatuses(memo.statuses)
   }
   return memo.statuses
