@@ -1,10 +1,9 @@
-import consola from "consola"
 import path from "node:path"
 
 import type { ModelMappingRule } from "~/lib/config/config"
 import type { Model } from "~/services/copilot/get-models"
 
-import type { Modelfile } from "./modelfiles"
+import type { BlockedModelfileName, Modelfile } from "./modelfiles"
 
 import { reverseId } from "./anthropic-id-rewrite"
 import { chooseContextModel } from "./modelfile-context"
@@ -17,6 +16,9 @@ export type InvalidModelMappingReason =
   | "context-too-small"
   /** The context window of the Modelfile's `FROM` can't be found. */
   | "context-unknown"
+  /** No Modelfile answers to the name: files clash over it, or the one
+   *  that claims it doesn't parse. */
+  | "modelfile-blocked"
 
 /** What a Modelfile's `num_ctx` asked for, when that is why it can't run. */
 export interface ContextShortfall {
@@ -54,6 +56,7 @@ export type ModelMappingResult =
       resolvedModel: string
       modelfile?: Modelfile
       context?: ContextShortfall
+      blocked?: BlockedModelfileName
     }
 
 function globToRegExp(pattern: string): RegExp {
@@ -114,15 +117,33 @@ function modelfileErrorMessage(
   return `${named} targets unavailable model "${resolvedModel}".`
 }
 
+/** Why no Modelfile answers to `name`, for the client's 400. */
+function blockedErrorMessage(
+  name: string,
+  blocked: BlockedModelfileName,
+): string {
+  if (blocked.reason === "duplicate") {
+    const files = blocked.files.map((file) => path.basename(file))
+    return `Modelfile name "${name}" is claimed by ${files.join(" and ")}, so none of them is used. Rename or remove all but one.`
+  }
+  const { line, message } = blocked.failure
+  const where = line === null ? "" : ` (line ${line})`
+  return `Modelfile "${name}" (${path.basename(blocked.file)}) can't be used: ${message}${where}.`
+}
+
 /** The client's 400. A Modelfile is named by its file name only: the full
  *  path would show the user's home folder. */
 export function modelMappingErrorBody(
   result: Extract<ModelMappingResult, { status: "invalid-target" }>,
 ): ModelMappingErrorBody {
-  const message =
-    result.modelfile ?
-      modelfileErrorMessage(result, result.modelfile)
-    : `Model mapping for "${result.requestedModel}" targets unavailable model "${result.resolvedModel}".`
+  let message: string
+  if (result.blocked) {
+    message = blockedErrorMessage(result.requestedModel, result.blocked)
+  } else if (result.modelfile) {
+    message = modelfileErrorMessage(result, result.modelfile)
+  } else {
+    message = `Model mapping for "${result.requestedModel}" targets unavailable model "${result.resolvedModel}".`
+  }
   return {
     error: {
       message,
@@ -136,39 +157,37 @@ export interface ResolveModelMappingOptions {
   rules: ReadonlyArray<ModelMappingRule>
   models: ReadonlyArray<Model>
   endpoint: string | null
-  /** Modelfile aliases by name. They are checked before `rules`. */
-  modelfiles?: ReadonlyMap<string, Modelfile>
+  /** Modelfile aliases by name, with the names no file answers to. They are
+   *  checked before `rules`. */
+  modelfiles?: ModelfileLookup
 }
 
-const warnedShadowedModelfiles = new Set<string>()
+/** The Modelfiles a resolution consults: usable files by name, and the
+ *  names blocked because files clash over them or don't parse. */
+export type ModelfileLookup = ReadonlyMap<string, Modelfile> & {
+  readonly blocked?: ReadonlyMap<string, BlockedModelfileName>
+}
 
 /**
  * The Modelfile that answers `requestedModel`, if any. A Modelfile never
  * shadows a real model: when the live catalog has that id, the Modelfile is
- * ignored, with one warning per name for the life of the process.
+ * ignored (its status says so).
  */
 function activeModelfile(
   requestedModel: string,
   models: ReadonlyArray<Model>,
-  modelfiles: ReadonlyMap<string, Modelfile> | undefined,
+  modelfiles: ModelfileLookup | undefined,
 ): Modelfile | undefined {
   const modelfile = modelfiles?.get(requestedModel)
   if (!modelfile) return undefined
-  if (!models.some((candidate) => candidate.id === requestedModel)) {
-    return modelfile
-  }
-  if (!warnedShadowedModelfiles.has(requestedModel)) {
-    warnedShadowedModelfiles.add(requestedModel)
-    consola.warn(
-      `Modelfile ${modelfile.file} is ignored because a real model has the id "${requestedModel}".`,
-    )
-  }
-  return undefined
+  return models.some((candidate) => candidate.id === requestedModel) ? undefined
+    : modelfile
 }
 
-/** Why a Modelfile can't be used on any route, in plain words, for the log.
- *  A `FROM` that lacks one route's endpoint still serves the others. */
-function unusableReason(
+/** Why a Modelfile can't be used on any route, in plain words, for its
+ *  status. A `FROM` that lacks one route's endpoint still serves the others;
+ *  undefined for that reason. */
+export function modelfileUnusableReason(
   modelfile: Modelfile,
   reason: InvalidModelMappingReason,
   context: ContextShortfall | undefined,
@@ -191,39 +210,6 @@ function unusableReason(
       return undefined
     }
   }
-}
-
-/** The reasons already warned about, per parsed Modelfile. The registry
- *  reparses a file only when its mtime changes, so each object is one version
- *  of one file. */
-const warnedUnusableModelfiles = new WeakMap<
-  Modelfile,
-  Set<InvalidModelMappingReason>
->()
-
-/**
- * Warns that `modelfile` can't be used, once per version of the file and
- * reason, however many lists and requests look it up. Nothing is said before
- * the catalog has loaded, when every `FROM` would look missing.
- */
-function warnUnusableModelfile({
-  modelfile,
-  reason,
-  models,
-  context,
-}: {
-  modelfile: Modelfile
-  reason: InvalidModelMappingReason
-  models: ReadonlyArray<Model>
-  context?: ContextShortfall
-}): void {
-  const why = unusableReason(modelfile, reason, context)
-  if (!why || models.length === 0) return
-  const warned = warnedUnusableModelfiles.get(modelfile) ?? new Set()
-  if (warned.has(reason)) return
-  warned.add(reason)
-  warnedUnusableModelfiles.set(modelfile, warned)
-  consola.warn(`Modelfile ${modelfile.file}: ${why}.`)
 }
 
 /**
@@ -275,6 +261,16 @@ export function resolveModelMapping({
   endpoint,
   modelfiles,
 }: ResolveModelMappingOptions): ModelMappingResult {
+  const blocked = modelfiles?.blocked?.get(requestedModel)
+  if (blocked && !models.some((candidate) => candidate.id === requestedModel)) {
+    return {
+      status: "invalid-target",
+      reason: "modelfile-blocked",
+      requestedModel,
+      resolvedModel: requestedModel,
+      blocked,
+    }
+  }
   const modelfile = activeModelfile(requestedModel, models, modelfiles)
   // A Modelfile takes the same path as an exact rule on its name, so it gets
   // the same target checks. Its `FROM` may be in the dash-date form the
@@ -297,9 +293,6 @@ export function resolveModelMapping({
 
   const model = models.find((candidate) => candidate.id === rule.target)
   if (!model) {
-    if (modelfile) {
-      warnUnusableModelfile({ modelfile, reason: "missing", models })
-    }
     return {
       status: "invalid-target",
       reason: "missing",
@@ -316,9 +309,6 @@ export function resolveModelMapping({
   const type = (model as { capabilities?: { type?: string } }).capabilities
     ?.type
   if (type && type !== "chat") {
-    if (modelfile) {
-      warnUnusableModelfile({ modelfile, reason: "not-chat", models })
-    }
     return {
       status: "invalid-target",
       reason: "not-chat",
@@ -329,14 +319,6 @@ export function resolveModelMapping({
   }
   const serving = servingModel({ model, modelfile, models, endpoint })
   if ("reason" in serving) {
-    if (modelfile) {
-      warnUnusableModelfile({
-        modelfile,
-        reason: serving.reason,
-        models,
-        context: serving.context,
-      })
-    }
     return {
       status: "invalid-target",
       reason: serving.reason,

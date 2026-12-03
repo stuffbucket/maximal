@@ -4,7 +4,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { createModelfileRegistry } from "~/lib/models/modelfiles"
+import {
+  createModelfileRegistry,
+  type ModelfileFile,
+  modelfileSet,
+} from "~/lib/models/modelfiles"
 
 let dir: string
 let tick: number
@@ -82,38 +86,52 @@ describe("createModelfileRegistry", () => {
     expect(registry.current().get("a")?.from).toBe("gpt-5.5")
   })
 
-  test("skips a broken file and warns once per version", () => {
+  test("keeps a broken file out of use but in the set, blocking its name", () => {
     const warn = silentWarn()
     write("good.Modelfile", "FROM claude-opus-5.5\n")
     const bad = write(
       "bad.Modelfile",
-      "FROM claude-opus-5.5\nSYSTEM be terse\n",
+      "FROM claude-opus-5.5\nBANANA be terse\n",
     )
     const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
+    const set = registry.current()
 
-    expect([...registry.current().keys()]).toEqual(["good"])
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(String(warn.mock.calls[0]?.[0])).toBe(
-      `Modelfile ${bad} line 2: SYSTEM isn't supported yet`,
-    )
-
-    registry.current()
-    expect(warn).toHaveBeenCalledTimes(1)
-
-    write("bad.Modelfile", "FROM claude-opus-5.5\nTEMPLATE x\n")
-    registry.current()
-    expect(warn).toHaveBeenCalledTimes(2)
+    expect([...set.keys()]).toEqual(["good"])
+    expect(set.files.map((entry) => entry.name)).toEqual(["bad", "good"])
+    expect(set.blocked.get("bad")).toEqual({
+      reason: "invalid",
+      file: bad,
+      failure: {
+        ok: false,
+        line: 2,
+        message: "BANANA isn't a Modelfile instruction",
+      },
+    })
+    // The registry doesn't log; statuses do.
+    expect(warn).not.toHaveBeenCalled()
   })
 
-  test("an empty file is absent until it is rewritten valid", () => {
-    const warn = silentWarn()
+  test("an empty file is blocked until it is rewritten valid", () => {
     write("a.Modelfile", "")
     const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
     expect(registry.current().has("a")).toBe(false)
+    expect(registry.current().blocked.get("a")?.reason).toBe("invalid")
 
     write("a.Modelfile", "FROM claude-opus-5.5\n")
     expect(registry.current().get("a")?.from).toBe("claude-opus-5.5")
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(registry.current().blocked.has("a")).toBe(false)
+  })
+
+  test("returns the same set until the folder changes", () => {
+    write("a.Modelfile", "FROM claude-opus-5.5\n")
+    const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
+    const first = registry.current()
+    expect(registry.current()).toBe(first)
+
+    write("b.Modelfile", "FROM gpt-6-sol\n")
+    const second = registry.current()
+    expect(second).not.toBe(first)
+    expect(registry.current()).toBe(second)
   })
 
   test("ignores files whose names aren't valid Modelfile names", () => {
@@ -124,5 +142,56 @@ describe("createModelfileRegistry", () => {
     const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
     expect(registry.current().size).toBe(0)
     expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+function ok(file: string, name: string, from: string): ModelfileFile {
+  return { file, name, result: { ok: true, modelfile: { name, from, file } } }
+}
+
+// Two files can share a name only where the file system tells
+// `opus.Modelfile` from `opus.modelfile` (not macOS by default), so the rule
+// is pinned on the set itself.
+describe("modelfileSet", () => {
+  test("blocks a name two files claim, for both, whatever their order", () => {
+    const a = ok("/m/opus.Modelfile", "opus", "claude-opus-5.5")
+    const b = ok("/m/opus.modelfile", "opus", "gpt-6-sol")
+    for (const files of [
+      [a, b],
+      [b, a],
+    ]) {
+      const set = modelfileSet(files)
+      expect(set.has("opus")).toBe(false)
+      expect(set.blocked.get("opus")).toEqual({
+        reason: "duplicate",
+        files: files.map((entry) => entry.file),
+      })
+    }
+  })
+
+  test("a file that doesn't parse still clashes with one that does", () => {
+    const set = modelfileSet([
+      ok("/m/opus.Modelfile", "opus", "claude-opus-5.5"),
+      {
+        file: "/m/opus.modelfile",
+        name: "opus",
+        result: {
+          ok: false,
+          line: 1,
+          message: "NOT isn't a Modelfile instruction",
+        },
+      },
+    ])
+    expect(set.has("opus")).toBe(false)
+    expect(set.blocked.get("opus")?.reason).toBe("duplicate")
+  })
+
+  test("keeps every other name usable", () => {
+    const set = modelfileSet([
+      ok("/m/a.Modelfile", "a", "claude-opus-5.5"),
+      ok("/m/opus.Modelfile", "opus", "claude-opus-5.5"),
+      ok("/m/opus.modelfile", "opus", "gpt-6-sol"),
+    ])
+    expect([...set.keys()]).toEqual(["a"])
   })
 })

@@ -25,7 +25,9 @@ The model name is the file name without `.Modelfile`, which is
 case-insensitive. A name starts with a letter or digit, then letters, digits,
 `_`, `.` or `-`, up to 80 characters in all. Names are case-sensitive in
 requests. A file that isn't named this way is skipped without a warning. If
-two files give the same name, the first by file name wins.
+two files give the same name (on a file system that tells `opus.Modelfile`
+from `opus.modelfile`), neither is used: both are in conflict until one is
+renamed or removed.
 
 ## The format
 
@@ -72,7 +74,8 @@ usage is recorded under that model.
 
 A Modelfile never shadows a real model. If its name is any model id in the
 catalog (including Copilot's `-high`, `-xhigh` and `-1m` variant ids, which the
-lists hide), the file is ignored and Maximal logs one warning for it.
+lists hide), the file is in conflict and requests for that id go to the real
+model.
 
 When a request names a Modelfile that sets `reasoning_effort`, that effort
 replaces the one the client sent: clients often send an effort on every
@@ -161,19 +164,25 @@ Anthropic lists but not Codex's. Codex's entry takes the `FROM` model's catalog
 entry and sets its default reasoning level to the Modelfile's effort and its
 context window to `num_ctx`.
 
-## When something is wrong
+## Status
 
-- A file that can't be parsed (bad instruction, missing `FROM`, repeated
-  `FROM`, a `FROM` file path, unknown effort level, bad `num_ctx`) is skipped. Maximal logs the file, line and
-  message once each time the file is saved, and loads the other files.
-- A file whose `FROM` isn't in the catalog, or isn't a chat model, isn't
-  listed. Maximal logs it once each time the file is saved, with the reason:
-  `Modelfile <path>: FROM "<from>" isn't in the model catalog.` or
-  `Modelfile <path>: FROM "<from>" isn't a chat model.` A request for it, or
-  for an alias whose `FROM` lacks the route's endpoint, gets a `400`:
-  `Modelfile "<name>" (<file name>) targets unavailable model "<from>".`
-- A file whose `num_ctx` no model can hold, or can't be checked, isn't listed.
-  Maximal logs it once each time the file is saved, and a request for it gets
-  the `400` under Context window.
-- A file whose name is a catalog model id is ignored, with one warning per
-  name (see above).
+Every file in the folder has a status:
+
+| Status | Meaning | A request for its name |
+| --- | --- | --- |
+| `active` | It is served. | Served. |
+| `invalid` | It doesn't parse (a bad instruction, missing or repeated `FROM`, a `FROM` file path, an unknown effort level, a bad `num_ctx`). | `400`: `Modelfile "<name>" (<file name>) can't be used: <message> (line <n>).` |
+| `conflict` | Another file gives the same name, or its name is a real model id. | Two files: `400`: `Modelfile name "<name>" is claimed by <file> and <file>, so none of them is used. Rename or remove all but one.` A real model id: the real model. |
+| `unavailable` | Its `FROM` isn't in the catalog or isn't a chat model, or its `num_ctx` is too large or can't be checked. | `400` saying why (see Context window). |
+
+A file that isn't `active` isn't listed. A request for an alias whose `FROM`
+lacks the route's endpoint also gets a `400`:
+`Modelfile "<name>" (<file name>) targets unavailable model "<from>".`
+
+Statuses are worked out again whenever a file is added, changed or removed,
+whenever Copilot's model list is fetched again, and when a provider reports a
+context window. Maximal logs each change once: a warning when a file stops
+being usable or the reason changes (`Modelfile <path>: <reason>.`), and
+`Modelfile <path> is usable again.` when it recovers. A file that is usable
+when first seen isn't logged, and nothing is logged before the model list has
+loaded.

@@ -14,6 +14,13 @@ import { ANTHROPIC_API_VERSION } from "./anthropic-types"
  * model's limits blank, by Copilot model id.
  */
 const learnedWindows = new Map<string, number>()
+let learnedVersion = 0
+
+/** Changes whenever a provider teaches a new context window, so results
+ *  computed from the old windows can be recomputed. */
+export function contextLookupVersion(): number {
+  return learnedVersion
+}
 
 /**
  * The context a model can take, in tokens: the lower of Copilot's stated
@@ -213,6 +220,7 @@ async function askProvidersNow(id: string): Promise<void> {
   }
   missedAt.delete(id)
   learnedWindows.set(id, window)
+  learnedVersion += 1
 }
 
 /** Ask once for `id`, however many requests want it at the same time. */
@@ -247,6 +255,7 @@ export function __setContextLookupForTests(
 ): void {
   lookup = replacement ? { ...defaultLookup, ...replacement } : defaultLookup
   learnedWindows.clear()
+  learnedVersion += 1
   missedAt.clear()
   asking.clear()
   lastRefreshAt = undefined

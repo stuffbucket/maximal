@@ -30,8 +30,8 @@ function withContextWindow(model: Model, window: number | undefined): Model {
  * resolved `FROM` model under the alias name. `models` is the full catalog.
  * A Modelfile is listed when its name resolves with no endpoint to check, so
  * the list and the routes agree on a name that shadows a real model (variant
- * ids included), a missing `FROM`, and a `FROM` that isn't a chat model; the
- * last two are warned about once. A route whose endpoint `FROM` lacks still
+ * ids included), a missing `FROM`, and a `FROM` that isn't a chat model
+ * (statuses report those). A route whose endpoint `FROM` lacks still
  * answers 400. The row is the model that serves the alias (a long-context
  * variant when `num_ctx` needs one), with `num_ctx` as its window.
  */

@@ -4,10 +4,12 @@ import type {
 } from "~/lib/config/config"
 import type { Model } from "~/services/copilot/get-models"
 
-import type { Modelfile } from "./modelfiles"
-
 import { resolveClaudeAutoModels } from "./claude-auto-models"
-import { type ModelMappingResult, resolveModelMapping } from "./model-mapping"
+import {
+  type ModelfileLookup,
+  type ModelMappingResult,
+  resolveModelMapping,
+} from "./model-mapping"
 import { normalizeSdkModelId } from "./models"
 
 interface ResolveAnthropicModelAliasOptions {
@@ -15,7 +17,7 @@ interface ResolveAnthropicModelAliasOptions {
   rules: ReadonlyArray<ModelMappingRule>
   config: AnthropicMessagesConfig
   models: ReadonlyArray<Model>
-  modelfiles?: ReadonlyMap<string, Modelfile>
+  modelfiles?: ModelfileLookup
 }
 
 function configuredTierIds(config: AnthropicMessagesConfig): {

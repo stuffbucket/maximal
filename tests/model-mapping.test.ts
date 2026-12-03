@@ -2,7 +2,6 @@ import { describe, expect, it, spyOn } from "bun:test"
 import consola from "consola"
 
 import type { ModelMappingRule } from "~/lib/config/config"
-import type { Modelfile } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 
 import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases"
@@ -10,6 +9,11 @@ import {
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import {
+  type Modelfile,
+  type ModelfileFile,
+  modelfileSet,
+} from "~/lib/models/modelfiles"
 
 function makeModel(
   id: string,
@@ -306,6 +310,10 @@ function registry(...entries: Array<Modelfile>): Map<string, Modelfile> {
   return new Map(entries.map((entry) => [entry.name, entry]))
 }
 
+function parsedFile(file: string, name: string, from: string): ModelfileFile {
+  return { file, name, result: { ok: true, modelfile: { name, from, file } } }
+}
+
 describe("resolveModelMapping with Modelfiles", () => {
   const catalog = [
     ...models,
@@ -347,7 +355,7 @@ describe("resolveModelMapping with Modelfiles", () => {
     expect(result).toHaveProperty("modelfile.name", "opus-high")
   })
 
-  it("ignores a Modelfile named like a real model and warns once", () => {
+  it("ignores a Modelfile named like a real model, without logging", () => {
     const warn = quietWarn()
     const options = {
       requestedModel: "claude-opus-5.5",
@@ -366,11 +374,8 @@ describe("resolveModelMapping with Modelfiles", () => {
     })
     expect(second).toEqual(first)
     expect(first).not.toHaveProperty("modelfile")
-    expect(warn).toHaveBeenCalledTimes(1)
-    const message = String(warn.mock.calls[0]?.[0])
-    expect(message).toContain("claude-opus-5.5.Modelfile")
-    expect(message).toContain("ignored")
-    expect(message).toContain("real model")
+    // Its status says why; resolution itself doesn't log.
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it("lets a modelMappings rule apply to a shadowing Modelfile name", () => {
@@ -465,55 +470,83 @@ describe("resolveModelMapping with Modelfiles", () => {
   })
 })
 
-describe("a Modelfile whose FROM can't be used", () => {
+describe("names no Modelfile answers to", () => {
   const catalog = [...models, makeModel("claude-opus-5.5")]
 
-  it("warns once per Modelfile version when FROM isn't in the catalog", () => {
-    const warn = quietWarn()
-    const entry = modelfile("ghost", "claude-opus-5-5")
-    const options = {
-      requestedModel: "ghost",
+  it("answers 400 for a name two files claim, naming both", () => {
+    const set = modelfileSet([
+      parsedFile("/m/opus.Modelfile", "opus", "claude-opus-5.5"),
+      parsedFile("/m/opus.modelfile", "opus", "gpt-6-sol"),
+    ])
+    const result = resolveModelMapping({
+      requestedModel: "opus",
       rules: [],
       models: catalog,
       endpoint: null,
-      modelfiles: registry(entry),
-    }
-    resolveModelMapping(options)
-    resolveModelMapping({ ...options, endpoint: "/responses" })
-
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0]?.[0]).toBe(
-      `Modelfile ghost.Modelfile: FROM "claude-opus-5-5" isn't in the model catalog.`,
-    )
-
-    // A file saved again is parsed into a new Modelfile: it warns again.
-    resolveModelMapping({
-      ...options,
-      modelfiles: registry(modelfile("ghost", "claude-opus-5-5")),
+      modelfiles: set,
     })
-    expect(warn).toHaveBeenCalledTimes(2)
-  })
-
-  it("warns once when FROM isn't a chat model", () => {
-    const warn = quietWarn()
-    const options = {
-      requestedModel: "embedder",
-      rules: [],
-      models: [
-        ...catalog,
-        makeModel("text-embed", { type: "embeddings", enabled: false }),
-      ],
-      endpoint: null,
-      modelfiles: registry(modelfile("embedder", "text-embed")),
-    }
-    resolveModelMapping(options)
-    resolveModelMapping(options)
-
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(warn.mock.calls[0]?.[0]).toBe(
-      `Modelfile embedder.Modelfile: FROM "text-embed" isn't a chat model.`,
+    expect(result).toMatchObject({
+      status: "invalid-target",
+      reason: "modelfile-blocked",
+    })
+    if (result.status !== "invalid-target") throw new Error("expected 400")
+    expect(modelMappingErrorBody(result).error.message).toBe(
+      'Modelfile name "opus" is claimed by opus.Modelfile and opus.modelfile, so none of them is used. Rename or remove all but one.',
     )
   })
+
+  it("answers 400 for a name whose only file doesn't parse", () => {
+    const set = modelfileSet([
+      {
+        file: "/m/broken.Modelfile",
+        name: "broken",
+        result: {
+          ok: false,
+          line: 2,
+          message: "BANANA isn't a Modelfile instruction",
+        },
+      },
+    ])
+    const result = resolveModelMapping({
+      requestedModel: "broken",
+      rules: [],
+      models: catalog,
+      endpoint: null,
+      modelfiles: set,
+    })
+    if (result.status !== "invalid-target") throw new Error("expected 400")
+    expect(modelMappingErrorBody(result).error.message).toBe(
+      `Modelfile "broken" (broken.Modelfile) can't be used: BANANA isn't a Modelfile instruction (line 2).`,
+    )
+  })
+
+  it("serves a real model whose id two files claim", () => {
+    const set = modelfileSet([
+      parsedFile(
+        "/m/claude-opus-5.5.Modelfile",
+        "claude-opus-5.5",
+        "gpt-6-sol",
+      ),
+      parsedFile(
+        "/m/claude-opus-5.5.modelfile",
+        "claude-opus-5.5",
+        "gpt-6-sol",
+      ),
+    ])
+    expect(
+      resolveModelMapping({
+        requestedModel: "claude-opus-5.5",
+        rules: [],
+        models: catalog,
+        endpoint: null,
+        modelfiles: set,
+      }),
+    ).toMatchObject({ status: "unmatched" })
+  })
+})
+
+describe("a Modelfile whose FROM can't be used", () => {
+  const catalog = [...models, makeModel("claude-opus-5.5")]
 
   it("names the Modelfile in a 400 without its folder", () => {
     quietWarn()
@@ -541,7 +574,7 @@ describe("a Modelfile whose FROM can't be used", () => {
     })
   })
 
-  it("doesn't warn about a FROM the route can't serve", () => {
+  it("doesn't log about a FROM, whatever the route", () => {
     const warn = quietWarn()
     resolveModelMapping({
       requestedModel: "chatty",

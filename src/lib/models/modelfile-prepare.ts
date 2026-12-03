@@ -2,6 +2,7 @@ import { state } from "~/lib/runtime-state/state"
 
 import { reverseId } from "./anthropic-id-rewrite"
 import { contextLookupIds, lookUpContextWindows } from "./modelfile-context"
+import { currentModelfileStatuses } from "./modelfile-status"
 import { modelfiles } from "./modelfiles"
 
 /** The ids whose context window `requestedModel`'s Modelfile needs and no
@@ -28,6 +29,8 @@ export async function prepareModelfileContext(
   requestedModel: string,
 ): Promise<void> {
   await lookUpContextWindows(() => unknownContextIds(requestedModel))
+  // Logs any Modelfile whose status changed since the last look.
+  currentModelfileStatuses()
 }
 
 /** `prepareModelfileContext` for every Modelfile, before a model list. */

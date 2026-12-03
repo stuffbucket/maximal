@@ -861,3 +861,25 @@ describe("num_ctx against Copilot's prompt limit", () => {
     expect(onlySent().body.model).toBe("claude-big")
   })
 })
+
+describe("a Modelfile that doesn't parse", () => {
+  test("answers 400 with the parse error instead of passing the name upstream", async () => {
+    writeModelfile("broken", "FROM claude-opus-5.5\nBANANA x\n")
+
+    const response = await post("/v1/messages", {
+      model: "broken",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: {
+        message:
+          "Modelfile \"broken\" (broken.Modelfile) can't be used: BANANA isn't a Modelfile instruction (line 2).",
+        type: "invalid_request_error",
+      },
+    })
+    expect(sent).toHaveLength(0)
+  })
+})

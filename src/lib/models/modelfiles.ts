@@ -1,4 +1,3 @@
-import consola from "consola"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -199,21 +198,74 @@ export function parseModelfile(file: string, text: string): ParseResult {
   }
 }
 
+/** One file in the Modelfile folder and what parsing it gave. */
+export interface ModelfileFile {
+  file: string
+  /** The name its file name gives it. */
+  name: string
+  result: ParseResult
+}
+
+/** Why no file answers to a name. */
+export type BlockedModelfileName =
+  /** Several files claim the name, so none of them is used. */
+  | { reason: "duplicate"; files: ReadonlyArray<string> }
+  /** The one file that claims it doesn't parse. */
+  | {
+      reason: "invalid"
+      file: string
+      failure: Extract<ParseResult, { ok: false }>
+    }
+
+/**
+ * The Modelfile folder: the usable files by name, the names no file answers
+ * to, and every file. A name claimed by two files is blocked for both:
+ * which one would win is never decided by order.
+ */
+export interface ModelfileSet extends ReadonlyMap<string, Modelfile> {
+  readonly blocked: ReadonlyMap<string, BlockedModelfileName>
+  readonly files: ReadonlyArray<ModelfileFile>
+}
+
 export interface ModelfileRegistry {
-  current(): ReadonlyMap<string, Modelfile>
+  current(): ModelfileSet
+}
+
+/** A `ModelfileSet` from parsed files, in file-name order. */
+export function modelfileSet(
+  files: ReadonlyArray<ModelfileFile>,
+): ModelfileSet {
+  const byName = new Map<string, Array<ModelfileFile>>()
+  for (const entry of files) {
+    const claimants = byName.get(entry.name) ?? []
+    claimants.push(entry)
+    byName.set(entry.name, claimants)
+  }
+  const usable = new Map<string, Modelfile>()
+  const blocked = new Map<string, BlockedModelfileName>()
+  for (const [name, claimants] of byName) {
+    const [only] = claimants
+    if (claimants.length > 1) {
+      blocked.set(name, {
+        reason: "duplicate",
+        files: claimants.map((claimant) => claimant.file),
+      })
+    } else if (only.result.ok) {
+      usable.set(name, only.result.modelfile)
+    } else {
+      blocked.set(name, {
+        reason: "invalid",
+        file: only.file,
+        failure: only.result,
+      })
+    }
+  }
+  return Object.assign(usable, { blocked, files })
 }
 
 interface CacheEntry {
   mtimeMs: number
   result: ParseResult
-}
-
-function describeFailure(
-  file: string,
-  failure: Extract<ParseResult, { ok: false }>,
-): string {
-  const where = failure.line === null ? "" : ` line ${failure.line}`
-  return `Modelfile ${file}${where}: ${failure.message}`
 }
 
 function listFiles(dir: string): Array<string> {
@@ -229,9 +281,10 @@ function loadEntry(file: string, previous?: CacheEntry): CacheEntry | null {
   try {
     const { mtimeMs } = fs.statSync(file)
     if (previous?.mtimeMs === mtimeMs) return previous
-    const result = parseModelfile(file, fs.readFileSync(file, "utf8"))
-    if (!result.ok) consola.warn(describeFailure(file, result))
-    return { mtimeMs, result }
+    return {
+      mtimeMs,
+      result: parseModelfile(file, fs.readFileSync(file, "utf8")),
+    }
   } catch {
     return null
   }
@@ -240,7 +293,8 @@ function loadEntry(file: string, previous?: CacheEntry): CacheEntry | null {
 /**
  * A directory of Modelfiles, rescanned lazily: `current()` looks at the
  * folder at most once per `minRescanMs` and reparses only files whose mtime
- * changed. A broken file is skipped and warned about once per version.
+ * changed. It returns the same set object until something in the folder
+ * changes, so callers can cache by identity.
  */
 export function createModelfileRegistry(options: {
   dir: string
@@ -249,25 +303,28 @@ export function createModelfileRegistry(options: {
 }): ModelfileRegistry {
   const { dir, minRescanMs = 1000, now = Date.now } = options
   const cache = new Map<string, CacheEntry>()
-  let loaded: ReadonlyMap<string, Modelfile> = new Map()
+  let loaded: ModelfileSet = modelfileSet([])
   let lastScan: number | undefined
 
-  function rescan(): ReadonlyMap<string, Modelfile> {
+  function rescan(): ModelfileSet {
     const seen = new Map<string, CacheEntry>()
-    const found = new Map<string, Modelfile>()
+    const files: Array<ModelfileFile> = []
+    let changed = false
     for (const entry of listFiles(dir)) {
-      if (modelfileName(entry) === null) continue
+      const name = modelfileName(entry)
+      if (name === null) continue
       const file = path.join(dir, entry)
-      const next = loadEntry(file, cache.get(file))
+      const previous = cache.get(file)
+      const next = loadEntry(file, previous)
       if (next === null) continue
+      if (next !== previous) changed = true
       seen.set(file, next)
-      if (next.result.ok && !found.has(next.result.modelfile.name)) {
-        found.set(next.result.modelfile.name, next.result.modelfile)
-      }
+      files.push({ file, name, result: next.result })
     }
+    if (seen.size !== cache.size) changed = true
     cache.clear()
     for (const [file, entry] of seen) cache.set(file, entry)
-    return found
+    return changed ? modelfileSet(files) : loaded
   }
 
   return {
@@ -285,7 +342,7 @@ export function createModelfileRegistry(options: {
 let processRegistry: ModelfileRegistry | undefined
 
 /** The Modelfiles in `<app dir>/models`, as of the last rescan. */
-export function modelfiles(): ReadonlyMap<string, Modelfile> {
+export function modelfiles(): ModelfileSet {
   processRegistry ??= createModelfileRegistry({
     dir: path.join(PATHS.APP_DIR, "models"),
   })

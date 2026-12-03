@@ -1,0 +1,231 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import consola from "consola"
+
+import type { Model } from "~/services/copilot/get-models"
+
+import {
+  __resetModelfileStatusesForTests,
+  currentModelfileStatuses,
+  modelfileStatuses,
+  reportModelfileStatuses,
+} from "~/lib/models/modelfile-status"
+import {
+  __setModelfileRegistryForTests,
+  type ModelfileFile,
+  modelfileSet,
+} from "~/lib/models/modelfiles"
+import { setModels, state } from "~/lib/runtime-state/state"
+
+function model(id: string, type = "chat", window = 200_000): Model {
+  return {
+    capabilities: {
+      family: id,
+      limits: { max_context_window_tokens: window },
+      object: "model_capabilities",
+      supports: {},
+      tokenizer: "o200k_base",
+      type,
+    },
+    id,
+    model_picker_enabled: true,
+    name: id,
+    object: "model",
+    preview: false,
+    supported_endpoints: ["/v1/messages"],
+    vendor: "test",
+    version: "1",
+  }
+}
+
+function ok(
+  name: string,
+  from: string,
+  extra: { contextWindow?: number; file?: string } = {},
+): ModelfileFile {
+  const file = extra.file ?? `/m/${name}.Modelfile`
+  return {
+    file,
+    name,
+    result: {
+      ok: true,
+      modelfile: {
+        name,
+        from,
+        file,
+        ...(extra.contextWindow ? { contextWindow: extra.contextWindow } : {}),
+      },
+    },
+  }
+}
+
+const CATALOG = [model("claude-opus-5.5"), model("text-embed", "embeddings")]
+
+let warn: ReturnType<typeof spyOn<typeof consola, "warn">>
+let info: ReturnType<typeof spyOn<typeof consola, "info">>
+const originalModels = state.models
+
+beforeEach(() => {
+  // The preload restores the spies.
+  const silent = Object.assign(() => {}, { raw: () => {} })
+  warn = spyOn(consola, "warn").mockImplementation(silent)
+  info = spyOn(consola, "info").mockImplementation(silent)
+  __resetModelfileStatusesForTests()
+})
+
+afterEach(() => {
+  __resetModelfileStatusesForTests()
+  __setModelfileRegistryForTests(undefined)
+  state.models = originalModels
+})
+
+describe("modelfileStatuses", () => {
+  test("a file whose FROM serves it is active", () => {
+    expect(
+      modelfileStatuses(modelfileSet([ok("opus", "claude-opus-5.5")]), CATALOG),
+    ).toEqual([
+      {
+        file: "/m/opus.Modelfile",
+        name: "opus",
+        state: "active",
+        from: "claude-opus-5.5",
+      },
+    ])
+  })
+
+  test("a file that doesn't parse is invalid, with its line", () => {
+    const set = modelfileSet([
+      {
+        file: "/m/bad.Modelfile",
+        name: "bad",
+        result: {
+          ok: false,
+          line: 2,
+          message: "BANANA isn't a Modelfile instruction",
+        },
+      },
+    ])
+    expect(modelfileStatuses(set, CATALOG)).toEqual([
+      {
+        file: "/m/bad.Modelfile",
+        name: "bad",
+        state: "invalid",
+        reason: "line 2: BANANA isn't a Modelfile instruction",
+      },
+    ])
+  })
+
+  test("both files claiming one name are in conflict, each naming the other", () => {
+    const set = modelfileSet([
+      ok("opus", "claude-opus-5.5", { file: "/m/opus.Modelfile" }),
+      ok("opus", "claude-opus-5.5", { file: "/m/opus.modelfile" }),
+    ])
+    const statuses = modelfileStatuses(set, CATALOG)
+    expect(statuses.map((status) => status.state)).toEqual([
+      "conflict",
+      "conflict",
+    ])
+    expect(statuses[0]?.reason).toBe(
+      '"opus" is also claimed by opus.modelfile; none of them is used until only one claims it',
+    )
+    expect(statuses[1]?.reason).toContain("opus.Modelfile")
+  })
+
+  test("a file named like a real model is in conflict", () => {
+    expect(
+      modelfileStatuses(
+        modelfileSet([ok("claude-opus-5.5", "claude-opus-5.5")]),
+        CATALOG,
+      )[0],
+    ).toMatchObject({
+      state: "conflict",
+      reason: `"claude-opus-5.5" is the id of a real model, which it can't replace`,
+    })
+  })
+
+  test.each([
+    [
+      "missing FROM",
+      ok("ghost", "no-such"),
+      `FROM "no-such" isn't in the model catalog`,
+    ],
+    [
+      "non-chat FROM",
+      ok("embed", "text-embed"),
+      `FROM "text-embed" isn't a chat model`,
+    ],
+    [
+      "num_ctx too large",
+      ok("big", "claude-opus-5.5", { contextWindow: 1_000_000 }),
+      `num_ctx 1000000 is larger than the 200000-token context window FROM "claude-opus-5.5" has`,
+    ],
+  ])("a %s is unavailable, with the reason", (_label, entry, reason) => {
+    expect(modelfileStatuses(modelfileSet([entry]), CATALOG)[0]).toMatchObject({
+      state: "unavailable",
+      reason,
+    })
+  })
+
+  test("before the catalog loads a file is unavailable, but not reported", () => {
+    const statuses = modelfileStatuses(
+      modelfileSet([ok("opus", "claude-opus-5.5")]),
+      [],
+    )
+    expect(statuses[0]?.state).toBe("unavailable")
+    reportModelfileStatuses(statuses)
+    expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+describe("reportModelfileStatuses", () => {
+  const ghost = modelfileSet([ok("ghost", "claude-opus-5.5")])
+
+  test("logs a change of status once, not every look", () => {
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.[0]).toBe(
+      `Modelfile /m/ghost.Modelfile: FROM "claude-opus-5.5" isn't in the model catalog.`,
+    )
+  })
+
+  test("says when a file is usable again, and warns again when it breaks again", () => {
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    reportModelfileStatuses(modelfileStatuses(ghost, CATALOG))
+    expect(info).toHaveBeenCalledWith(
+      "Modelfile /m/ghost.Modelfile is usable again.",
+    )
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  test("doesn't log a file that is active when first seen", () => {
+    reportModelfileStatuses(modelfileStatuses(ghost, CATALOG))
+    expect(warn).not.toHaveBeenCalled()
+    expect(info).not.toHaveBeenCalled()
+  })
+
+  test("warns again when the reason changes", () => {
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    reportModelfileStatuses(
+      modelfileStatuses(ghost, [model("claude-opus-5.5", "embeddings")]),
+    )
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(warn.mock.calls[1]?.[0]).toContain("isn't a chat model")
+  })
+})
+
+describe("currentModelfileStatuses", () => {
+  test("re-checks when Copilot's catalog is replaced, without a request", () => {
+    __setModelfileRegistryForTests({ current: () => ghostSet })
+    setModels({ object: "list", data: [model("other")] })
+    expect(currentModelfileStatuses()[0]?.state).toBe("unavailable")
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    setModels({ object: "list", data: CATALOG })
+    expect(info).toHaveBeenCalledWith(
+      "Modelfile /m/ghost.Modelfile is usable again.",
+    )
+  })
+})
+
+const ghostSet = modelfileSet([ok("ghost", "claude-opus-5.5")])
