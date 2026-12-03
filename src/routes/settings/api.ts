@@ -43,6 +43,7 @@ import { budgetRoutes } from "./budget"
 import { clientsRoutes } from "./clients"
 import { eventsRoutes } from "./events"
 import { ghRoutes } from "./gh"
+import { modelfilesRoutes } from "./modelfiles"
 import { modelsRoutes } from "./models"
 import { noticesRoutes } from "./notices"
 import { pluginsRoutes } from "./plugins"
@@ -176,6 +177,7 @@ settingsApiRoutes.route("/clients", clientsRoutes)
 settingsApiRoutes.route("/apps", appsRoutes)
 settingsApiRoutes.route("/budget", budgetRoutes)
 settingsApiRoutes.route("/models", modelsRoutes)
+settingsApiRoutes.route("/modelfiles", modelfilesRoutes)
 settingsApiRoutes.route("/notices", noticesRoutes)
 settingsApiRoutes.route("/plugins", pluginsRoutes)
 settingsApiRoutes.route("/presence", presenceRoutes)

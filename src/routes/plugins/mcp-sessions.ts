@@ -36,6 +36,10 @@ import {
 import consola from "consola"
 import { randomUUID } from "node:crypto"
 
+import {
+  MAXIMAL_API_TOOL,
+  maximalApiReference,
+} from "~/lib/api-reference/maximal-api"
 import { getConfig } from "~/lib/config/config"
 import {
   PLUGIN_UNIDENTIFIED_ACCESS_ID,
@@ -246,6 +250,20 @@ function releaseWhenSettled(
   })
 }
 
+/** The result of one of Maximal's own tools on the aggregate endpoint, or
+ *  undefined when the call is for a connector's tool. */
+function maximalToolResult(
+  session: Session,
+  request: CallToolRequest,
+): CallToolResult | undefined {
+  if (session.pluginId !== undefined) return undefined
+  if (request.params.name !== MAXIMAL_API_TOOL.name) return undefined
+  const section = request.params.arguments?.section
+  return textResult(
+    maximalApiReference(typeof section === "string" ? section : undefined),
+  )
+}
+
 /** Progress and elicitation for one `tools/call`, wired to the session. */
 function callContext(
   session: Session,
@@ -422,8 +440,11 @@ export class McpSessions {
     session.server.setRequestHandler("tools/list", () =>
       this.#listTools(session),
     )
-    session.server.setRequestHandler("tools/call", (request, ctx) =>
-      this.#callTool(session, request, ctx),
+    session.server.setRequestHandler(
+      "tools/call",
+      (request, ctx) =>
+        maximalToolResult(session, request)
+        ?? this.#callTool(session, request, ctx),
     )
     this.#opening.add(session)
     try {
@@ -560,9 +581,13 @@ export class McpSessions {
         session.pluginId === undefined ?
           this.#aggregatePluginIds(generation)
         : [session.pluginId]
-      const listed = pluginIds.flatMap((pluginId) =>
-        this.#listedToolsFor(generation, session, pluginId),
-      )
+      const listed = [
+        // Maximal's own tools come first on the aggregate endpoint.
+        ...(session.pluginId === undefined ? [MAXIMAL_API_TOOL as Tool] : []),
+        ...pluginIds.flatMap((pluginId) =>
+          this.#listedToolsFor(generation, session, pluginId),
+        ),
+      ]
       session.promptedTools = new Set(
         listed
           .filter((tool) => tool._meta?.[REQUIRES_USER_INTERACTION] === true)

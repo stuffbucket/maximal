@@ -16,8 +16,15 @@ Put them in `<app dir>/models`, next to `config.json`. The app dir is:
 | Windows | `%APPDATA%\maximal` |
 | Any | `COPILOT_API_HOME`, when set |
 
-The folder isn't created for you. Maximal notices a new, changed or removed
-file without a restart (it looks at the folder at most once a second).
+Maximal creates the folder when it starts, and watches it: a new, changed or
+removed file takes effect within a moment, without a restart. Where the
+folder can't be watched (some network or synced folders), Maximal reads it
+every 30 seconds instead and logs that it does. Requests never read the
+folder themselves.
+
+Files in `models/disabled/` are ignored: not loaded, never in a clash, not
+listed. Moving a file there is how to turn it off, and moving it back turns
+it on again. Maximal never deletes a file.
 
 ## Naming a file
 
@@ -278,11 +285,35 @@ A file that isn't `active` isn't listed. A request for an alias whose `FROM`
 lacks the route's endpoint also gets a `400`:
 `Modelfile "<name>" (<file name>) targets unavailable model "<from>".`
 
-Statuses are worked out again as soon as Copilot's model list is fetched
-again, and on the next request or model list after a file is added, changed
-or removed or a provider reports a context window. Maximal logs each change
+Statuses are worked out again as soon as a file is added, changed or
+removed, Copilot's model list is fetched again, or a provider reports a
+context window. Maximal logs each change
 once: a warning when a file stops being usable or the reason changes
 (`Modelfile <path>: <reason>.`), and `Modelfile <path> is usable again.` when
 it recovers. A file that is usable when first seen isn't logged. Before the
 model list has loaded, a file whose `FROM` can't be checked yet isn't logged;
 a file that doesn't parse or clashes with another is.
+
+## Managing Modelfiles
+
+Write files with any editor, drop them into the folder, or use Maximal's
+Settings API (the same API the Settings screen uses):
+
+- `GET /settings/api/modelfiles?name=<glob>` lists every Modelfile whose
+  name matches (`*` and `?`; default `*`): its text, its status, reason,
+  warnings, `on_unsupported` and `FROM`, and whether it is disabled, plus
+  the folder.
+- `PUT /settings/api/modelfiles/<name>` with `{ "text": "..." }` creates or
+  overwrites the file. The text must parse: if it doesn't, the `400` names
+  the line and nothing is written. With `{ "enabled": false }` it moves the
+  file into `models/disabled/`, and `true` moves it back (`404` when there is
+  no such file). Both can be sent together. The reply is the file's new
+  entry.
+
+Both take the same API key as the rest of the Settings API when Maximal
+enforces keys. Every change, from the API or the folder, is also sent as a
+`modelfiles.changed` event on `/settings/api/events`.
+
+An agent connected to Maximal's MCP server (`maximal`) can call the
+`maximal_api` tool for a description of this API, with JSON Schemas, and
+then call it with its own HTTP tool.

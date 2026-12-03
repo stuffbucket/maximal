@@ -1,3 +1,4 @@
+import consola from "consola"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -72,7 +73,12 @@ export interface ModelfileSet extends ReadonlyMap<string, Modelfile> {
 }
 
 export interface ModelfileRegistry {
+  /** The set as last read. */
   current(): ModelfileSet
+  /** Reads the folder now; listeners hear about a change. */
+  refresh?(): ModelfileSet
+  /** Calls `listener` after a read that changed the set. */
+  subscribe?(listener: () => void): () => void
 }
 
 interface Claim {
@@ -189,19 +195,33 @@ function loadEntry(file: string, previous?: CacheEntry): CacheEntry | null {
   }
 }
 
+/** How long a burst of file events (one save can write several times) is
+ *  gathered into one read. */
+const WATCH_DEBOUNCE_MS = 200
+/** How often the folder is read when it can't be watched. */
+const FALLBACK_POLL_MS = 30_000
+
 /**
- * A directory of Modelfiles, rescanned lazily: `current()` looks at the
- * folder at most once per `minRescanMs` and reparses only files whose mtime
- * changed. It returns the same set object until something in the folder
- * changes, so callers can cache by identity.
+ * A directory of Modelfiles. It reparses only files whose mtime changed and
+ * returns the same set object until something in the folder changes, so
+ * callers can cache by identity.
+ *
+ * With `watch`, the folder is created if missing, read once, and read again
+ * only when it changes (a debounced file-system watch) or on `refresh()`;
+ * when it can't be watched it is read every 30 seconds instead. Without
+ * `watch` (tests), `current()` rereads the folder at most once per
+ * `minRescanMs`.
  */
 export function createModelfileRegistry(options: {
   dir: string
+  watch?: boolean
   minRescanMs?: number
   now?: () => number
 }): ModelfileRegistry {
-  const { dir, minRescanMs = 1000, now = Date.now } = options
+  const { dir, watch = false, now = Date.now } = options
+  const minRescanMs = watch ? Infinity : (options.minRescanMs ?? 1000)
   const cache = new Map<string, CacheEntry>()
+  const listeners = new Set<() => void>()
   let loaded: ModelfileSet = modelfileSet([])
   let lastScan: number | undefined
 
@@ -226,26 +246,91 @@ export function createModelfileRegistry(options: {
     return changed ? modelfileSet(files) : loaded
   }
 
+  function read(): ModelfileSet {
+    lastScan = now()
+    const next = rescan()
+    if (next !== loaded) {
+      loaded = next
+      for (const listener of listeners) listener()
+    }
+    return loaded
+  }
+
+  if (watch) startWatching(dir, read)
+
   return {
     current() {
-      const at = now()
-      if (lastScan === undefined || at - lastScan >= minRescanMs) {
-        lastScan = at
-        loaded = rescan()
-      }
+      if (lastScan === undefined || now() - lastScan >= minRescanMs) read()
       return loaded
     },
+    refresh: read,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+}
+
+/** Calls `read` when `dir` changes: a debounced watch, or a 30-second poll
+ *  when the folder can't be watched. Neither keeps the process alive. */
+function startWatching(dir: string, read: () => unknown): void {
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+  } catch (error) {
+    consola.warn(`Couldn't create the Modelfile folder ${dir}:`, error)
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const soon = () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(read, WATCH_DEBOUNCE_MS)
+    timer.unref()
+  }
+  const poll = () => {
+    consola.info(
+      `Can't watch ${dir} for changes; reading it every ${FALLBACK_POLL_MS / 1000} seconds instead.`,
+    )
+    setInterval(read, FALLBACK_POLL_MS).unref()
+  }
+  try {
+    const watcher = fs.watch(dir, { persistent: false }, soon)
+    watcher.on("error", () => {
+      watcher.close()
+      poll()
+    })
+  } catch {
+    poll()
   }
 }
 
 let processRegistry: ModelfileRegistry | undefined
 
-/** The Modelfiles in `<app dir>/models`, as of the last rescan. */
-export function modelfiles(): ModelfileSet {
+/** The folder Modelfiles are read from: `<app dir>/models`. */
+export function modelfilesFolder(): string {
+  return path.join(PATHS.APP_DIR, "models")
+}
+
+function processModelfiles(): ModelfileRegistry {
   processRegistry ??= createModelfileRegistry({
-    dir: path.join(PATHS.APP_DIR, "models"),
+    dir: modelfilesFolder(),
+    watch: true,
   })
-  return processRegistry.current()
+  return processRegistry
+}
+
+/** The Modelfiles in `<app dir>/models`, as of the last read. */
+export function modelfiles(): ModelfileSet {
+  return processModelfiles().current()
+}
+
+/** Reads the folder now (after Maximal itself changed a file). */
+export function refreshModelfiles(): ModelfileSet {
+  const registry = processModelfiles()
+  return registry.refresh?.() ?? registry.current()
+}
+
+/** Calls `listener` whenever the folder's Modelfiles change. */
+export function subscribeModelfiles(listener: () => void): () => void {
+  return processModelfiles().subscribe?.(listener) ?? (() => undefined)
 }
 
 /** Test seam: swap the process registry; `undefined` restores the default. */

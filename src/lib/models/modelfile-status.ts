@@ -9,7 +9,12 @@ import { reverseId } from "./anthropic-id-rewrite"
 import { modelfileUnusableReason, resolveModelMapping } from "./model-mapping"
 import { modelfileWarnings, refusalsVersion } from "./modelfile-apply"
 import { contextLookupVersion } from "./modelfile-context"
-import { type ModelfileFile, type ModelfileSet, modelfiles } from "./modelfiles"
+import {
+  type ModelfileFile,
+  type ModelfileSet,
+  modelfiles,
+  subscribeModelfiles,
+} from "./modelfiles"
 
 /**
  * What a Modelfile is doing now:
@@ -182,6 +187,7 @@ let memo:
     }
   | undefined
 let unsubscribeCatalog: (() => void) | undefined
+let unsubscribeFiles: (() => void) | undefined
 
 /**
  * The current status of every Modelfile, worked out again when the folder,
@@ -190,6 +196,9 @@ let unsubscribeCatalog: (() => void) | undefined
  */
 export function currentModelfileStatuses(): ReadonlyArray<ModelfileStatus> {
   unsubscribeCatalog ??= subscribeModelCatalogChanged(() => {
+    currentModelfileStatuses()
+  })
+  unsubscribeFiles ??= subscribeModelfiles(() => {
     currentModelfileStatuses()
   })
   const set = modelfiles()
@@ -220,4 +229,6 @@ export function __resetModelfileStatusesForTests(): void {
   memo = undefined
   unsubscribeCatalog?.()
   unsubscribeCatalog = undefined
+  unsubscribeFiles?.()
+  unsubscribeFiles = undefined
 }
