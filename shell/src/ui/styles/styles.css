@@ -1877,6 +1877,181 @@ html[data-os="macos"] .topbar {
   color: var(--text-strong);
 }
 
+/* ---- Modelfiles ----
+   A typographic subsection between the alias settings and the catalog: the
+   folder's path with the one way to get there, then one hairline-divided row
+   per file (name and status word, why it isn't served, its FROM and
+   on_unsupported, what it can't apply as written) with Enable or Disable at
+   the right. No cards. */
+.modelfiles {
+  padding-block-end: var(--space-5);
+  border-block-end: var(--border-width-hairline) solid var(--border-subtle);
+}
+
+.modelfiles__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.modelfiles__intro {
+  margin: 0;
+  max-width: 65ch;
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--text-muted);
+}
+
+.modelfiles__folder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.modelfiles__folder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.modelfiles__path {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-base-color);
+  background: var(--surface-control);
+  border: var(--border-width-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-input);
+  overflow-wrap: anywhere;
+}
+
+.modelfile-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-block-start: var(--border-width-hairline) solid var(--border-subtle);
+}
+
+.modelfile-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: var(--space-3);
+}
+
+.modelfile-row + .modelfile-row {
+  border-block-start: var(--border-width-hairline) solid var(--border-subtle);
+}
+
+.modelfile-row__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.modelfile-row__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.modelfile-row__name {
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  font-weight: var(--weight-md);
+  line-height: var(--leading-lg);
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.modelfile-row__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-base-color);
+}
+
+.modelfile-dot {
+  flex: 0 0 auto;
+  width: var(--size-xs);
+  height: var(--size-xs);
+  border-radius: var(--radius-pill);
+  background: var(--text-muted);
+}
+
+.modelfile-dot--ready {
+  background: var(--status-success);
+}
+
+.modelfile-dot--warning {
+  background: var(--status-warning);
+}
+
+.modelfile-dot--error {
+  background: var(--status-error);
+}
+
+.modelfile-row__reason {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--text-base-color);
+  overflow-wrap: anywhere;
+}
+
+.modelfile-row__facts {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.modelfile-row__facts div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.modelfile-row__facts dt {
+  color: var(--text-muted);
+}
+
+.modelfile-row__facts dd {
+  margin: 0;
+  color: var(--text-base-color);
+  overflow-wrap: anywhere;
+}
+
+.modelfile-row__warnings {
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--text-muted);
+}
+
+.modelfile-row__warnings-title {
+  margin: 0;
+  font-weight: var(--weight-md);
+  color: var(--text-base-color);
+}
+
+.modelfile-row__warnings ul {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.modelfile-row__toggle {
+  flex: 0 0 auto;
+}
+
 
 .connection-list__add {
   display: flex;

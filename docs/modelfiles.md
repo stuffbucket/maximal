@@ -298,6 +298,15 @@ a file that doesn't parse or clashes with another is.
 
 ## Managing Modelfiles
 
+Settings → Models has a Modelfiles section listing every file in the folder,
+disabled ones last: its name, its status, why it isn't active, its `FROM`,
+its `on_unsupported`, and the settings an active file can't apply as written.
+Enable and Disable move a file out of or into `models/disabled/`; when
+Maximal refuses, its message shows under the file. The list follows the
+folder as it changes. The folder's path sits above the list with a button
+that shows it in the file manager (in a browser, a Copy button instead).
+Files are written in an editor; the section has none.
+
 Write files with any editor, drop them into the folder, or use Maximal's
 Settings API (the same API the Settings screen uses):
 

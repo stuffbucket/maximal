@@ -54,6 +54,7 @@ import {
   BudgetActivityResponse,
   BudgetStatusResponse,
   DiagnosticsResponse,
+  ModelfilesListResponse,
   ModelsListResponse,
   PluginDetailView,
   PluginsAttentionResponse,
@@ -63,6 +64,7 @@ import {
 import { SessionsResponse } from "../src/lib/token-usage/sessions-schema"
 import { type MockBackend, createMockBackend } from "./ui-harness-api"
 import { createBudgetMock } from "./ui-harness-budget"
+import { createModelfilesMock } from "./ui-harness-modelfiles"
 import {
   type ResolvedScenario,
   SCENARIOS,
@@ -105,6 +107,7 @@ function assertFixtures(): void {
       ["token-usage/sessions", SessionsResponse, (s) => s.dashboard.sessions()],
       ["budget", BudgetStatusResponse, (s) => createBudgetMock(s.budget).status()],
       ["budget/activity", BudgetActivityResponse, (s) => createBudgetMock(s.budget).activity("month", "model")],
+      ["modelfiles", ModelfilesListResponse, (s) => createModelfilesMock(s.modelfiles).list()],
     ]
   let failures = 0
   for (const id of Object.keys(SCENARIOS) as Array<ScenarioId>) {
@@ -188,6 +191,20 @@ function broadcastBudget(status: unknown): void {
   }
 }
 backend.onBudgetChange(broadcastBudget)
+
+function broadcastModelfiles(list: unknown): void {
+  const frame = enc.encode(
+    `event: modelfiles.changed\ndata: ${JSON.stringify(list)}\n\n`,
+  )
+  for (const c of sseClients) {
+    try {
+      c.enqueue(frame)
+    } catch {
+      // client gone; the cancel handler prunes it
+    }
+  }
+}
+backend.onModelfilesChange(broadcastModelfiles)
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
@@ -306,6 +323,7 @@ function serve(): ReturnType<typeof Bun.serve> {
             backend.onAuthChange(broadcastAuth)
             backend.onPluginsChange(broadcastPlugins)
             backend.onBudgetChange(broadcastBudget)
+            backend.onModelfilesChange(broadcastModelfiles)
             broadcastAuth()
             broadcastPlugins()
           }

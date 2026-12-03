@@ -41,6 +41,11 @@ import {
   budgetOffSeed,
   budgetStorageOffSeed,
 } from "./ui-harness-budget"
+import {
+  type ModelfileSeed,
+  modelfilesEmptySeed,
+  modelfilesMixedSeed,
+} from "./ui-harness-modelfiles"
 
 // gh-status isn't a settings-types export (it's typed in shell/src/proxy/client.ts),
 // so it's a plain shape here. installed:false hides the gh-reuse list.
@@ -126,6 +131,8 @@ export interface Scenario {
   /** The Rules window's rules (budget limits), enforcement switch, unit and provider windows
    *  (the mock service in ui-harness-budget.ts builds spend and activity). */
   budget?: BudgetSeed
+  /** The Modelfile folder (the mock in ui-harness-modelfiles.ts serves and changes it). */
+  modelfiles?: ModelfileSeed
 }
 
 export type ResolvedScenario = Required<Omit<Scenario, "deviceCode">> &
@@ -2144,6 +2151,11 @@ export const SCENARIOS = {
     budget: budgetStorageOffSeed,
   },
 
+  "modelfiles-empty": {
+    ...healthy("Models · no Modelfiles in the folder yet"),
+    modelfiles: modelfilesEmptySeed,
+  },
+
 } satisfies Record<string, Scenario>
 
 export type ScenarioId = keyof typeof SCENARIOS
@@ -2158,5 +2170,6 @@ export function resolveScenario(id: ScenarioId): ResolvedScenario {
     clients: s.clients ?? recentClients,
     dashboard: s.dashboard ?? busyDashboard,
     budget: s.budget ?? budgetLimitsSeed,
+    modelfiles: s.modelfiles ?? modelfilesMixedSeed,
   }
 }
