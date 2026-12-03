@@ -316,6 +316,7 @@ Both take the same API key as the rest of the Settings API when Maximal
 enforces keys. Every change, from the API or the folder, is also sent as a
 `modelfiles.changed` event on `/settings/api/events`.
 
-An agent connected to Maximal's MCP server (`maximal`) can call the
+An agent connected to Maximal's `maximal` MCP server (registered for Claude
+Code and Claude Desktop while their integration is on) can call the
 `maximal_api` tool for a description of this API, with JSON Schemas, and
 then call it with its own HTTP tool.

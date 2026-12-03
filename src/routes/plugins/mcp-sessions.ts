@@ -38,7 +38,9 @@ import { randomUUID } from "node:crypto"
 
 import {
   MAXIMAL_API_TOOL,
+  MAXIMAL_MCP_ID,
   maximalApiReference,
+  maximalOwnTools,
 } from "~/lib/api-reference/maximal-api"
 import { getConfig } from "~/lib/config/config"
 import {
@@ -256,8 +258,19 @@ function maximalToolResult(
   session: Session,
   request: CallToolRequest,
 ): CallToolResult | undefined {
-  if (session.pluginId !== undefined) return undefined
-  if (request.params.name !== MAXIMAL_API_TOOL.name) return undefined
+  const own = session.pluginId === MAXIMAL_MCP_ID
+  if (session.pluginId !== undefined && !own) return undefined
+  if (request.params.name !== MAXIMAL_API_TOOL.name) {
+    // /mcp/maximal has only Maximal's own tools.
+    return own ?
+        {
+          content: [
+            { type: "text", text: `Unknown tool "${request.params.name}".` },
+          ],
+          isError: true,
+        }
+      : undefined
+  }
   const section = request.params.arguments?.section
   return textResult(
     maximalApiReference(typeof section === "string" ? section : undefined),
@@ -573,6 +586,9 @@ export class McpSessions {
 
   async #listTools(session: Session): Promise<{ tools: Array<Tool> }> {
     if (session.id === undefined) return { tools: [] }
+    if (session.pluginId === MAXIMAL_MCP_ID) {
+      return { tools: maximalOwnTools() }
+    }
     let call: AffinedGenerationCall | undefined
     try {
       call = await this.#affinity.acquire(session.id)
@@ -583,7 +599,9 @@ export class McpSessions {
         : [session.pluginId]
       const listed = [
         // Maximal's own tools come first on the aggregate endpoint.
-        ...(session.pluginId === undefined ? [MAXIMAL_API_TOOL as Tool] : []),
+        ...(session.pluginId === undefined ?
+          (maximalOwnTools() as Array<Tool>)
+        : []),
         ...pluginIds.flatMap((pluginId) =>
           this.#listedToolsFor(generation, session, pluginId),
         ),

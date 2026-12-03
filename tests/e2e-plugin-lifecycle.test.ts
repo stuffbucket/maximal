@@ -463,7 +463,12 @@ async function sendToClaudeCode(run: Run) {
     })
     expect(toggled.status).toBe(200)
     expect(toggled.response).toMatchObject({ enabled: true, conflict: null })
-    expect(claudeMcpServers(run)).toEqual({ github: USER_SERVER })
+    // Maximal's own `maximal` endpoint arrives with the integration, keyless
+    // until a connector makes Maximal mint the app's key.
+    expect(claudeMcpServers(run)).toEqual({
+      github: USER_SERVER,
+      maximal: maximalEntry(run, false),
+    })
   })
 
   // 6. Work IQ → Claude Code: `maximal-workiq` with the real key; the user's
@@ -481,6 +486,7 @@ async function sendToClaudeCode(run: Run) {
     run.normalizer.alias(claudeCodeApiKey(), "<claude-code-api-key>")
     expect(claudeMcpServers(run)).toEqual({
       github: USER_SERVER,
+      maximal: maximalEntry(run, true),
       [ENTRY]: ours(),
     })
     const document = JSON.parse(
@@ -500,6 +506,7 @@ async function sendToClaudeCode(run: Run) {
     })
     expect(claudeMcpServers(run)).toEqual({
       github: USER_SERVER,
+      maximal: maximalEntry(run, true),
       [ID]: USER_WORKIQ,
     })
   })
@@ -511,9 +518,22 @@ async function sendToClaudeCode(run: Run) {
     expect(await claudeCodeClient(run)).not.toHaveProperty("standalone")
     expect(claudeMcpServers(run)).toEqual({
       github: USER_SERVER,
+      maximal: maximalEntry(run, true),
       [ENTRY]: ours(),
     })
   })
+}
+
+/** Maximal's own `maximal` entry in Claude Code, with the app's key once
+ *  one has been minted. */
+function maximalEntry(run: Run, keyed: boolean): Record<string, unknown> {
+  return {
+    type: "http",
+    url: `${run.origin}/mcp/maximal`,
+    ...(keyed ?
+      { headers: { Authorization: `Bearer ${claudeCodeApiKey()}` } }
+    : {}),
+  }
 }
 
 /** Edit Claude Code's user servers as the user (or Claude Code) would. */
@@ -855,8 +875,12 @@ async function disableAndShutDown(
       ((await response.json()) as { error: { code: string } }).error.code,
     ).toBe("MCP_ENDPOINT_NOT_FOUND")
     expect(pluginMcpRoutes.sessionCount(ID)).toBe(0)
-    // Claude Code loses the entry Maximal wrote, and only that one.
-    expect(claudeMcpServers(run)).toEqual({ github: USER_SERVER })
+    // Claude Code loses the entry Maximal wrote for Work IQ, and only that
+    // one: Maximal's own endpoint stays while the integration is on.
+    expect(claudeMcpServers(run)).toEqual({
+      github: USER_SERVER,
+      maximal: maximalEntry(run, true),
+    })
   })
 
   // 19. Shutdown: nothing left open, anywhere.

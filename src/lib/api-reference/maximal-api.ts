@@ -118,6 +118,16 @@ export function maximalApiReference(section?: string): string {
   )
 }
 
+/** The MCP endpoint id of Maximal's own tools (`/mcp/maximal`), which no
+ *  connector can take. */
+export const MAXIMAL_MCP_ID = "maximal"
+
+/** The tools Maximal serves itself, on `/mcp/maximal` and first on the
+ *  aggregate `/mcp`. */
+export function maximalOwnTools(): Array<typeof MAXIMAL_API_TOOL> {
+  return [MAXIMAL_API_TOOL]
+}
+
 /** The tool, as `tools/list` shows it on the aggregate `maximal` server. */
 export const MAXIMAL_API_TOOL = {
   name: "maximal_api",

@@ -23,6 +23,7 @@ import type { PluginClientId } from "@stuffbucket/maximal-plugin-sdk/gateway"
 import consola from "consola"
 import { randomUUID } from "node:crypto"
 
+import { MAXIMAL_MCP_ID } from "~/lib/api-reference/maximal-api"
 import { generateApiKey } from "~/lib/auth/api-key-helper"
 import {
   type ApiKeyEntry,
@@ -213,7 +214,8 @@ function ensureAppIdentityKey(clientId: PluginClientId): void {
   })
 }
 
-/** What the client should have: an entry for each connector that is on,
+/** What the client should have: Maximal's own endpoint, and an entry for
+ *  each connector that is on,
  *  isn't Blocked for this client, and that the client doesn't already run
  *  itself. (Ask stays: Maximal asks at call time.) Entries carry the app's
  *  identifying key, absent while the app has none; an app whose key the user
@@ -227,8 +229,17 @@ export function desiredEntriesFor(
   // Its key was turned off: the app gets no connector entries, and never a
   // keyless one (an unkeyed caller is exempt from App Permissions).
   if (!appKey && appIdentityKeyRevoked(config, configurator.clientId)) return []
-  const entries: Array<PluginClientEntry> = []
+  // Maximal's own tools (maximal_api) come to every client whose
+  // integration is on, whether or not any connector is.
+  const entries: Array<PluginClientEntry> = [
+    {
+      id: MAXIMAL_MCP_ID,
+      url: pluginMcpUrl(MAXIMAL_MCP_ID),
+      ...(appKey ? { apiKey: appKey } : {}),
+    },
+  ]
   for (const [id, entry] of Object.entries(config.plugins ?? {})) {
+    if (id === MAXIMAL_MCP_ID) continue
     if (!connectorIds.has(id) || entry.enabled !== true) continue
     if (pluginClientPermission(config, id, configurator.clientId) === "block")
       continue
@@ -285,7 +296,9 @@ export function syncPluginClient(
   let config = getConfig()
   let desired =
     configurator.available() ? desiredEntriesFor(configurator, config, ids) : []
-  if (desired.some((entry) => !entry.apiKey)) {
+  // Connectors need the app's key for App Permissions; Maximal's own read-only
+  // endpoint takes the key when there is one but never makes Maximal mint one.
+  if (desired.some((entry) => !entry.apiKey && entry.id !== MAXIMAL_MCP_ID)) {
     ensureAppIdentityKey(configurator.clientId)
     config = getConfig()
     desired = desiredEntriesFor(configurator, config, ids)

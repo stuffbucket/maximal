@@ -379,6 +379,15 @@ describe("/mcp: aggregate connector server", () => {
     expect(described.endpoints[0]?.response).toMatchObject({ type: "object" })
   })
 
+  test("/mcp/maximal lists only Maximal's own tools and refuses others", async () => {
+    const client = await connect("maximal")
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      "maximal_api",
+    ])
+    const other = await client.callTool({ name: "demo__echo", arguments: {} })
+    expect(other.isError).toBe(true)
+  })
+
   test("isn't listed on a single connector's endpoint", async () => {
     const client = await connect("demo")
     const tools = (await client.listTools()).tools.map((tool) => tool.name)

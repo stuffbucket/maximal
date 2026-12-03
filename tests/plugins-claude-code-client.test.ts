@@ -235,3 +235,13 @@ test("names and recognises Maximal's entries", () => {
     }),
   ).toBe(false)
 })
+
+test("names Maximal's own endpoint plain maximal, and owns it only at /mcp/maximal", () => {
+  expect(entryName("maximal")).toBe("maximal")
+  expect(isMaximalEntry("maximal", ours("maximal", KEY, 5000))).toBe(true)
+  // A user's own server called maximal (an older stdio bridge, say) is left.
+  expect(isMaximalEntry("maximal", { type: "stdio", command: "maximal" })).toBe(
+    false,
+  )
+  expect(isMaximalEntry("maximal", ours("workiq"))).toBe(false)
+})
