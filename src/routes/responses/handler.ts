@@ -164,6 +164,7 @@ export const handleResponses = async (c: Context) => {
   const modelfileEffort = modelfileResponsesEffort(
     mapping.status === "resolved" ? mapping.modelfile : undefined,
     selectedModel,
+    payload.reasoning?.effort,
   )
   if (modelfileEffort) {
     payload.reasoning = { ...payload.reasoning, effort: modelfileEffort }

@@ -652,6 +652,25 @@ const stripSamplingParams = (
 // intent read and the overwrite live in ONE pass so the ordering contract
 // (read-before-overwrite) can't be split apart by a later edit — the exact
 // class of regression that produced #210.
+// Where adaptive thinking doesn't apply, a Modelfile's effort still replaces an
+// effort the client sent, made valid for the model; with none sent, none is
+// added (the model or request may not take one).
+const replaceClientEffort = (
+  payload: AnthropicMessagesPayload,
+  selectedModel?: Model,
+  modelfileEffort?: ModelfileEffort,
+): void => {
+  if (!modelfileEffort || !payload.output_config?.effort) return
+  payload.output_config = {
+    ...payload.output_config,
+    effort: nearestSupportedEffort(
+      toMessagesEffort(modelfileEffort),
+      selectedModel?.capabilities.supports.reasoning_effort,
+      MESSAGES_EFFORTS,
+    ),
+  }
+}
+
 const applyAdaptiveThinking = (
   payload: AnthropicMessagesPayload,
   selectedModel?: Model,
@@ -678,6 +697,7 @@ const applyAdaptiveThinking = (
     || clientDisabledThinking
 
   if (!selectedModel?.capabilities.supports.adaptive_thinking || disableThink) {
+    replaceClientEffort(payload, selectedModel, modelfileEffort)
     return
   }
 

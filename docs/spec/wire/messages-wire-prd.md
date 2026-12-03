@@ -186,11 +186,13 @@ translation**, only preprocessing:
      `output_config: {effort}` when the model supports it. Runs LAST: it reads
      the client's original thinking intent (`display` / `type: "disabled"`)
      before overwriting `payload.thinking` — the #210 ordering contract. The
-     effort is the Modelfile's (written into `output_config.effort` at model
+     effort is the Modelfile's (passed alongside the payload from model
      resolution), else the client's `output_config.effort`, else the model's
      `modelReasoningEfforts` entry (default `medium`); `none`/`minimal` become
      `low`, then `nearestSupportedEffort()` picks the nearest level the
-     model's `supports.reasoning_effort` lists (the lower one on a tie).
+     model's `supports.reasoning_effort` lists (the lower one on a tie). When
+     adaptive thinking doesn't apply, a Modelfile's effort (made valid the same
+     way) replaces a client `output_config.effort`, and none is added.
 - **Non-streaming:** upstream JSON returned as-is; usage recorded via
   `normalizeAnthropicUsage()`.
 - **Streaming:** upstream SSE event/data pairs are **forwarded

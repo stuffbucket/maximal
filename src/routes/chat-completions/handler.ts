@@ -70,7 +70,11 @@ function applyModelfileEffort(
   mapping: ModelMappingResult,
 ): void {
   if (mapping.status !== "resolved") return
-  const effort = modelfileResponsesEffort(mapping.modelfile, mapping.model)
+  const effort = modelfileResponsesEffort(
+    mapping.modelfile,
+    mapping.model,
+    payload.reasoning_effort,
+  )
   if (effort) payload.reasoning_effort = effort
 }
 

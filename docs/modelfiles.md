@@ -60,19 +60,24 @@ A Modelfile never shadows a real model. If its name is any model id in the
 catalog (including Copilot's `-high`, `-xhigh` and `-1m` variant ids, which the
 lists hide), the file is ignored and Maximal logs one warning for it.
 
-Reasoning effort depends on how the request reaches Copilot:
+When a request names a Modelfile that sets `reasoning_effort`, that effort
+replaces the one the client sent: clients often send an effort on every
+request, and the Modelfile is the setting the request asked for by name. How
+it is sent depends on how the request reaches Copilot:
 
 - `/responses` and `/chat/completions`: the Modelfile's effort replaces the
   client's, moved to the nearest level the `FROM` model lists. When the model
-  lists no levels, Maximal sets no effort: the client's, if any, is sent as is.
+  lists no levels, the Modelfile's level replaces an effort the client sent,
+  and none is added when the client sent none.
 - `/v1/messages` to a model on the native Messages API (Claude): the effort is
   the Modelfile's, else the client's, else the per-model setting
   (`modelReasoningEfforts`), else `medium`. `none` and `minimal` become `low`,
-  then the effort moves to the nearest level the model lists. Maximal sets it
-  only together with adaptive thinking. When the model has no adaptive
-  thinking, the client turned thinking off (`thinking.type: "disabled"`), or
-  `tool_choice` forces a tool (`any` or `tool`), the Modelfile's effort isn't
-  applied and `output_config` goes upstream as the client sent it.
+  then the effort moves to the nearest level the model lists. When the model
+  has no adaptive thinking, the client turned thinking off
+  (`thinking.type: "disabled"`), or `tool_choice` forces a tool (`any` or
+  `tool`), Maximal adds no effort: an effort the client sent is replaced by
+  the Modelfile's (`none` and `minimal` become `low`, then the nearest listed
+  level), and none is added when the client sent none.
 - `/v1/messages` to a model served through Responses (GPT): the same order,
   moved to the nearest level the model lists (as is when it lists none);
   `none` and `minimal` stay when the model lists them.

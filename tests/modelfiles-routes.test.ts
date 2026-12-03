@@ -329,25 +329,37 @@ describe("POST /v1/messages with a Modelfile", () => {
   })
 
   // Adaptive thinking is skipped for a forced tool choice and for a client
-  // that turns thinking off; the Modelfile's effort isn't applied then.
-  const skipped: Array<[string, string, Record<string, unknown>]> = [
-    [
-      "tool_choice any",
-      "none",
-      { tools: [readTool], tool_choice: { type: "any" } },
-    ],
-    ["thinking disabled", "xhigh", { thinking: { type: "disabled" } }],
+  // that turns thinking off. The Modelfile's effort still replaces an effort
+  // the client sent (made valid for the model), but none is added.
+  const skipped: Array<{
+    name: string
+    effort: string
+    extra: Record<string, unknown>
+    sentEffort: string
+  }> = [
+    {
+      name: "tool_choice any",
+      effort: "none",
+      extra: { tools: [readTool], tool_choice: { type: "any" } },
+      sentEffort: "low",
+    },
+    {
+      name: "thinking disabled",
+      effort: "xhigh",
+      extra: { thinking: { type: "disabled" } },
+      sentEffort: "high",
+    },
   ]
 
   test.each(skipped)(
-    "%s: sends the client's output_config, not the Modelfile's effort",
-    async (_name, effort, extra) => {
+    "$name: the Modelfile's effort replaces the client's, and none is added",
+    async ({ effort, extra, sentEffort }) => {
       writeModelfile(
         "opus-skip",
         `FROM claude-opus-5.5\nPARAMETER reasoning_effort ${effort}\n`,
       )
 
-      for (const outputConfig of [undefined, { effort: "high" }]) {
+      for (const outputConfig of [undefined, { effort: "medium" }]) {
         sent = []
         const response = await post("/v1/messages", {
           model: "opus-skip",
@@ -360,7 +372,9 @@ describe("POST /v1/messages with a Modelfile", () => {
         expect(response.status).toBe(200)
         const request = onlySent()
         expect(request.body.model).toBe("claude-opus-5.5")
-        expect(request.body.output_config).toEqual(outputConfig)
+        expect(request.body.output_config).toEqual(
+          outputConfig ? { effort: sentEffort } : undefined,
+        )
       }
     },
   )
@@ -419,7 +433,7 @@ describe("POST /v1/responses with a Modelfile", () => {
     expect(request.body.reasoning).toEqual({ effort: "high", summary: "auto" })
   })
 
-  test("sets no effort when FROM lists no levels", async () => {
+  test("replaces a client effort but adds none when FROM lists no levels", async () => {
     writeModelfile(
       "flat-high",
       "FROM gpt-flat\nPARAMETER reasoning_effort high\n",
@@ -436,7 +450,9 @@ describe("POST /v1/responses with a Modelfile", () => {
       expect(response.status).toBe(200)
       const request = onlySent()
       expect(request.body.model).toBe("gpt-flat")
-      expect(request.body.reasoning).toEqual(reasoning)
+      expect(request.body.reasoning).toEqual(
+        reasoning ? { effort: "high" } : undefined,
+      )
     }
   })
 
@@ -475,7 +491,7 @@ describe("POST /v1/chat/completions with a Modelfile", () => {
     expect(request.body.reasoning_effort).toBe("low")
   })
 
-  test("sets no reasoning_effort when FROM lists no levels", async () => {
+  test("replaces a client reasoning_effort but adds none when FROM lists no levels", async () => {
     writeModelfile(
       "flat-high",
       "FROM gpt-flat\nPARAMETER reasoning_effort high\n",
@@ -492,7 +508,7 @@ describe("POST /v1/chat/completions with a Modelfile", () => {
       expect(response.status).toBe(200)
       const request = onlySent()
       expect(request.body.model).toBe("gpt-flat")
-      expect(request.body.reasoning_effort).toBe(effort)
+      expect(request.body.reasoning_effort).toBe(effort ? "high" : undefined)
     }
   })
 

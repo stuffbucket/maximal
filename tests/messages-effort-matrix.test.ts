@@ -438,40 +438,51 @@ describe("Modelfile effort", () => {
     },
   )
 
-  // Where adaptive thinking is skipped, `output_config` stays as the client
-  // sent it: the Modelfile's effort isn't applied.
+  // Where adaptive thinking is skipped, a client effort is replaced by the
+  // Modelfile's (none/minimal → low, then the nearest supported level); with no
+  // client effort, none is added.
   describe("native Messages, adaptive thinking skipped", () => {
     const cases: Array<{
       name: string
       extra: Partial<AnthropicMessagesPayload>
       model: SelectedModel
+      sent: Record<"none" | "minimal" | "xhigh", string>
     }> = [
-      { name: "no model info", extra: {}, model: undefined },
+      {
+        name: "no model info",
+        extra: {},
+        model: undefined,
+        sent: { none: "low", minimal: "low", xhigh: "xhigh" },
+      },
       {
         name: "model without adaptive thinking",
         extra: {},
         model: adaptiveModel(LMH, false),
+        sent: { none: "low", minimal: "low", xhigh: "high" },
       },
       {
         name: "client disables thinking",
         extra: { thinking: { type: "disabled" } },
         model: adaptiveModel(LMH),
+        sent: { none: "low", minimal: "low", xhigh: "high" },
       },
       {
         name: "tool_choice any",
         extra: { tool_choice: { type: "any" } },
         model: adaptiveModel(LMH),
+        sent: { none: "low", minimal: "low", xhigh: "high" },
       },
       {
         name: "tool_choice tool",
         extra: { tool_choice: { type: "tool", name: "x" } },
         model: adaptiveModel(LMH),
+        sent: { none: "low", minimal: "low", xhigh: "high" },
       },
     ]
 
     test.each(cases)(
-      "$name: output_config is the client's for every Modelfile effort",
-      ({ extra, model }) => {
+      "$name: the Modelfile's effort replaces a client effort, none is added",
+      ({ extra, model, sent }) => {
         const actual: Array<string> = []
         const expected: Array<string> = []
         for (const modelfileEffort of ["none", "minimal", "xhigh"] as const) {
@@ -480,7 +491,8 @@ describe("Modelfile effort", () => {
             prepareMessagesApiPayload(payload, model, modelfileEffort)
             const label = `Modelfile ${modelfileEffort} / client ${client ?? "-"}`
             actual.push(`${label}: ${JSON.stringify(payload.output_config)}`)
-            expected.push(`${label}: ${JSON.stringify(sentByClient(client))}`)
+            const want = client ? { effort: sent[modelfileEffort] } : undefined
+            expected.push(`${label}: ${JSON.stringify(want)}`)
           }
         }
         expect(actual).toEqual(expected)
