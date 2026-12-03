@@ -56,8 +56,16 @@ export type ModelMappingResult =
       resolvedModel: string
       modelfile?: Modelfile
       context?: ContextShortfall
-      blocked?: BlockedModelfileName
+      blocked?: BlockedModelfileName | ShadowedModelfile
     }
+
+/** A file switched off because its file name is a real model id; its
+ *  aliases answer with this. */
+export interface ShadowedModelfile {
+  reason: "shadows"
+  file: string
+  fileName: string
+}
 
 function globToRegExp(pattern: string): RegExp {
   let source = ""
@@ -120,15 +128,26 @@ function modelfileErrorMessage(
 /** Why no Modelfile answers to `name`, for the client's 400. */
 function blockedErrorMessage(
   name: string,
-  blocked: BlockedModelfileName,
+  blocked: BlockedModelfileName | ShadowedModelfile,
 ): string {
-  if (blocked.reason === "duplicate") {
-    const files = blocked.files.map((file) => path.basename(file))
-    return `Modelfile name "${name}" is claimed by ${files.join(" and ")}, so none of them is used. Rename or remove all but one.`
+  switch (blocked.reason) {
+    case "clash": {
+      const { clash } = blocked
+      const files = clash.files.map((file) => path.basename(file))
+      if (clash.name === name) {
+        return `Modelfile name "${name}" is claimed by ${files.join(" and ")}, so none of them is used. Rename or remove all but one.`
+      }
+      return `Modelfile name "${name}" isn't used: "${clash.name}" is claimed by ${files.join(" and ")}, so none of them is used. Rename or remove all but one.`
+    }
+    case "shadows": {
+      return `Modelfile "${name}" (${path.basename(blocked.file)}) isn't used: its file name "${blocked.fileName}" is the id of a real model. Rename the file, and use ALIAS to stand in for "${blocked.fileName}".`
+    }
+    default: {
+      const { line, message } = blocked.failure
+      const where = line === null ? "" : ` (line ${line})`
+      return `Modelfile "${name}" (${path.basename(blocked.file)}) can't be used: ${message}${where}.`
+    }
   }
-  const { line, message } = blocked.failure
-  const where = line === null ? "" : ` (line ${line})`
-  return `Modelfile "${name}" (${path.basename(blocked.file)}) can't be used: ${message}${where}.`
 }
 
 /** The client's 400. A Modelfile is named by its file name only: the full
@@ -169,9 +188,10 @@ export type ModelfileLookup = ReadonlyMap<string, Modelfile> & {
 }
 
 /**
- * The Modelfile that answers `requestedModel`, if any. A Modelfile never
- * shadows a real model: when the live catalog has that id, the Modelfile is
- * ignored (its status says so).
+ * The Modelfile that answers `requestedModel`, if any. An `ALIAS` answers
+ * even for a real model id; a file's own name never replaces a real model:
+ * when the live catalog has that id, the file is ignored (its status says
+ * so).
  */
 function activeModelfile(
   requestedModel: string,
@@ -180,8 +200,53 @@ function activeModelfile(
 ): Modelfile | undefined {
   const modelfile = modelfiles?.get(requestedModel)
   if (!modelfile) return undefined
+  if (modelfile.name !== requestedModel) return modelfile
   return models.some((candidate) => candidate.id === requestedModel) ? undefined
     : modelfile
+}
+
+function blockedResult(
+  requestedModel: string,
+  blocked: BlockedModelfileName | ShadowedModelfile,
+): ModelMappingResult {
+  return {
+    status: "invalid-target",
+    reason: "modelfile-blocked",
+    requestedModel,
+    resolvedModel: requestedModel,
+    blocked,
+  }
+}
+
+/**
+ * Why no Modelfile answers to `requestedModel` although one claims it, if
+ * so: the files clash over a name, the one that claims it doesn't parse, or
+ * it is an alias of a file named like a real model. A file's own name never
+ * replaces a real model, so a blocked file name that is a real id isn't
+ * reported; a blocked ALIAS is, even for a real id.
+ */
+function blockedModelfile(
+  requestedModel: string,
+  models: ReadonlyArray<Model>,
+  modelfiles: ModelfileLookup | undefined,
+): ModelMappingResult | undefined {
+  const isReal = (id: string) => models.some((candidate) => candidate.id === id)
+  const blocked = modelfiles?.blocked?.get(requestedModel)
+  if (blocked) {
+    const byAlias = blocked.reason === "clash" && blocked.byAlias
+    if (byAlias || !isReal(requestedModel)) {
+      return blockedResult(requestedModel, blocked)
+    }
+  }
+  const found = modelfiles?.get(requestedModel)
+  if (found && found.name !== requestedModel && isReal(found.name)) {
+    return blockedResult(requestedModel, {
+      reason: "shadows",
+      file: found.file,
+      fileName: found.name,
+    })
+  }
+  return undefined
 }
 
 /** Why a Modelfile can't be used on any route, in plain words, for its
@@ -261,16 +326,8 @@ export function resolveModelMapping({
   endpoint,
   modelfiles,
 }: ResolveModelMappingOptions): ModelMappingResult {
-  const blocked = modelfiles?.blocked?.get(requestedModel)
-  if (blocked && !models.some((candidate) => candidate.id === requestedModel)) {
-    return {
-      status: "invalid-target",
-      reason: "modelfile-blocked",
-      requestedModel,
-      resolvedModel: requestedModel,
-      blocked,
-    }
-  }
+  const blocked = blockedModelfile(requestedModel, models, modelfiles)
+  if (blocked) return blocked
   const modelfile = activeModelfile(requestedModel, models, modelfiles)
   // A Modelfile takes the same path as an exact rule on its name, so it gets
   // the same target checks. Its `FROM` may be in the dash-date form the

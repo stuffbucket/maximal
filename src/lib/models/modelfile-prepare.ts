@@ -12,8 +12,11 @@ function unknownContextIds(requestedModel: string): ReadonlyArray<string> {
   const wanted = modelfile?.contextWindow
   if (!modelfile || wanted === undefined) return []
   const models = state.models?.data ?? []
-  // A Modelfile named like a real model is ignored.
-  if (models.some((model) => model.id === requestedModel)) return []
+  // A file named like a real model is ignored; an ALIAS of one isn't.
+  const shadowed =
+    modelfile.name === requestedModel
+    && models.some((model) => model.id === requestedModel)
+  if (shadowed) return []
   const target = reverseId(modelfile.from)
   const from = models.find((model) => model.id === target)
   return from ? contextLookupIds(from, wanted, models) : []

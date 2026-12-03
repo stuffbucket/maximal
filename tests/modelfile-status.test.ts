@@ -58,6 +58,12 @@ function ok(
   }
 }
 
+function aliased(name: string): ModelfileFile {
+  const entry = ok(name, "claude-opus-5.5")
+  if (entry.result.ok) entry.result.modelfile.aliases = ["claude-opus-5.5"]
+  return entry
+}
+
 const CATALOG = [model("claude-opus-5.5"), model("text-embed", "embeddings")]
 
 let warn: ReturnType<typeof spyOn<typeof consola, "warn">>
@@ -130,6 +136,20 @@ describe("modelfileStatuses", () => {
     expect(statuses[1]?.reason).toContain("opus.Modelfile")
   })
 
+  test("files that share an alias are in conflict, naming the alias", () => {
+    const statuses = modelfileStatuses(
+      modelfileSet([aliased("a"), aliased("b")]),
+      CATALOG,
+    )
+    expect(statuses.map((status) => status.state)).toEqual([
+      "conflict",
+      "conflict",
+    ])
+    expect(statuses[0]?.reason).toBe(
+      '"claude-opus-5.5" is also claimed by b.Modelfile; none of them is used until only one claims it',
+    )
+  })
+
   test("a file named like a real model is in conflict", () => {
     expect(
       modelfileStatuses(
@@ -138,7 +158,7 @@ describe("modelfileStatuses", () => {
       )[0],
     ).toMatchObject({
       state: "conflict",
-      reason: `"claude-opus-5.5" is the id of a real model, which it can't replace`,
+      reason: `"claude-opus-5.5" is the id of a real model, which a file name can't replace; rename the file and use ALIAS to stand in for it`,
     })
   })
 

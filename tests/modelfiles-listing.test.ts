@@ -340,3 +340,42 @@ describe("variant ids in the catalog", () => {
     }
   })
 })
+
+describe("ALIAS in the model lists", () => {
+  test("an alias is listed under its own name", async () => {
+    writeModelfile("gpt", "FROM gpt-test\nALIAS gpt-4o\n")
+    const ids = (await list("/v1/models")).map((m) => m.id)
+    expect(ids).toContain("gpt")
+    expect(ids).toContain("gpt-4o")
+  })
+
+  test("an alias of a real id replaces that model's row, keeping its name", async () => {
+    writeModelfile(
+      "opus",
+      "FROM claude-opus-5.5\nPARAMETER num_ctx 100k\nALIAS claude-opus-5.5\n",
+    )
+    for (const headers of [{}, ANTHROPIC]) {
+      const rows = (await list("/v1/models", headers)).filter(
+        (m) =>
+          m.id === "claude-opus-5.5" || m.id === "claude-opus-5-5-20260301",
+      )
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
+        display_name: "Name of claude-opus-5.5",
+        max_input_tokens: 100_000,
+      })
+    }
+  })
+
+  test("Codex's entry for a real slug is replaced, once", async () => {
+    writeModelfile(
+      "gpt",
+      "FROM gpt-test\nPARAMETER reasoning_effort high\nALIAS gpt-test\n",
+    )
+    const entries = (await list("/v1/models?client_version=0.146.1")).filter(
+      (m) => m.slug === "gpt-test",
+    )
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.default_reasoning_level).toBe("high")
+  })
+})

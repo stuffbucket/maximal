@@ -163,8 +163,9 @@ describe("modelfileSet", () => {
       const set = modelfileSet(files)
       expect(set.has("opus")).toBe(false)
       expect(set.blocked.get("opus")).toEqual({
-        reason: "duplicate",
-        files: files.map((entry) => entry.file),
+        reason: "clash",
+        clash: { name: "opus", files: files.map((entry) => entry.file) },
+        byAlias: false,
       })
     }
   })
@@ -183,7 +184,7 @@ describe("modelfileSet", () => {
       },
     ])
     expect(set.has("opus")).toBe(false)
-    expect(set.blocked.get("opus")?.reason).toBe("duplicate")
+    expect(set.blocked.get("opus")?.reason).toBe("clash")
   })
 
   test("keeps every other name usable", () => {
@@ -193,5 +194,70 @@ describe("modelfileSet", () => {
       ok("/m/opus.modelfile", "opus", "gpt-6-sol"),
     ])
     expect([...set.keys()]).toEqual(["a"])
+  })
+})
+
+function withAliases(
+  file: string,
+  name: string,
+  aliases: Array<string>,
+): ModelfileFile {
+  return {
+    file,
+    name,
+    result: {
+      ok: true,
+      modelfile: { name, from: "claude-opus-5.5", file, aliases },
+    },
+  }
+}
+
+describe("modelfileSet with ALIAS", () => {
+  test("answers to the file name and every alias", () => {
+    const set = modelfileSet([
+      withAliases("/m/opus.Modelfile", "opus", ["claude-opus-5.5", "big"]),
+    ])
+    expect([...set.keys()]).toEqual(["opus", "claude-opus-5.5", "big"])
+    expect(set.get("big")?.name).toBe("opus")
+  })
+
+  test("two files with one alias are both switched off, every name", () => {
+    const set = modelfileSet([
+      withAliases("/m/a.Modelfile", "a", ["claude-opus-5.5", "only-a"]),
+      withAliases("/m/b.Modelfile", "b", ["claude-opus-5.5"]),
+    ])
+    expect(set.size).toBe(0)
+    const clash = {
+      name: "claude-opus-5.5",
+      files: ["/m/a.Modelfile", "/m/b.Modelfile"],
+    }
+    expect(set.blocked.get("claude-opus-5.5")).toEqual({
+      reason: "clash",
+      clash,
+      byAlias: true,
+    })
+    expect(set.blocked.get("only-a")).toEqual({
+      reason: "clash",
+      clash,
+      byAlias: true,
+    })
+    expect(set.blocked.get("a")).toEqual({
+      reason: "clash",
+      clash,
+      byAlias: false,
+    })
+    expect(set.clashes.get("/m/b.Modelfile")).toEqual([clash])
+  })
+
+  test("an alias that is another file's name clashes with it", () => {
+    const set = modelfileSet([
+      withAliases("/m/a.Modelfile", "a", ["b"]),
+      withAliases("/m/b.Modelfile", "b", []),
+    ])
+    expect(set.size).toBe(0)
+    expect(set.blocked.get("b")).toMatchObject({
+      reason: "clash",
+      clash: { name: "b", files: ["/m/a.Modelfile", "/m/b.Modelfile"] },
+    })
   })
 })

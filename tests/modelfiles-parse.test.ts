@@ -220,6 +220,62 @@ describe("parseModelfile", () => {
   })
 })
 
+describe("ALIAS", () => {
+  test("adds names, in order, including real model ids", () => {
+    const result = parseModelfile(
+      FILE,
+      "FROM claude-opus-5.5\nALIAS claude-opus-5.5\nalias gpt-4o\nALIAS openai/gpt-4o\nALIAS llama3.2:latest\n",
+    )
+    expect(result.ok && result.modelfile.aliases).toEqual([
+      "claude-opus-5.5",
+      "gpt-4o",
+      "openai/gpt-4o",
+      "llama3.2:latest",
+    ])
+  })
+
+  test("leaves aliases out when there are none", () => {
+    const result = parseModelfile(FILE, "FROM a\n")
+    expect(result.ok && "aliases" in result.modelfile).toBe(false)
+  })
+
+  test("rejects ALIAS without a name", () => {
+    expect(failure("FROM a\nALIAS\n")).toEqual({
+      ok: false,
+      line: 2,
+      message: "ALIAS needs a name",
+    })
+  })
+
+  test.each([
+    "two words",
+    "-dash-first",
+    "has space",
+    "a".repeat(129),
+    "semi;colon",
+  ])("rejects an ALIAS that isn't a model name: %p", (alias) => {
+    expect(failure(`FROM a\nALIAS ${alias}\n`).message).toBe(
+      `ALIAS "${alias}" isn't a valid model name`,
+    )
+  })
+
+  test("rejects an ALIAS given twice", () => {
+    expect(failure("FROM a\nALIAS x\nALIAS x\n")).toEqual({
+      ok: false,
+      line: 3,
+      message: 'ALIAS "x" appears more than once',
+    })
+  })
+
+  test("rejects an ALIAS that repeats the file's name", () => {
+    expect(failure("FROM a\nALIAS opus-high\n")).toEqual({
+      ok: false,
+      line: 2,
+      message: 'ALIAS "opus-high" is already this file\'s name',
+    })
+  })
+})
+
 describe("Modelfiles written for Ollama", () => {
   test("names the first problem in Ollama's Mario example", () => {
     const file = path.join(OLLAMA_FIXTURES, "mario.Modelfile")

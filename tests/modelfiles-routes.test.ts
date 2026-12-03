@@ -883,3 +883,38 @@ describe("a Modelfile that doesn't parse", () => {
     expect(sent).toHaveLength(0)
   })
 })
+
+describe("ALIAS", () => {
+  test("stands in for a real model id the client sends", async () => {
+    writeModelfile(
+      "opus",
+      "FROM claude-opus-5.5\nPARAMETER reasoning_effort high\nALIAS claude-opus-5.5\n",
+    )
+
+    for (const model of ["claude-opus-5.5", "claude-opus-5-5-20260301"]) {
+      sent = []
+      const response = await post("/v1/messages", {
+        model,
+        max_tokens: 64,
+        messages: hello,
+        output_config: { effort: "low" },
+      })
+      expect(response.status).toBe(200)
+      const request = onlySent()
+      expect(request.body.model).toBe("claude-opus-5.5")
+      expect(request.body.output_config).toEqual({ effort: "high" })
+    }
+  })
+
+  test("adds a name on the OpenAI routes", async () => {
+    writeModelfile("gpt", "FROM gpt-test\nALIAS gpt-4o\n")
+
+    const response = await post("/v1/chat/completions", {
+      model: "gpt-4o",
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    expect(onlySent().body.model).toBe("gpt-test")
+  })
+})

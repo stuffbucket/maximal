@@ -24,10 +24,12 @@ file without a restart (it looks at the folder at most once a second).
 The model name is the file name without `.Modelfile`, which is
 case-insensitive. A name starts with a letter or digit, then letters, digits,
 `_`, `.` or `-`, up to 80 characters in all. Names are case-sensitive in
-requests. A file that isn't named this way is skipped without a warning. If
-two files give the same name (on a file system that tells `opus.Modelfile`
-from `opus.modelfile`), neither is used: both are in conflict until one is
-renamed or removed.
+requests. A file that isn't named this way is skipped without a warning.
+
+A file also answers to each name its `ALIAS` lines give. If two files claim
+the same name, by file name (on a file system that tells `opus.Modelfile`
+from `opus.modelfile`) or by `ALIAS`, neither file is used, under any of its
+names: both are in conflict until only one claims the name.
 
 ## The format
 
@@ -38,6 +40,7 @@ with `#` is a comment, and blank lines are ignored.
 | --- | --- |
 | `FROM <model id>` | The model to run. Required, exactly once. It must be a chat model in the Copilot catalog, by its Copilot id (`claude-opus-4.7`) or the dash-date form Maximal's Anthropic model list shows (`claude-opus-4-7-20260301`). Another Modelfile's name isn't allowed, and neither is a file path. |
 | `PARAMETER reasoning_effort <level>` | Optional, at most once. The level is `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. This parameter is Maximal's: Ollama sets thinking per request, not in a Modelfile. |
+| `ALIAS <name>` | Optional, any number of times. Another name the file answers to: letters, digits, `_`, `.`, `-`, `:` and `/`, starting with a letter or digit, up to 128 characters. It may be a real model id: then requests for that id get this file (see below). Not the file's own name, and not twice. This instruction is Maximal's. |
 | `PARAMETER num_ctx <tokens>` | Optional, at most once. The context window, as in Ollama: a whole number of tokens, or a number followed by `k` (thousand) or `m` (million), such as `200k` or `1m`. |
 
 Anything else is an error that names it. For `SYSTEM`, `MESSAGE`, `TEMPLATE`,
@@ -59,6 +62,14 @@ PARAMETER reasoning_effort max
 PARAMETER num_ctx 1m
 ```
 
+```
+# opus.Modelfile: a client that can only send claude-opus-5.5 gets these
+# settings, and one that can be configured can send opus.
+FROM claude-opus-5.5
+PARAMETER reasoning_effort high
+ALIAS claude-opus-5.5
+```
+
 A file written for Ollama won't load as it is. Its `FROM` names an Ollama
 model, and most of them use `TEMPLATE`, `SYSTEM` or sampling parameters. A
 file exported by `ollama show --modelfile` starts with a `FROM` that is the
@@ -72,10 +83,14 @@ Maximal checks Modelfiles before `modelMappings` on every root inference route
 `/chat/completions`). A request for the name goes to the `FROM` model, and
 usage is recorded under that model.
 
-A Modelfile never shadows a real model. If its name is any model id in the
+A file's own name never replaces a real model. If it is any model id in the
 catalog (including Copilot's `-high`, `-xhigh` and `-1m` variant ids, which the
-lists hide), the file is in conflict and requests for that id go to the real
-model.
+lists hide), the file is in conflict, requests for that id go to the real
+model, and requests for the file's aliases get a `400` that says to rename the
+file. An `ALIAS` may be a real model id: requests for that id, in Copilot's
+form or the dash-date form, get the file's `FROM` and settings instead of the
+real model. If that alias is in conflict, those requests get a `400`; the real
+model isn't served in its place.
 
 When a request names a Modelfile that sets `reasoning_effort`, that effort
 replaces the one the client sent: clients often send an effort on every
@@ -154,8 +169,11 @@ name: the file names the model outright.
 `GET /models` lists a Modelfile as a copy of the model that serves it (its
 `FROM` model, or the long-context variant `num_ctx` needs) under the new name,
 in the OpenAI, Anthropic and Codex shapes, with `num_ctx`, when set, as its
-context window. A file is listed when its name is not a catalog model id, its
-`FROM` is a chat model in the catalog, and a model can hold its `num_ctx`.
+context window. Each of its names is listed: the file name and every
+`ALIAS`. A file is listed when it is `active` (see Status). An `ALIAS` that
+is a real model id doesn't add a row: it replaces that model's row (and
+Codex's entry for it), which keeps the model's display name; one that is a
+hidden variant id isn't listed.
 Listing doesn't check which endpoints the `FROM` model serves: an alias of a
 model that serves only `/chat/completions` is listed, and a `/responses`
 request for it gets a `400`. Codex's list holds only aliases of models Codex

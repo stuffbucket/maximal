@@ -16,6 +16,8 @@ export type ModelfileEffort =
 export interface Modelfile {
   name: string
   from: string
+  /** More names it answers to (`ALIAS`), which may be real model ids. */
+  aliases?: Array<string>
   reasoningEffort?: ModelfileEffort
   /** The context window `num_ctx` asks for, in tokens. */
   contextWindow?: number
@@ -65,6 +67,9 @@ function fail(line: number | null, message: string): ParseResult {
 }
 
 interface Draft {
+  /** The file's own name. */
+  name: string
+  aliases: Array<string>
   from?: string
   fromLine?: number
   reasoningEffort?: ModelfileEffort
@@ -147,6 +152,24 @@ function applyFrom(
   return null
 }
 
+/** A name a client can send: what model ids look like, including
+ *  `provider/model` and Ollama's `model:tag`. */
+const ALIAS_NAME = /^[A-Z0-9][\w.:/-]{0,127}$/i
+
+function applyAlias(draft: Draft, args: Array<string>): string | null {
+  if (args.length === 0) return "ALIAS needs a name"
+  const alias = args.join(" ")
+  if (!ALIAS_NAME.test(alias))
+    return `ALIAS "${alias}" isn't a valid model name`
+  if (alias === draft.name)
+    return `ALIAS "${alias}" is already this file's name`
+  if (draft.aliases.includes(alias)) {
+    return `ALIAS "${alias}" appears more than once`
+  }
+  draft.aliases.push(alias)
+  return null
+}
+
 /** Applies instruction `line` (1-based `lineNumber`) to `draft`; the error
  *  message, or null. */
 function applyInstruction(
@@ -159,6 +182,7 @@ function applyInstruction(
 
   if (instruction === "FROM") return applyFrom(draft, args, lineNumber)
   if (instruction === "PARAMETER") return applyParameter(draft, args)
+  if (instruction === "ALIAS") return applyAlias(draft, args)
   if (UNSUPPORTED_INSTRUCTIONS.has(instruction)) {
     return `${instruction} isn't supported yet`
   }
@@ -172,7 +196,7 @@ export function parseModelfile(file: string, text: string): ParseResult {
     return fail(null, `${baseName(file)} isn't a valid Modelfile name`)
   }
 
-  const draft: Draft = {}
+  const draft: Draft = { name, aliases: [] }
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/)
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim()
@@ -187,6 +211,7 @@ export function parseModelfile(file: string, text: string): ParseResult {
     modelfile: {
       name,
       from: draft.from,
+      ...(draft.aliases.length > 0 ? { aliases: draft.aliases } : {}),
       ...(draft.reasoningEffort === undefined ?
         {}
       : { reasoningEffort: draft.reasoningEffort }),
@@ -206,10 +231,25 @@ export interface ModelfileFile {
   result: ParseResult
 }
 
+/** A clash: a name more than one file claims, and those files. */
+export interface ModelfileClash {
+  name: string
+  files: ReadonlyArray<string>
+}
+
 /** Why no file answers to a name. */
 export type BlockedModelfileName =
-  /** Several files claim the name, so none of them is used. */
-  | { reason: "duplicate"; files: ReadonlyArray<string> }
+  /**
+   * The file that claims the name is switched off because it clashes with
+   * another file over `clash.name` (this name, or another of its names).
+   * `byAlias`: the name is claimed by an `ALIAS`, which may stand for a
+   * real model id; a file's own name never replaces a real model.
+   */
+  | {
+      reason: "clash"
+      clash: ModelfileClash
+      byAlias: boolean
+    }
   /** The one file that claims it doesn't parse. */
   | {
       reason: "invalid"
@@ -218,49 +258,97 @@ export type BlockedModelfileName =
     }
 
 /**
- * The Modelfile folder: the usable files by name, the names no file answers
- * to, and every file. A name claimed by two files is blocked for both:
- * which one would win is never decided by order.
+ * The Modelfile folder: the usable files by every name they answer to (file
+ * name and `ALIAS`es), the names no file answers to, every file, and the
+ * clashes. A file that claims a name another file claims is switched off
+ * entirely, along with every other file in that clash: which would win is
+ * never decided by order.
  */
 export interface ModelfileSet extends ReadonlyMap<string, Modelfile> {
   readonly blocked: ReadonlyMap<string, BlockedModelfileName>
   readonly files: ReadonlyArray<ModelfileFile>
+  /** Each file's clashes, by file. */
+  readonly clashes: ReadonlyMap<string, ReadonlyArray<ModelfileClash>>
 }
 
 export interface ModelfileRegistry {
   current(): ModelfileSet
 }
 
+interface Claim {
+  name: string
+  entry: ModelfileFile
+  byAlias: boolean
+}
+
+/** The names `entry` answers to: its file name, then its aliases. */
+function claimsOf(entry: ModelfileFile): Array<Claim> {
+  const aliases = entry.result.ok ? (entry.result.modelfile.aliases ?? []) : []
+  return [
+    { name: entry.name, entry, byAlias: false },
+    ...aliases.map((name) => ({ name, entry, byAlias: true })),
+  ]
+}
+
+/** Every name's claims, in file-name order. */
+function claimsByName(
+  files: ReadonlyArray<ModelfileFile>,
+): Map<string, Array<Claim>> {
+  const byName = new Map<string, Array<Claim>>()
+  for (const claim of files.flatMap((entry) => claimsOf(entry))) {
+    const list = byName.get(claim.name) ?? []
+    list.push(claim)
+    byName.set(claim.name, list)
+  }
+  return byName
+}
+
+/** Each file's clashes: names it claims that another file claims too. */
+function clashesByFile(
+  byName: ReadonlyMap<string, ReadonlyArray<Claim>>,
+): Map<string, Array<ModelfileClash>> {
+  const clashes = new Map<string, Array<ModelfileClash>>()
+  for (const [name, claims] of byName) {
+    if (claims.length < 2) continue
+    const clash = { name, files: claims.map((claim) => claim.entry.file) }
+    for (const claim of claims) {
+      const list = clashes.get(claim.entry.file) ?? []
+      list.push(clash)
+      clashes.set(claim.entry.file, list)
+    }
+  }
+  return clashes
+}
+
 /** A `ModelfileSet` from parsed files, in file-name order. */
 export function modelfileSet(
   files: ReadonlyArray<ModelfileFile>,
 ): ModelfileSet {
-  const byName = new Map<string, Array<ModelfileFile>>()
-  for (const entry of files) {
-    const claimants = byName.get(entry.name) ?? []
-    claimants.push(entry)
-    byName.set(entry.name, claimants)
-  }
+  const byName = claimsByName(files)
+  const clashes = clashesByFile(byName)
   const usable = new Map<string, Modelfile>()
   const blocked = new Map<string, BlockedModelfileName>()
-  for (const [name, claimants] of byName) {
-    const [only] = claimants
-    if (claimants.length > 1) {
-      blocked.set(name, {
-        reason: "duplicate",
-        files: claimants.map((claimant) => claimant.file),
-      })
-    } else if (only.result.ok) {
-      usable.set(name, only.result.modelfile)
+  for (const [name, claims] of byName) {
+    const byAlias = claims.some((claim) => claim.byAlias)
+    const own = claims.length > 1 ? claims : undefined
+    const [first] = claims
+    const clash =
+      own ?
+        { name, files: own.map((claim) => claim.entry.file) }
+      : clashes.get(first.entry.file)?.[0]
+    if (clash) {
+      blocked.set(name, { reason: "clash", clash, byAlias })
+    } else if (first.entry.result.ok) {
+      usable.set(name, first.entry.result.modelfile)
     } else {
       blocked.set(name, {
         reason: "invalid",
-        file: only.file,
-        failure: only.result,
+        file: first.entry.file,
+        failure: first.entry.result,
       })
     }
   }
-  return Object.assign(usable, { blocked, files })
+  return Object.assign(usable, { blocked, files, clashes })
 }
 
 interface CacheEntry {

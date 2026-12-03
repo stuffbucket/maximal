@@ -12,6 +12,7 @@ import {
 import {
   type Modelfile,
   type ModelfileFile,
+  type ModelfileSet,
   modelfileSet,
 } from "~/lib/models/modelfiles"
 
@@ -308,6 +309,14 @@ function quietWarn() {
 
 function registry(...entries: Array<Modelfile>): Map<string, Modelfile> {
   return new Map(entries.map((entry) => [entry.name, entry]))
+}
+
+function okFile(modelfile: Modelfile): ModelfileFile {
+  return {
+    file: modelfile.file,
+    name: modelfile.name,
+    result: { ok: true, modelfile },
+  }
 }
 
 function parsedFile(file: string, name: string, from: string): ModelfileFile {
@@ -677,5 +686,81 @@ describe("resolveAnthropicModelAlias with Modelfiles", () => {
       resolvedModel: "claude-haiku-5.5",
     })
     expect(result).not.toHaveProperty("modelfile")
+  })
+})
+
+describe("ALIAS in resolution", () => {
+  const catalog = [...models, makeModel("claude-opus-5.5")]
+  const opus = {
+    ...modelfile("opus", "claude-opus-5.5"),
+    aliases: ["claude-opus-5.5", "big"],
+  }
+
+  function resolve(requestedModel: string, set: ModelfileSet) {
+    return resolveModelMapping({
+      requestedModel,
+      rules: [],
+      models: catalog,
+      endpoint: null,
+      modelfiles: set,
+    })
+  }
+
+  it("an alias resolves to the file's FROM", () => {
+    expect(resolve("big", modelfileSet([okFile(opus)]))).toMatchObject({
+      status: "resolved",
+      resolvedModel: "claude-opus-5.5",
+      modelfile: opus,
+    })
+  })
+
+  it("an alias that is a real model id stands in for it", () => {
+    expect(
+      resolve("claude-opus-5.5", modelfileSet([okFile(opus)])),
+    ).toMatchObject({ status: "resolved", modelfile: opus })
+  })
+
+  it("a clashing alias of a real id answers 400 rather than serving the real model", () => {
+    const other = {
+      ...modelfile("other", "gpt-5.6-luna"),
+      aliases: ["claude-opus-5.5"],
+    }
+    const result = resolve(
+      "claude-opus-5.5",
+      modelfileSet([okFile(opus), okFile(other)]),
+    )
+    if (result.status !== "invalid-target") throw new Error("expected 400")
+    expect(modelMappingErrorBody(result).error.message).toBe(
+      'Modelfile name "claude-opus-5.5" is claimed by opus.Modelfile and other.Modelfile, so none of them is used. Rename or remove all but one.',
+    )
+  })
+
+  it("another name of a clashing file says which name clashes", () => {
+    const other = {
+      ...modelfile("other", "gpt-5.6-luna"),
+      aliases: ["claude-opus-5.5"],
+    }
+    const result = resolve("big", modelfileSet([okFile(opus), okFile(other)]))
+    if (result.status !== "invalid-target") throw new Error("expected 400")
+    expect(modelMappingErrorBody(result).error.message).toBe(
+      'Modelfile name "big" isn\'t used: "claude-opus-5.5" is claimed by opus.Modelfile and other.Modelfile, so none of them is used. Rename or remove all but one.',
+    )
+  })
+
+  it("an alias of a file named like a real model answers 400 with the fix", () => {
+    const named = {
+      ...modelfile("claude-opus-5.5", "claude-opus-5.5"),
+      aliases: ["deep"],
+    }
+    const set = modelfileSet([okFile(named)])
+    const result = resolve("deep", set)
+    if (result.status !== "invalid-target") throw new Error("expected 400")
+    expect(modelMappingErrorBody(result).error.message).toBe(
+      'Modelfile "deep" (claude-opus-5.5.Modelfile) isn\'t used: its file name "claude-opus-5.5" is the id of a real model. Rename the file, and use ALIAS to stand in for "claude-opus-5.5".',
+    )
+    // The real id itself still goes to the real model.
+    expect(resolve("claude-opus-5.5", set)).toMatchObject({
+      status: "unmatched",
+    })
   })
 })

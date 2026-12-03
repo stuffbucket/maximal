@@ -2,6 +2,7 @@ import type { Model } from "~/services/copilot/get-models"
 
 import type { Modelfile } from "./modelfiles"
 
+import { isVariantId } from "./anthropic-id-rewrite"
 import { resolveModelMapping } from "./model-mapping"
 
 /** `model` with `num_ctx` as its window, when the Modelfile sets one. The
@@ -33,7 +34,9 @@ function withContextWindow(model: Model, window: number | undefined): Model {
  * ids included), a missing `FROM`, and a `FROM` that isn't a chat model
  * (statuses report those). A route whose endpoint `FROM` lacks still
  * answers 400. The row is the model that serves the alias (a long-context
- * variant when `num_ctx` needs one), with `num_ctx` as its window.
+ * variant when `num_ctx` needs one), with `num_ctx` as its window. An
+ * `ALIAS` that is a real model id gives a row that replaces that model's,
+ * keeping its display name; one that is a hidden variant id gives none.
  */
 export function aliasModels(
   models: ReadonlyArray<Model>,
@@ -48,13 +51,14 @@ export function aliasModels(
       endpoint: null,
       modelfiles: files,
     })
-    if (result.status === "resolved" && result.modelfile) {
-      aliases.push({
-        ...withContextWindow(result.model, result.modelfile.contextWindow),
-        id: name,
-        name,
-      })
-    }
+    if (result.status !== "resolved" || !result.modelfile) continue
+    const real = models.find((model) => model.id === name)
+    if (real && isVariantId(name)) continue
+    aliases.push({
+      ...withContextWindow(result.model, result.modelfile.contextWindow),
+      id: name,
+      name: real?.name ?? name,
+    })
   }
   return aliases
 }

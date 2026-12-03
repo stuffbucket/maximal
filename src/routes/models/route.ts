@@ -41,15 +41,18 @@ modelRoutes.get("/", async (c) => {
     // upstream variant when output_config.effort or the 1M-context beta
     // header is set.
     // Operation models (decisions) are listed only while a plugin serves them.
-    const base = withoutUnservedModels(
+    const visible = withoutUnservedModels(
       (state.models?.data ?? []).filter((model) => !isVariantId(model.id)),
       getPluginGateway()?.operations().servedModels(),
     )
     // Modelfile aliases join after the variant filter, so one named like a
-    // variant id is judged by the full catalog, as the routes judge it. Codex
-    // builds its alias entries from the base list's catalog.
+    // variant id is judged by the full catalog, as the routes judge it. An
+    // ALIAS that is a real model id replaces that model's row. Codex builds
+    // its alias entries from the full visible list's catalog.
     const files = modelfiles()
     const aliases = aliasModels(state.models?.data ?? [], files)
+    const aliasIds = new Set(aliases.map((alias) => alias.id))
+    const base = visible.filter((model) => !aliasIds.has(model.id))
     const models = [...base, ...aliases]
 
     // Serve the shape the client's protocol expects. Anthropic clients
@@ -67,10 +70,15 @@ modelRoutes.get("/", async (c) => {
           aliases.some((alias) => alias.id === name),
         ),
       )
-      const catalog = codexModelCatalog(base)
+      const catalog = codexModelCatalog(visible)
+      const aliasEntries = codexAliasEntries(catalog, listed)
+      const replaced = new Set(aliasEntries.map((entry) => entry.slug))
       return c.json({
         ...openAiModelList(models),
-        models: [...catalog, ...codexAliasEntries(catalog, listed)],
+        models: [
+          ...catalog.filter((entry) => !replaced.has(entry.slug)),
+          ...aliasEntries,
+        ],
       })
     }
 

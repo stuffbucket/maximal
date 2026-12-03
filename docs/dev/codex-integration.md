@@ -100,12 +100,14 @@ automatic permission review runs at low effort and would otherwise ask for
 `codex-auto-review`, which Copilot doesn't serve; the task model reviews its
 own actions instead.
 
-A Modelfile (see [`modelfiles.md`](../modelfiles.md)) adds an alias to this
-catalog: the entry of its `FROM` model under the Modelfile's name, with
-`default_reasoning_level` set to the Modelfile's effort (the nearest level the
-entry lists) and `context_window` and `max_context_window` set to its
-`num_ctx` (an `auto_compact_token_limit` above that is dropped). Only a `FROM` model that is itself in this catalog gets an alias;
-a name that is already a slug is skipped.
+A Modelfile (see [`modelfiles.md`](../modelfiles.md)) adds an entry to this
+catalog for each of its names (file name and `ALIAS`es): the entry of its
+`FROM` model under that slug, with `default_reasoning_level` set to the
+Modelfile's effort (the nearest level the entry lists) and `context_window`
+and `max_context_window` set to its `num_ctx` (an `auto_compact_token_limit`
+above that is dropped). Only a `FROM` model that is itself in this catalog
+gets an entry. An `ALIAS` that is already a slug replaces that entry and keeps
+its display name; a file whose own name is a slug isn't listed.
 
 Re-pin the snapshot when a Codex release changes the catalog shape or prompts:
 `bun scripts/pin-codex-catalog.ts <openai/codex tag>`.

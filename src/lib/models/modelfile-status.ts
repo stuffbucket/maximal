@@ -38,17 +38,20 @@ function statusOf(
   models: ReadonlyArray<Model>,
 ): ModelfileStatus {
   const { file, name, result } = entry
-  const blocked = set.blocked.get(name)
   const from = result.ok ? { from: result.modelfile.from } : {}
-  if (blocked?.reason === "duplicate") {
-    const others = blocked.files
-      .filter((other) => other !== file)
-      .map((other) => path.basename(other))
+  const clashes = set.clashes.get(file)
+  if (clashes) {
+    const described = clashes.map((clash) => {
+      const others = clash.files
+        .filter((other) => other !== file)
+        .map((other) => path.basename(other))
+      return `"${clash.name}" is also claimed by ${others.join(" and ")}`
+    })
     return {
       file,
       name,
       state: "conflict",
-      reason: `"${name}" is also claimed by ${others.join(" and ")}; none of them is used until only one claims it`,
+      reason: `${described.join("; ")}; none of them is used until only one claims it`,
       ...from,
     }
   }
@@ -61,7 +64,7 @@ function statusOf(
       file,
       name,
       state: "conflict",
-      reason: `"${name}" is the id of a real model, which it can't replace`,
+      reason: `"${name}" is the id of a real model, which a file name can't replace; rename the file and use ALIAS to stand in for it`,
       ...from,
     }
   }

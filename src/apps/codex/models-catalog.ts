@@ -185,8 +185,10 @@ export function codexModelCatalog(models: Array<Model>): Array<CodexModelInfo> {
 }
 
 /**
- * One catalog entry per Modelfile whose `FROM` model is in `catalog`: a copy
- * of the FROM entry (so Codex keeps its tuned prompt) under the alias slug.
+ * One catalog entry per Modelfile name (file name or `ALIAS`) whose `FROM`
+ * model is in `catalog`: a copy of the FROM entry (so Codex keeps its tuned
+ * prompt) under that slug. An `ALIAS` that is a real slug replaces that
+ * entry and keeps its display name.
  * The Modelfile's effort, clipped to the levels the model lists, becomes the
  * default, and its `num_ctx` the context window; the review model stays the
  * real `FROM` model.
@@ -197,12 +199,14 @@ export function codexAliasEntries(
 ): Array<CodexModelInfo> {
   const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]))
   const aliases: Array<CodexModelInfo> = []
-  for (const { name, from, reasoningEffort, contextWindow } of files.values()) {
+  for (const [name, modelfile] of files) {
+    const { from, reasoningEffort, contextWindow } = modelfile
     const base = bySlug.get(from)
-    if (!base || bySlug.has(name)) continue
+    if (!base) continue
     const entry = structuredClone(base)
     entry.slug = name
-    entry.display_name = name
+    // An ALIAS that is a real slug keeps that model's display name.
+    entry.display_name = bySlug.get(name)?.display_name ?? name
     const levels = (
       entry.supported_reasoning_levels as Array<ReasoningLevel>
     ).map((level) => level.effort)
