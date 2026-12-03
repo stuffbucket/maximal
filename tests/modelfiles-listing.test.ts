@@ -413,3 +413,16 @@ describe("real models an ALIAS claims", () => {
     }
   })
 })
+
+describe("model lists reread the folder", () => {
+  test("a file added since the last read is listed on the next GET", async () => {
+    __setModelfileRegistryForTests(
+      createModelfileRegistry({ dir, minRescanMs: Infinity }),
+    )
+    expect((await list("/v1/models")).some((m) => m.id === "late")).toBe(false)
+
+    writeModelfile("late", "FROM gpt-test\n")
+
+    expect((await list("/v1/models")).some((m) => m.id === "late")).toBe(true)
+  })
+})

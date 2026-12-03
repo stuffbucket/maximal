@@ -1293,3 +1293,39 @@ describe("review fixes for settings", () => {
     })
   })
 })
+
+/** A Messages request from client session `sessionId`. */
+async function ask(model: string, sessionId: string): Promise<Response> {
+  return await app().request("/v1/messages", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-session-id": sessionId,
+    },
+    body: JSON.stringify({ model, max_tokens: 64, messages: hello }),
+  })
+}
+
+describe("rereading the folder at natural moments", () => {
+  beforeEach(() => {
+    // A registry that never rereads by itself, as when the folder can't be
+    // watched: only the moments below pick up a change.
+    __setModelfileRegistryForTests(
+      createModelfileRegistry({ dir: modelfileDir, minRescanMs: Infinity }),
+    )
+  })
+
+  test("a new client session picks up a file added since", async () => {
+    expect((await ask("claude-opus-5.5", "first")).status).toBe(200)
+    writeModelfile("late", "FROM claude-opus-5.5\n")
+
+    // The same session hasn't reread: the name goes upstream unresolved.
+    sent = []
+    await ask("late", "first")
+    expect(onlySent().body.model).toBe("late")
+    sent = []
+    const response = await ask("late", "second")
+    expect(response.status).toBe(200)
+    expect(onlySent().body.model).toBe("claude-opus-5.5")
+  })
+})

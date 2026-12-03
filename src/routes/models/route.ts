@@ -12,7 +12,11 @@ import { isVariantId } from "~/lib/models/anthropic-id-rewrite"
 import { resolveModelMapping } from "~/lib/models/model-mapping"
 import { aliasModels } from "~/lib/models/modelfile-listing"
 import { prepareModelfileContexts } from "~/lib/models/modelfile-prepare"
-import { type ModelfileSet, modelfiles } from "~/lib/models/modelfiles"
+import {
+  type ModelfileSet,
+  modelfiles,
+  refreshModelfiles,
+} from "~/lib/models/modelfiles"
 import { cacheModels } from "~/lib/platform/utils"
 import { getPluginGateway } from "~/lib/plugins/gateway"
 import { state } from "~/lib/runtime-state/state"
@@ -59,6 +63,9 @@ modelRoutes.get("/", async (c) => {
       await cacheModels()
     }
 
+    // A model list is a natural moment to pick up Modelfile changes, even
+    // where the folder can't be watched.
+    refreshModelfiles()
     // A Modelfile's num_ctx may need a window the catalog leaves blank; find
     // it (which can refresh the catalog) before reading the catalog below.
     await prepareModelfileContexts()

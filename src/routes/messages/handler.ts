@@ -24,6 +24,7 @@ import {
   type Modelfile,
   type ModelfileEffort,
   modelfiles,
+  noteClientSession,
 } from "~/lib/models/modelfiles"
 import { findEndpointModel } from "~/lib/models/models"
 import {
@@ -320,6 +321,9 @@ export async function handleCompletion(c: Context) {
   stripUnsupportedTopLevelAnthropicFields(anthropicPayload)
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
+  // A new client session (a new conversation, or one after /clear) picks up
+  // Modelfile changes before its first request is resolved.
+  noteClientSession(getRootSessionId(anthropicPayload, c))
   await prepareModelfileContext(reverseId(anthropicPayload.model))
   const {
     error: mappingError,

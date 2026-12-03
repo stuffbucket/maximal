@@ -23,7 +23,7 @@ import {
 } from "~/lib/models/model-mapping"
 import { applyModelfileToResponses } from "~/lib/models/modelfile-apply"
 import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
-import { modelfiles } from "~/lib/models/modelfiles"
+import { modelfiles, noteClientSession } from "~/lib/models/modelfiles"
 import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
 import {
   createHandlerLogger,
@@ -113,6 +113,9 @@ export const handleResponses = async (c: Context) => {
 
   const payload = await c.req.json<ResponsesPayload>()
   payload.model = reverseId(payload.model)
+  // Codex's prompt_cache_key is its conversation; a new one picks up
+  // Modelfile changes first.
+  noteClientSession(payload.prompt_cache_key ?? undefined)
   await prepareModelfileContext(payload.model)
   const mapping = resolveModelMapping({
     requestedModel: payload.model,

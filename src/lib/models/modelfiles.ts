@@ -198,8 +198,6 @@ function loadEntry(file: string, previous?: CacheEntry): CacheEntry | null {
 /** How long a burst of file events (one save can write several times) is
  *  gathered into one read. */
 const WATCH_DEBOUNCE_MS = 200
-/** How often the folder is read when it can't be watched. */
-const FALLBACK_POLL_MS = 30_000
 
 /**
  * A directory of Modelfiles. It reparses only files whose mtime changed and
@@ -207,8 +205,8 @@ const FALLBACK_POLL_MS = 30_000
  * callers can cache by identity.
  *
  * With `watch`, the folder is created if missing, read once, and read again
- * only when it changes (a debounced file-system watch) or on `refresh()`;
- * when it can't be watched it is read every 30 seconds instead. Without
+ * when it changes (a debounced file-system watch) or on `refresh()`, which
+ * runs on every model list and at each new client session too. Without
  * `watch` (tests), `current()` rereads the folder at most once per
  * `minRescanMs`.
  */
@@ -271,8 +269,9 @@ export function createModelfileRegistry(options: {
   }
 }
 
-/** Calls `read` when `dir` changes: a debounced watch, or a 30-second poll
- *  when the folder can't be watched. Neither keeps the process alive. */
+/** Calls `read` when `dir` changes, through a debounced watch that doesn't
+ *  keep the process alive. Where the folder can't be watched, model lists
+ *  and new sessions still reread it. */
 function startWatching(dir: string, read: () => unknown): void {
   try {
     fs.mkdirSync(dir, { recursive: true })
@@ -285,20 +284,19 @@ function startWatching(dir: string, read: () => unknown): void {
     timer = setTimeout(read, WATCH_DEBOUNCE_MS)
     timer.unref()
   }
-  const poll = () => {
+  const unwatched = () => {
     consola.info(
-      `Can't watch ${dir} for changes; reading it every ${FALLBACK_POLL_MS / 1000} seconds instead.`,
+      `Can't watch ${dir} for changes; Modelfiles are reread on each model list and new session instead.`,
     )
-    setInterval(read, FALLBACK_POLL_MS).unref()
   }
   try {
     const watcher = fs.watch(dir, { persistent: false }, soon)
     watcher.on("error", () => {
       watcher.close()
-      poll()
+      unwatched()
     })
   } catch {
-    poll()
+    unwatched()
   }
 }
 
@@ -326,6 +324,25 @@ export function modelfiles(): ModelfileSet {
 export function refreshModelfiles(): ModelfileSet {
   const registry = processModelfiles()
   return registry.refresh?.() ?? registry.current()
+}
+
+/** Client sessions already seen, newest last; bounded so it can't grow. */
+const seenSessions = new Set<string>()
+const MAX_SEEN_SESSIONS = 1000
+
+/**
+ * Rereads the folder the first time a client session is seen (a new
+ * conversation, or one after `/clear`), so changes are picked up at a
+ * natural boundary even where the folder can't be watched.
+ */
+export function noteClientSession(sessionId: string | undefined): void {
+  if (!sessionId || seenSessions.has(sessionId)) return
+  seenSessions.add(sessionId)
+  if (seenSessions.size > MAX_SEEN_SESSIONS) {
+    const oldest = seenSessions.values().next().value
+    if (oldest !== undefined) seenSessions.delete(oldest)
+  }
+  refreshModelfiles()
 }
 
 /** Calls `listener` whenever the folder's Modelfiles change. */

@@ -17,10 +17,12 @@ Put them in `<app dir>/models`, next to `config.json`. The app dir is:
 | Any | `COPILOT_API_HOME`, when set |
 
 Maximal creates the folder when it starts, and watches it: a new, changed or
-removed file takes effect within a moment, without a restart. Where the
-folder can't be watched (some network or synced folders), Maximal reads it
-every 30 seconds instead and logs that it does. Requests never read the
-folder themselves.
+removed file takes effect within a moment, without a restart. It also
+rereads the folder on every model list (`GET /models`) and at the first
+request of each new client session (a new conversation, or one after
+`/clear`), so changes are picked up there even where the folder can't be
+watched (some network or synced folders; Maximal logs it). Other requests
+don't read the folder.
 
 Files in `models/disabled/` are ignored: not loaded, never in a clash, not
 listed. Moving a file there is how to turn it off, and moving it back turns
