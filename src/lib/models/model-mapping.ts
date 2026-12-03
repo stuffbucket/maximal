@@ -200,7 +200,9 @@ function activeModelfile(
 ): Modelfile | undefined {
   const modelfile = modelfiles?.get(requestedModel)
   if (!modelfile) return undefined
-  if (modelfile.name !== requestedModel) return modelfile
+  // Names are looked up in Copilot's form; a dash-date file name is its
+  // dotted id.
+  if (reverseId(modelfile.name) !== requestedModel) return modelfile
   return models.some((candidate) => candidate.id === requestedModel) ? undefined
     : modelfile
 }
@@ -232,14 +234,12 @@ function blockedModelfile(
 ): ModelMappingResult | undefined {
   const isReal = (id: string) => models.some((candidate) => candidate.id === id)
   const blocked = modelfiles?.blocked?.get(requestedModel)
-  if (blocked) {
-    const byAlias = blocked.reason === "clash" && blocked.byAlias
-    if (byAlias || !isReal(requestedModel)) {
-      return blockedResult(requestedModel, blocked)
-    }
+  if (blocked && (blocked.byAlias || !isReal(requestedModel))) {
+    return blockedResult(requestedModel, blocked)
   }
   const found = modelfiles?.get(requestedModel)
-  if (found && found.name !== requestedModel && isReal(found.name)) {
+  const fileName = found ? reverseId(found.name) : undefined
+  if (found && fileName !== requestedModel && isReal(fileName ?? "")) {
     return blockedResult(requestedModel, {
       reason: "shadows",
       file: found.file,

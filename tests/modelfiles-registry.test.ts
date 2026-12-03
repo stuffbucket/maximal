@@ -106,6 +106,7 @@ describe("createModelfileRegistry", () => {
         line: 2,
         message: "BANANA isn't a Modelfile instruction",
       },
+      byAlias: false,
     })
     // The registry doesn't log; statuses do.
     expect(warn).not.toHaveBeenCalled()

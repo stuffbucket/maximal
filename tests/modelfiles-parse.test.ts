@@ -260,15 +260,28 @@ describe("ALIAS", () => {
   })
 
   test("rejects an ALIAS given twice", () => {
-    expect(failure("FROM a\nALIAS x\nALIAS x\n")).toEqual({
+    expect(failure("FROM a\nALIAS x\nALIAS x\n")).toMatchObject({
       ok: false,
       line: 3,
       message: 'ALIAS "x" appears more than once',
     })
   })
 
+  test("a file that doesn't parse still reports the aliases it claims", () => {
+    expect(
+      failure(
+        "FROM a\nALIAS claude-opus-5.5\nPARAMETER reasoning_efort high\nALIAS later\n",
+      ),
+    ).toEqual({
+      ok: false,
+      line: 3,
+      message: "PARAMETER reasoning_efort isn't supported yet",
+      aliases: ["claude-opus-5.5", "later"],
+    })
+  })
+
   test("rejects an ALIAS that repeats the file's name", () => {
-    expect(failure("FROM a\nALIAS opus-high\n")).toEqual({
+    expect(failure("FROM a\nALIAS opus-high\n")).toMatchObject({
       ok: false,
       line: 2,
       message: 'ALIAS "opus-high" is already this file\'s name',

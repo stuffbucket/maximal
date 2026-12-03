@@ -26,10 +26,13 @@ case-insensitive. A name starts with a letter or digit, then letters, digits,
 `_`, `.` or `-`, up to 80 characters in all. Names are case-sensitive in
 requests. A file that isn't named this way is skipped without a warning.
 
-A file also answers to each name its `ALIAS` lines give. If two files claim
-the same name, by file name (on a file system that tells `opus.Modelfile`
-from `opus.modelfile`) or by `ALIAS`, neither file is used, under any of its
-names: both are in conflict until only one claims the name.
+A file also answers to each name its `ALIAS` lines give. Names are matched
+in Copilot's form: `claude-opus-5-5-20260301` and `claude-opus-5.5` are the
+same name. If two files claim the same name, by file name (on a file system
+that tells `opus.Modelfile` from `opus.modelfile`) or by `ALIAS`, neither file
+is used, under any of its names: both are in conflict until only one claims
+the name. A file that doesn't parse still claims its name and its `ALIAS`
+names, so it blocks them too.
 
 ## The format
 
@@ -90,7 +93,9 @@ model, and requests for the file's aliases get a `400` that says to rename the
 file. An `ALIAS` may be a real model id: requests for that id, in Copilot's
 form or the dash-date form, get the file's `FROM` and settings instead of the
 real model. If that alias is in conflict, those requests get a `400`; the real
-model isn't served in its place.
+model isn't served in its place, and it is left out of the model lists. The
+same goes for Claude Code's Haiku and Sonnet names: when one maps to a model
+an `ALIAS` claims, the request gets the Modelfile.
 
 When a request names a Modelfile that sets `reasoning_effort`, that effort
 replaces the one the client sent: clients often send an effort on every
@@ -172,8 +177,9 @@ in the OpenAI, Anthropic and Codex shapes, with `num_ctx`, when set, as its
 context window. Each of its names is listed: the file name and every
 `ALIAS`. A file is listed when it is `active` (see Status). An `ALIAS` that
 is a real model id doesn't add a row: it replaces that model's row (and
-Codex's entry for it), which keeps the model's display name; one that is a
-hidden variant id isn't listed.
+Codex's entry for it), which keeps the model's display name. When that alias
+can't be used, or Codex can't drive its `FROM`, the real model is left out of
+that list. An alias that is a hidden variant id isn't listed.
 Listing doesn't check which endpoints the `FROM` model serves: an alias of a
 model that serves only `/chat/completions` is listed, and a `/responses`
 request for it gets a `400`. Codex's list holds only aliases of models Codex
@@ -197,10 +203,11 @@ A file that isn't `active` isn't listed. A request for an alias whose `FROM`
 lacks the route's endpoint also gets a `400`:
 `Modelfile "<name>" (<file name>) targets unavailable model "<from>".`
 
-Statuses are worked out again whenever a file is added, changed or removed,
-whenever Copilot's model list is fetched again, and when a provider reports a
-context window. Maximal logs each change once: a warning when a file stops
-being usable or the reason changes (`Modelfile <path>: <reason>.`), and
-`Modelfile <path> is usable again.` when it recovers. A file that is usable
-when first seen isn't logged, and nothing is logged before the model list has
-loaded.
+Statuses are worked out again as soon as Copilot's model list is fetched
+again, and on the next request or model list after a file is added, changed
+or removed or a provider reports a context window. Maximal logs each change
+once: a warning when a file stops being usable or the reason changes
+(`Modelfile <path>: <reason>.`), and `Modelfile <path> is usable again.` when
+it recovers. A file that is usable when first seen isn't logged. Before the
+model list has loaded, a file whose `FROM` can't be checked yet isn't logged;
+a file that doesn't parse or clashes with another is.

@@ -379,3 +379,37 @@ describe("ALIAS in the model lists", () => {
     expect(entries[0]?.default_reasoning_level).toBe("high")
   })
 })
+
+describe("real models an ALIAS claims", () => {
+  test("a dash-date ALIAS doesn't add a second row for the model", async () => {
+    writeModelfile(
+      "opus",
+      "FROM claude-opus-5.5\nALIAS claude-opus-5-5-20260301\n",
+    )
+    for (const headers of [{}, ANTHROPIC]) {
+      const rows = (await list("/v1/models", headers)).filter(
+        (m) =>
+          m.id === "claude-opus-5.5" || m.id === "claude-opus-5-5-20260301",
+      )
+      expect(rows).toHaveLength(1)
+    }
+  })
+
+  test("Codex's list drops a real slug an ALIAS takes to a model Codex can't drive", async () => {
+    writeModelfile("opus", "FROM claude-opus-5.5\nALIAS gpt-test\n")
+    const slugs = (await list("/v1/models?client_version=0.146.1")).map(
+      (m) => m.slug,
+    )
+    expect(slugs).not.toContain("gpt-test")
+  })
+
+  test("a real model whose ALIAS can't be used isn't listed", async () => {
+    writeModelfile("a", "FROM gpt-test\nALIAS claude-opus-5.5\n")
+    writeModelfile("b", "FROM gpt-test\nALIAS claude-opus-5.5\n")
+    for (const headers of [{}, ANTHROPIC]) {
+      const ids = (await list("/v1/models", headers)).map((m) => m.id)
+      expect(ids).not.toContain("claude-opus-5.5")
+      expect(ids).not.toContain("claude-opus-5-5-20260301")
+    }
+  })
+})

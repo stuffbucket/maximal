@@ -76,6 +76,15 @@ export function resolveAnthropicModelAlias({
 
   const target = resolution.effective ?? resolution.configured
   if (!target) return mapping
+  // An ALIAS on the tier's target stands in for it here too.
+  const aliased = resolveModelMapping({
+    requestedModel: target,
+    rules: [],
+    models,
+    endpoint: null,
+    ...(modelfiles ? { modelfiles } : {}),
+  })
+  if (aliased.status !== "unmatched") return { ...aliased, requestedModel }
   return resolveModelMapping({
     requestedModel,
     rules: [{ match: { type: "exact", value: requestedModel }, target }],

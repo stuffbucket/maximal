@@ -5,6 +5,7 @@ import type { Model } from "~/services/copilot/get-models"
 
 import { state, subscribeModelCatalogChanged } from "~/lib/runtime-state/state"
 
+import { reverseId } from "./anthropic-id-rewrite"
 import { modelfileUnusableReason, resolveModelMapping } from "./model-mapping"
 import { contextLookupVersion } from "./modelfile-context"
 import { type ModelfileFile, type ModelfileSet, modelfiles } from "./modelfiles"
@@ -59,7 +60,7 @@ function statusOf(
     const where = result.line === null ? "" : `line ${result.line}: `
     return { file, name, state: "invalid", reason: `${where}${result.message}` }
   }
-  if (models.some((model) => model.id === name)) {
+  if (models.some((model) => model.id === reverseId(name))) {
     return {
       file,
       name,
@@ -78,7 +79,7 @@ function statusOf(
     }
   }
   const resolution = resolveModelMapping({
-    requestedModel: name,
+    requestedModel: reverseId(name),
     rules: [],
     models,
     endpoint: null,

@@ -1,5 +1,7 @@
 import { Hono } from "hono"
 
+import type { Model } from "~/services/copilot/get-models"
+
 import {
   codexAliasEntries,
   codexModelCatalog,
@@ -7,9 +9,10 @@ import {
 } from "~/apps/codex/models-catalog"
 import { forwardError } from "~/lib/errors/error"
 import { isVariantId } from "~/lib/models/anthropic-id-rewrite"
+import { resolveModelMapping } from "~/lib/models/model-mapping"
 import { aliasModels } from "~/lib/models/modelfile-listing"
 import { prepareModelfileContexts } from "~/lib/models/modelfile-prepare"
-import { modelfiles } from "~/lib/models/modelfiles"
+import { type ModelfileSet, modelfiles } from "~/lib/models/modelfiles"
 import { cacheModels } from "~/lib/platform/utils"
 import { getPluginGateway } from "~/lib/plugins/gateway"
 import { state } from "~/lib/runtime-state/state"
@@ -20,6 +23,32 @@ import {
   openAiModelList,
   prefersAnthropicModels,
 } from "./wire-models"
+
+/**
+ * The real models in `visible` whose id a Modelfile ALIAS claims: requests
+ * for them go to the Modelfile (or get its 400), never the real model.
+ */
+function claimedRealIds(
+  visible: ReadonlyArray<Model>,
+  files: ModelfileSet,
+): Set<string> {
+  const catalog = state.models?.data ?? []
+  return new Set(
+    visible
+      .filter((model) => files.has(model.id) || files.blocked.has(model.id))
+      .filter((model) => {
+        const result = resolveModelMapping({
+          requestedModel: model.id,
+          rules: [],
+          models: catalog,
+          endpoint: null,
+          modelfiles: files,
+        })
+        return result.status !== "unmatched"
+      })
+      .map((model) => model.id),
+  )
+}
 
 export const modelRoutes = new Hono()
 
@@ -51,8 +80,13 @@ modelRoutes.get("/", async (c) => {
     // its alias entries from the full visible list's catalog.
     const files = modelfiles()
     const aliases = aliasModels(state.models?.data ?? [], files)
+    // A real model an ALIAS claims is replaced by the alias's row, or left
+    // out when the alias can't be used: requests for it get a 400.
+    const claimed = claimedRealIds(visible, files)
     const aliasIds = new Set(aliases.map((alias) => alias.id))
-    const base = visible.filter((model) => !aliasIds.has(model.id))
+    const base = visible.filter(
+      (model) => !aliasIds.has(model.id) && !claimed.has(model.id),
+    )
     const models = [...base, ...aliases]
 
     // Serve the shape the client's protocol expects. Anthropic clients
@@ -72,7 +106,11 @@ modelRoutes.get("/", async (c) => {
       )
       const catalog = codexModelCatalog(visible)
       const aliasEntries = codexAliasEntries(catalog, listed)
-      const replaced = new Set(aliasEntries.map((entry) => entry.slug))
+      const replaced = new Set([
+        ...aliasEntries.map((entry) => entry.slug),
+        ...aliasIds,
+        ...claimed,
+      ])
       return c.json({
         ...openAiModelList(models),
         models: [

@@ -3,6 +3,8 @@ import path from "node:path"
 
 import { PATHS } from "~/lib/platform/paths"
 
+import { reverseId } from "./anthropic-id-rewrite"
+
 export type ModelfileEffort =
   | "none"
   | "minimal"
@@ -26,7 +28,14 @@ export interface Modelfile {
 
 export type ParseResult =
   | { ok: true; modelfile: Modelfile }
-  | { ok: false; line: number | null; message: string }
+  | {
+      ok: false
+      line: number | null
+      message: string
+      /** The names its `ALIAS` lines claim, even though it doesn't parse: a
+       *  broken file still claims them, so it clashes and blocks them. */
+      aliases?: Array<string>
+    }
 
 const EFFORTS: ReadonlyArray<ModelfileEffort> = [
   "none",
@@ -189,6 +198,27 @@ function applyInstruction(
   return `${instruction} isn't a Modelfile instruction`
 }
 
+/** Every name an `ALIAS` line in `lines` gives that is a valid name. */
+function aliasesIn(lines: ReadonlyArray<string>): Array<string> {
+  const aliases: Array<string> = []
+  for (const raw of lines) {
+    const [word = "", ...args] = raw.trim().split(/\s+/)
+    const alias = args.join(" ")
+    if (word.toUpperCase() !== "ALIAS" || !ALIAS_NAME.test(alias)) continue
+    if (!aliases.includes(alias)) aliases.push(alias)
+  }
+  return aliases
+}
+
+/** `failure` with the aliases the broken file still claims. */
+function withAliases(
+  failure: ParseResult,
+  lines: ReadonlyArray<string>,
+): ParseResult {
+  const aliases = aliasesIn(lines)
+  return aliases.length > 0 && !failure.ok ? { ...failure, aliases } : failure
+}
+
 /** Parses the text of the Modelfile at `file`; the name comes from its basename. */
 export function parseModelfile(file: string, text: string): ParseResult {
   const name = modelfileName(file)
@@ -202,10 +232,12 @@ export function parseModelfile(file: string, text: string): ParseResult {
     const line = raw.trim()
     if (line === "" || line.startsWith("#")) continue
     const message = applyInstruction(draft, line, index + 1)
-    if (message !== null) return fail(index + 1, message)
+    if (message !== null) return withAliases(fail(index + 1, message), lines)
   }
 
-  if (draft.from === undefined) return fail(null, "FROM is required")
+  if (draft.from === undefined) {
+    return withAliases(fail(null, "FROM is required"), lines)
+  }
   return {
     ok: true,
     modelfile: {
@@ -250,11 +282,12 @@ export type BlockedModelfileName =
       clash: ModelfileClash
       byAlias: boolean
     }
-  /** The one file that claims it doesn't parse. */
+  /** The one file that claims it doesn't parse. `byAlias` as above. */
   | {
       reason: "invalid"
       file: string
       failure: Extract<ParseResult, { ok: false }>
+      byAlias: boolean
     }
 
 /**
@@ -283,11 +316,21 @@ interface Claim {
 
 /** The names `entry` answers to: its file name, then its aliases. */
 function claimsOf(entry: ModelfileFile): Array<Claim> {
-  const aliases = entry.result.ok ? (entry.result.modelfile.aliases ?? []) : []
-  return [
-    { name: entry.name, entry, byAlias: false },
-    ...aliases.map((name) => ({ name, entry, byAlias: true })),
+  const { result } = entry
+  const aliases =
+    result.ok ? (result.modelfile.aliases ?? []) : (result.aliases ?? [])
+  // Names are claimed in Copilot's form, as routes look them up: a
+  // dash-date name is the same model as its dotted form. One file claims a
+  // name once, however it spells it.
+  const claims: Array<Claim> = [
+    { name: reverseId(entry.name), entry, byAlias: false },
   ]
+  for (const alias of aliases) {
+    const name = reverseId(alias)
+    if (claims.some((claim) => claim.name === name)) continue
+    claims.push({ name, entry, byAlias: true })
+  }
+  return claims
 }
 
 /** Every name's claims, in file-name order. */
@@ -345,6 +388,7 @@ export function modelfileSet(
         reason: "invalid",
         file: first.entry.file,
         failure: first.entry.result,
+        byAlias,
       })
     }
   }

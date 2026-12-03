@@ -764,3 +764,92 @@ describe("ALIAS in resolution", () => {
     })
   })
 })
+
+describe("review fixes for ALIAS", () => {
+  const catalog = [
+    ...models,
+    makeModel("claude-opus-5.5"),
+    makeModel("claude-haiku-4.5"),
+  ]
+  function resolve(requestedModel: string, set: ModelfileSet) {
+    return resolveModelMapping({
+      requestedModel,
+      rules: [],
+      models: catalog,
+      endpoint: null,
+      modelfiles: set,
+    })
+  }
+
+  it("a broken file still claims its aliases, so a real id it claims answers 400", () => {
+    const set = modelfileSet([
+      {
+        file: "/m/opus.Modelfile",
+        name: "opus",
+        result: {
+          ok: false,
+          line: 3,
+          message: "PARAMETER reasoning_efort isn't supported yet",
+          aliases: ["claude-opus-5.5"],
+        },
+      },
+    ])
+    expect(resolve("claude-opus-5.5", set)).toMatchObject({
+      status: "invalid-target",
+      reason: "modelfile-blocked",
+    })
+  })
+
+  it("a broken file clashes with a valid one over an alias", () => {
+    const valid = { ...modelfile("b", "claude-opus-5.5"), aliases: ["x"] }
+    const set = modelfileSet([
+      {
+        file: "/m/a.Modelfile",
+        name: "a",
+        result: { ok: false, line: 2, message: "oops", aliases: ["x"] },
+      },
+      okFile(valid),
+    ])
+    expect(resolve("x", set)).toMatchObject({
+      status: "invalid-target",
+      reason: "modelfile-blocked",
+    })
+  })
+
+  it("a dash-date ALIAS stands in for the dotted id the routes look up", () => {
+    const opus = {
+      ...modelfile("opus", "claude-opus-5.5"),
+      aliases: ["claude-opus-5-5-20260301"],
+    }
+    expect(
+      resolve("claude-opus-5.5", modelfileSet([okFile(opus)])),
+    ).toMatchObject({ status: "resolved", modelfile: opus })
+  })
+
+  it("a file named in dash-date form is named like a real model", () => {
+    const named = modelfile("claude-opus-5-5-20260301", "gpt-5.6-luna")
+    expect(
+      resolve("claude-opus-5.5", modelfileSet([okFile(named)])),
+    ).toMatchObject({ status: "unmatched" })
+  })
+
+  it("an ALIAS on a Haiku tier target applies to tier-mapped requests", () => {
+    const fast = {
+      ...modelfile("haiku-fast", "claude-haiku-4.5"),
+      aliases: ["claude-haiku-4.5"],
+    }
+    expect(
+      resolveAnthropicModelAlias({
+        requestedModel: "claude-haiku-4-5-20251001",
+        rules: [],
+        config: { haikuModel: "claude-haiku-4.5" },
+        models: catalog,
+        modelfiles: modelfileSet([okFile(fast)]),
+      }),
+    ).toMatchObject({
+      status: "resolved",
+      requestedModel: "claude-haiku-4-5-20251001",
+      modelfile: fast,
+    })
+  })
+})
