@@ -14,6 +14,7 @@ import {
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
 import {
@@ -64,7 +65,8 @@ function resolveChatModel(model: string): ModelMappingResult {
   })
 }
 
-/** A Modelfile's effort replaces the client's. */
+/** A Modelfile's effort replaces the client's. Chat completions' standard
+ *  levels stop at `xhigh`, so `max` is sent only to a model that lists it. */
 function applyModelfileEffort(
   payload: ChatCompletionsPayload,
   mapping: ModelMappingResult,
@@ -75,7 +77,11 @@ function applyModelfileEffort(
     mapping.model,
     payload.reasoning_effort,
   )
-  if (effort) payload.reasoning_effort = effort
+  if (!effort) return
+  const listsMax =
+    mapping.model.capabilities.supports.reasoning_effort?.includes("max")
+    ?? false
+  payload.reasoning_effort = effort === "max" && !listsMax ? "xhigh" : effort
 }
 
 export async function handleCompletion(c: Context) {
@@ -83,6 +89,7 @@ export async function handleCompletion(c: Context) {
 
   let payload = await c.req.json<ChatCompletionsPayload>()
   payload.model = reverseId(payload.model)
+  await prepareModelfileContext(payload.model)
   const mapping = resolveChatModel(payload.model)
   if (mapping.status === "invalid-target") {
     return c.json(modelMappingErrorBody(mapping), 400)

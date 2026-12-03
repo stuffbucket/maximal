@@ -7,11 +7,25 @@ import type { Model } from "~/services/copilot/get-models"
 import type { Modelfile } from "./modelfiles"
 
 import { reverseId } from "./anthropic-id-rewrite"
+import { chooseContextModel } from "./modelfile-context"
 
 export type InvalidModelMappingReason =
   | "missing"
   | "not-chat"
   | "unsupported-endpoint"
+  /** No model serving the Modelfile's `FROM` has the `num_ctx` it asks for. */
+  | "context-too-small"
+  /** The context window of the Modelfile's `FROM` can't be found. */
+  | "context-unknown"
+
+/** What a Modelfile's `num_ctx` asked for, when that is why it can't run. */
+export interface ContextShortfall {
+  wanted: number
+  /** The largest window on offer, when every one is known. */
+  largest?: number
+  /** Ids whose window no source states. */
+  unknownIds?: Array<string>
+}
 
 export interface ModelMappingErrorBody {
   error: {
@@ -39,6 +53,7 @@ export type ModelMappingResult =
       requestedModel: string
       resolvedModel: string
       modelfile?: Modelfile
+      context?: ContextShortfall
     }
 
 function globToRegExp(pattern: string): RegExp {
@@ -72,6 +87,26 @@ function matches(modelId: string, rule: ModelMappingRule): boolean {
   }
 }
 
+function tokens(count: number): string {
+  return count.toLocaleString("en-US")
+}
+
+/** Why a Modelfile can't run, for the client's 400. */
+function modelfileErrorMessage(
+  result: Extract<ModelMappingResult, { status: "invalid-target" }>,
+  modelfile: Modelfile,
+): string {
+  const named = `Modelfile "${modelfile.name}" (${path.basename(modelfile.file)})`
+  const { context, resolvedModel } = result
+  if (context && result.reason === "context-too-small") {
+    return `${named} asks for a ${tokens(context.wanted)}-token context window, but "${resolvedModel}" has at most ${tokens(context.largest ?? 0)} tokens.`
+  }
+  if (context && result.reason === "context-unknown") {
+    return `${named} asks for a ${tokens(context.wanted)}-token context window, but neither Copilot nor the model's provider says how large "${resolvedModel}"'s context window is.`
+  }
+  return `${named} targets unavailable model "${resolvedModel}".`
+}
+
 /** The client's 400. A Modelfile is named by its file name only: the full
  *  path would show the user's home folder. */
 export function modelMappingErrorBody(
@@ -79,7 +114,7 @@ export function modelMappingErrorBody(
 ): ModelMappingErrorBody {
   const message =
     result.modelfile ?
-      `Modelfile "${result.modelfile.name}" (${path.basename(result.modelfile.file)}) targets unavailable model "${result.resolvedModel}".`
+      modelfileErrorMessage(result, result.modelfile)
     : `Model mapping for "${result.requestedModel}" targets unavailable model "${result.resolvedModel}".`
   return {
     error: {
@@ -124,11 +159,31 @@ function activeModelfile(
   return undefined
 }
 
-/** Why a Modelfile's `FROM` can't be used on any route, in plain words. A
- *  `FROM` that lacks one route's endpoint still serves the others. */
-const UNUSABLE_FROM: Partial<Record<InvalidModelMappingReason, string>> = {
-  missing: "isn't in the model catalog",
-  "not-chat": "isn't a chat model",
+/** Why a Modelfile can't be used on any route, in plain words, for the log.
+ *  A `FROM` that lacks one route's endpoint still serves the others. */
+function unusableReason(
+  modelfile: Modelfile,
+  reason: InvalidModelMappingReason,
+  context: ContextShortfall | undefined,
+): string | undefined {
+  const from = `FROM "${modelfile.from}"`
+  switch (reason) {
+    case "missing": {
+      return `${from} isn't in the model catalog`
+    }
+    case "not-chat": {
+      return `${from} isn't a chat model`
+    }
+    case "context-too-small": {
+      return `num_ctx ${context?.wanted} is larger than the ${context?.largest}-token context window ${from} has`
+    }
+    case "context-unknown": {
+      return `num_ctx ${context?.wanted} can't be checked: neither Copilot nor the model's provider says how large ${from}'s context window is`
+    }
+    default: {
+      return undefined
+    }
+  }
 }
 
 /** The reasons already warned about, per parsed Modelfile. The registry
@@ -144,18 +199,60 @@ const warnedUnusableModelfiles = new WeakMap<
  * reason, however many lists and requests look it up. Nothing is said before
  * the catalog has loaded, when every `FROM` would look missing.
  */
-function warnUnusableModelfile(
-  modelfile: Modelfile,
-  reason: InvalidModelMappingReason,
-  models: ReadonlyArray<Model>,
-): void {
-  const why = UNUSABLE_FROM[reason]
+function warnUnusableModelfile({
+  modelfile,
+  reason,
+  models,
+  context,
+}: {
+  modelfile: Modelfile
+  reason: InvalidModelMappingReason
+  models: ReadonlyArray<Model>
+  context?: ContextShortfall
+}): void {
+  const why = unusableReason(modelfile, reason, context)
   if (!why || models.length === 0) return
   const warned = warnedUnusableModelfiles.get(modelfile) ?? new Set()
   if (warned.has(reason)) return
   warned.add(reason)
   warnedUnusableModelfiles.set(modelfile, warned)
-  consola.warn(`Modelfile ${modelfile.file}: FROM "${modelfile.from}" ${why}.`)
+  consola.warn(`Modelfile ${modelfile.file}: ${why}.`)
+}
+
+/**
+ * The model that serves a Modelfile's `num_ctx`: `model` itself, a
+ * long-context variant of it, or the reason neither will do.
+ */
+function servingModel(
+  model: Model,
+  modelfile: Modelfile | undefined,
+  models: ReadonlyArray<Model>,
+):
+  | { model: Model }
+  | {
+      reason: "context-too-small" | "context-unknown"
+      context: ContextShortfall
+    } {
+  const wanted = modelfile?.contextWindow
+  if (wanted === undefined) return { model }
+  const choice = chooseContextModel(model, wanted, models)
+  switch (choice.status) {
+    case "ok": {
+      return { model: choice.model }
+    }
+    case "too-small": {
+      return {
+        reason: "context-too-small",
+        context: { wanted, largest: choice.largest },
+      }
+    }
+    default: {
+      return {
+        reason: "context-unknown",
+        context: { wanted, unknownIds: choice.unknownIds },
+      }
+    }
+  }
 }
 
 export function resolveModelMapping({
@@ -187,7 +284,9 @@ export function resolveModelMapping({
 
   const model = models.find((candidate) => candidate.id === rule.target)
   if (!model) {
-    if (modelfile) warnUnusableModelfile(modelfile, "missing", models)
+    if (modelfile) {
+      warnUnusableModelfile({ modelfile, reason: "missing", models })
+    }
     return {
       status: "invalid-target",
       reason: "missing",
@@ -204,7 +303,9 @@ export function resolveModelMapping({
   const type = (model as { capabilities?: { type?: string } }).capabilities
     ?.type
   if (type && type !== "chat") {
-    if (modelfile) warnUnusableModelfile(modelfile, "not-chat", models)
+    if (modelfile) {
+      warnUnusableModelfile({ modelfile, reason: "not-chat", models })
+    }
     return {
       status: "invalid-target",
       reason: "not-chat",
@@ -213,12 +314,32 @@ export function resolveModelMapping({
       ...attached,
     }
   }
-  if (endpoint && !model.supported_endpoints?.includes(endpoint)) {
+  const serving = servingModel(model, modelfile, models)
+  if ("reason" in serving) {
+    if (modelfile) {
+      warnUnusableModelfile({
+        modelfile,
+        reason: serving.reason,
+        models,
+        context: serving.context,
+      })
+    }
+    return {
+      status: "invalid-target",
+      reason: serving.reason,
+      requestedModel,
+      resolvedModel: rule.target,
+      ...attached,
+      context: serving.context,
+    }
+  }
+  const served = serving.model
+  if (endpoint && !served.supported_endpoints?.includes(endpoint)) {
     return {
       status: "invalid-target",
       reason: "unsupported-endpoint",
       requestedModel,
-      resolvedModel: rule.target,
+      resolvedModel: served.id,
       ...attached,
     }
   }
@@ -226,8 +347,8 @@ export function resolveModelMapping({
   return {
     status: "resolved",
     requestedModel,
-    resolvedModel: model.id,
-    model,
+    resolvedModel: served.id,
+    model: served,
     ...attached,
   }
 }

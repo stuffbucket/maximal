@@ -11,12 +11,15 @@ export type ModelfileEffort =
   | "medium"
   | "high"
   | "xhigh"
+  | "max"
 
 /** A parsed `<name>.Modelfile`: `name` is an alias for the real model `from`. */
 export interface Modelfile {
   name: string
   from: string
   reasoningEffort?: ModelfileEffort
+  /** The context window `num_ctx` asks for, in tokens. */
+  contextWindow?: number
   file: string
 }
 
@@ -31,6 +34,7 @@ const EFFORTS: ReadonlyArray<ModelfileEffort> = [
   "medium",
   "high",
   "xhigh",
+  "max",
 ]
 
 const UNSUPPORTED_INSTRUCTIONS: ReadonlySet<string> = new Set([
@@ -63,17 +67,30 @@ function fail(line: number | null, message: string): ParseResult {
 
 interface Draft {
   from?: string
+  fromLine?: number
   reasoningEffort?: ModelfileEffort
+  contextWindow?: number
 }
 
-/** Applies one `PARAMETER` line to `draft`; the error message, or null. */
-function applyParameter(draft: Draft, args: Array<string>): string | null {
-  if (args.length === 0) return "PARAMETER needs a name"
-  const [parameter, ...values] = args
-  if (parameter !== "reasoning_effort") {
-    return `PARAMETER ${parameter} isn't supported yet`
-  }
-  const level = values.join(" ")
+/** `num_ctx` in tokens: a whole number, optionally with `k` (thousand) or
+ *  `m` (million). */
+const CONTEXT_WINDOW = /^([1-9]\d*)([km]?)$/i
+
+const CONTEXT_UNITS: Readonly<Record<string, number>> = {
+  "": 1,
+  k: 1000,
+  m: 1_000_000,
+}
+
+function parseContextWindow(value: string): number | undefined {
+  const match = CONTEXT_WINDOW.exec(value)
+  if (!match) return undefined
+  const [, digits = "", unit = ""] = match
+  const tokens = Number(digits) * (CONTEXT_UNITS[unit.toLowerCase()] ?? 1)
+  return Number.isSafeInteger(tokens) ? tokens : undefined
+}
+
+function applyEffort(draft: Draft, level: string): string | null {
   if (!isEffort(level)) {
     return `reasoning_effort must be one of ${EFFORTS.join(", ")}`
   }
@@ -84,17 +101,64 @@ function applyParameter(draft: Draft, args: Array<string>): string | null {
   return null
 }
 
-/** Applies one instruction line to `draft`; the error message, or null. */
-function applyInstruction(draft: Draft, line: string): string | null {
+function applyContextWindow(draft: Draft, value: string): string | null {
+  const tokens = parseContextWindow(value)
+  if (tokens === undefined) {
+    return "num_ctx must be a whole number of tokens, such as 200000, 200k or 1m"
+  }
+  if (draft.contextWindow !== undefined) return "num_ctx appears more than once"
+  draft.contextWindow = tokens
+  return null
+}
+
+/** Applies one `PARAMETER` line to `draft`; the error message, or null. */
+function applyParameter(draft: Draft, args: Array<string>): string | null {
+  if (args.length === 0) return "PARAMETER needs a name"
+  const [parameter, ...values] = args
+  const value = values.join(" ")
+  if (parameter === "reasoning_effort") return applyEffort(draft, value)
+  if (parameter === "num_ctx") return applyContextWindow(draft, value)
+  return `PARAMETER ${parameter} isn't supported yet`
+}
+
+/** A `FROM` that names a file, as Ollama allows (weights, a GGUF, a blob in
+ *  an `ollama show` export), rather than a model id. */
+function isFilePath(from: string): boolean {
+  return (
+    /^(?:[/~\\]|\.{1,2}[/\\]|[A-Z]:[/\\])/i.test(from)
+    || /\.(?:gguf|safetensors|bin)$/i.test(from)
+  )
+}
+
+function applyFrom(
+  draft: Draft,
+  args: Array<string>,
+  line: number,
+): string | null {
+  if (draft.from !== undefined) {
+    return `FROM appears more than once (first on line ${draft.fromLine})`
+  }
+  if (args.length === 0) return "FROM needs a model id"
+  const from = args.join(" ")
+  if (isFilePath(from)) {
+    return `FROM "${from}" is a file path; FROM names a Copilot model id`
+  }
+  draft.from = from
+  draft.fromLine = line
+  return null
+}
+
+/** Applies instruction `line` (1-based `lineNumber`) to `draft`; the error
+ *  message, or null. */
+function applyInstruction(
+  draft: Draft,
+  line: string,
+  lineNumber: number,
+): string | null {
   const [word = "", ...args] = line.split(/\s+/)
   const instruction = word.toUpperCase()
 
-  if (instruction === "FROM") {
-    if (draft.from !== undefined) return "FROM appears more than once"
-    if (args.length === 0) return "FROM needs a model id"
-    draft.from = args.join(" ")
-    return null
-  }
+  if (instruction === "FROM") return applyFrom(draft, args, lineNumber)
   if (instruction === "PARAMETER") return applyParameter(draft, args)
   if (UNSUPPORTED_INSTRUCTIONS.has(instruction)) {
     return `${instruction} isn't supported yet`
@@ -114,7 +178,7 @@ export function parseModelfile(file: string, text: string): ParseResult {
   for (const [index, raw] of lines.entries()) {
     const line = raw.trim()
     if (line === "" || line.startsWith("#")) continue
-    const message = applyInstruction(draft, line)
+    const message = applyInstruction(draft, line, index + 1)
     if (message !== null) return fail(index + 1, message)
   }
 
@@ -127,6 +191,9 @@ export function parseModelfile(file: string, text: string): ParseResult {
       ...(draft.reasoningEffort === undefined ?
         {}
       : { reasoningEffort: draft.reasoningEffort }),
+      ...(draft.contextWindow === undefined ?
+        {}
+      : { contextWindow: draft.contextWindow }),
       file,
     },
   }

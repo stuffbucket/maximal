@@ -164,7 +164,14 @@ export interface ChatCompletionsPayload {
     | null
   user?: string | null
   thinking_budget?: number
-  reasoning_effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh"
+  reasoning_effort?:
+    | "none"
+    | "minimal"
+    | "low"
+    | "medium"
+    | "high"
+    | "xhigh"
+    | "max"
 }
 
 export interface Tool {

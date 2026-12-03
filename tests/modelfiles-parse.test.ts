@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import path from "node:path"
 
 import { modelfileName, parseModelfile } from "~/lib/models/modelfiles"
+
+const OLLAMA_FIXTURES = path.join(import.meta.dir, "fixtures/modelfiles/ollama")
 
 const FILE = "/x/opus-high.Modelfile"
 
@@ -61,11 +65,27 @@ describe("parseModelfile", () => {
     })
   })
 
-  test("rejects a second FROM on its line", () => {
-    expect(failure("FROM a\nFROM b\n")).toEqual({
+  test("rejects a second FROM on its line, naming the first", () => {
+    expect(failure("FROM a\n# note\nFROM b\n")).toEqual({
       ok: false,
-      line: 2,
-      message: "FROM appears more than once",
+      line: 3,
+      message: "FROM appears more than once (first on line 1)",
+    })
+  })
+
+  test.each([
+    "/Users/me/.ollama/models/blobs/sha256-00e1",
+    "./llama.gguf",
+    "../weights",
+    "~/models/llama",
+    String.raw`C:\models\llama`,
+    "llama-3.2.gguf",
+    "model.safetensors",
+  ])("rejects a FROM file path: %s", (from) => {
+    expect(failure(`FROM ${from}\n`)).toEqual({
+      ok: false,
+      line: 1,
+      message: `FROM "${from}" is a file path; FROM names a Copilot model id`,
     })
   })
 
@@ -114,19 +134,61 @@ describe("parseModelfile", () => {
     })
   })
 
+  test("accepts reasoning_effort max", () => {
+    const result = parseModelfile(
+      FILE,
+      "FROM a\nPARAMETER reasoning_effort max\n",
+    )
+    expect(result.ok && result.modelfile.reasoningEffort).toBe("max")
+  })
+
   test("rejects an unknown reasoning_effort level", () => {
-    expect(failure("FROM a\nPARAMETER reasoning_effort max\n")).toEqual({
+    expect(failure("FROM a\nPARAMETER reasoning_effort huge\n")).toEqual({
       ok: false,
       line: 2,
       message:
-        "reasoning_effort must be one of none, minimal, low, medium, high, xhigh",
+        "reasoning_effort must be one of none, minimal, low, medium, high, xhigh, max",
     })
   })
 
   test("rejects reasoning_effort without a level", () => {
     expect(failure("FROM a\nPARAMETER reasoning_effort\n").message).toBe(
-      "reasoning_effort must be one of none, minimal, low, medium, high, xhigh",
+      "reasoning_effort must be one of none, minimal, low, medium, high, xhigh, max",
     )
+  })
+
+  test.each([
+    ["4096", 4096],
+    ["1000000", 1_000_000],
+    ["200k", 200_000],
+    ["200K", 200_000],
+    ["1m", 1_000_000],
+    ["1M", 1_000_000],
+  ])("reads num_ctx %s as %d tokens", (value, tokens) => {
+    const result = parseModelfile(FILE, `FROM a\nPARAMETER num_ctx ${value}\n`)
+    expect(result.ok && result.modelfile.contextWindow).toBe(tokens)
+  })
+
+  test.each(["0", "-5", "1.5m", "lots", "", "1 m", "1g"])(
+    "rejects num_ctx %p",
+    (value) => {
+      expect(failure(`FROM a\nPARAMETER num_ctx ${value}\n`)).toEqual({
+        ok: false,
+        line: 2,
+        message:
+          "num_ctx must be a whole number of tokens, such as 200000, 200k or 1m",
+      })
+    },
+  )
+
+  test("rejects num_ctx given twice", () => {
+    expect(
+      failure("FROM a\nPARAMETER num_ctx 1m\nPARAMETER num_ctx 200k\n"),
+    ).toEqual({
+      ok: false,
+      line: 3,
+      message: "num_ctx appears more than once",
+    })
   })
 
   test("rejects reasoning_effort given twice", () => {
@@ -154,6 +216,27 @@ describe("parseModelfile", () => {
       ok: false,
       line: null,
       message: "notes.txt isn't a valid Modelfile name",
+    })
+  })
+})
+
+describe("Modelfiles written for Ollama", () => {
+  test("names the first problem in Ollama's Mario example", () => {
+    const file = path.join(OLLAMA_FIXTURES, "mario.Modelfile")
+    expect(parseModelfile(file, readFileSync(file, "utf8"))).toEqual({
+      ok: false,
+      line: 3,
+      message: "PARAMETER temperature isn't supported yet",
+    })
+  })
+
+  test("names the weights path in an `ollama show` export", () => {
+    const file = path.join(OLLAMA_FIXTURES, "llama3.2-show.Modelfile")
+    expect(parseModelfile(file, readFileSync(file, "utf8"))).toEqual({
+      ok: false,
+      line: 4,
+      message:
+        'FROM "/Users/pdevine/.ollama/models/blobs/sha256-00e1317cbf74d901080d7100f57580ba8dd8de57203072dc6f668324ba545f29" is a file path; FROM names a Copilot model id',
     })
   })
 })

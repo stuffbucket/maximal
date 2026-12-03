@@ -66,7 +66,8 @@ Headers read:
    Copilot variant for `output_config.effort` and the
    `context-1m-2025-08-07` beta, except for a Modelfile name
    (`docs/modelfiles.md`), which resolves before all of this and skips variant
-   picking. This family-alias step is confined to root Messages routes;
+   picking: its `FROM` model is used, or the long-context variant its
+   `num_ctx` needs. This family-alias step is confined to root Messages routes;
    OpenAI-compatible and provider-scoped routes do not use it.
 4. **IDE tool sanitization** (`sanitizeIdeTools()`) — drop
    `mcp__ide__executeCode` when `defer_loading` is false; normalize the

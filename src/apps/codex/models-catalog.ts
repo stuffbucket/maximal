@@ -188,7 +188,8 @@ export function codexModelCatalog(models: Array<Model>): Array<CodexModelInfo> {
  * One catalog entry per Modelfile whose `FROM` model is in `catalog`: a copy
  * of the FROM entry (so Codex keeps its tuned prompt) under the alias slug.
  * The Modelfile's effort, clipped to the levels the model lists, becomes the
- * default; the review model stays the real `FROM` model.
+ * default, and its `num_ctx` the context window; the review model stays the
+ * real `FROM` model.
  */
 export function codexAliasEntries(
   catalog: ReadonlyArray<CodexModelInfo>,
@@ -196,7 +197,7 @@ export function codexAliasEntries(
 ): Array<CodexModelInfo> {
   const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]))
   const aliases: Array<CodexModelInfo> = []
-  for (const { name, from, reasoningEffort } of files.values()) {
+  for (const { name, from, reasoningEffort, contextWindow } of files.values()) {
     const base = bySlug.get(from)
     if (!base || bySlug.has(name)) continue
     const entry = structuredClone(base)
@@ -211,6 +212,14 @@ export function codexAliasEntries(
         levels,
         RESPONSES_EFFORTS,
       )
+    }
+    if (contextWindow !== undefined) {
+      entry.context_window = contextWindow
+      entry.max_context_window = contextWindow
+      const compact = entry.auto_compact_token_limit
+      if (typeof compact === "number" && compact > contextWindow) {
+        delete entry.auto_compact_token_limit
+      }
     }
     aliases.push(entry)
   }

@@ -16,6 +16,7 @@ import {
   ANTHROPIC_API_VERSION,
 } from "~/lib/models/anthropic-types"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { getTokenCount } from "~/lib/models/tokenizer"
 import { state } from "~/lib/runtime-state/state"
@@ -97,6 +98,7 @@ export async function handleCountTokens(c: Context) {
     // Desktop's normalizer) back to Copilot's original dot-form before any
     // model lookup happens.
     anthropicPayload.model = reverseId(anthropicPayload.model)
+    await prepareModelfileContext(anthropicPayload.model)
     const config = getConfig()
     const mapping = resolveAnthropicModelAlias({
       requestedModel: anthropicPayload.model,

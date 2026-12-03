@@ -2,8 +2,8 @@
 
 A Modelfile gives a model a name of your own. Save `fast-review.Modelfile` in
 Maximal's `models` folder and every client can ask for `fast-review`: Maximal
-sends the request to the model the file names, with the reasoning effort the
-file sets. The format follows [Ollama's Modelfile](https://github.com/ollama/ollama/blob/main/docs/modelfile.md),
+sends the request to the model the file names, with the reasoning effort and
+context window the file sets. The format follows [Ollama's Modelfile](https://docs.ollama.com/modelfile),
 with two instructions.
 
 ## Where files go
@@ -34,20 +34,34 @@ with `#` is a comment, and blank lines are ignored.
 
 | Instruction | Meaning |
 | --- | --- |
-| `FROM <model id>` | The model to run. Required, exactly once. It must be a chat model in the Copilot catalog, by its Copilot id (`claude-opus-4.7`) or the dash-date form Maximal's Anthropic model list shows (`claude-opus-4-7-20260301`). Another Modelfile's name isn't allowed. |
-| `PARAMETER reasoning_effort <level>` | Optional, at most once. The level is `none`, `minimal`, `low`, `medium`, `high` or `xhigh`. |
+| `FROM <model id>` | The model to run. Required, exactly once. It must be a chat model in the Copilot catalog, by its Copilot id (`claude-opus-4.7`) or the dash-date form Maximal's Anthropic model list shows (`claude-opus-4-7-20260301`). Another Modelfile's name isn't allowed, and neither is a file path. |
+| `PARAMETER reasoning_effort <level>` | Optional, at most once. The level is `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. This parameter is Maximal's: Ollama sets thinking per request, not in a Modelfile. |
+| `PARAMETER num_ctx <tokens>` | Optional, at most once. The context window, as in Ollama: a whole number of tokens, or a number followed by `k` (thousand) or `m` (million), such as `200k` or `1m`. |
 
 Anything else is an error that names it. For `SYSTEM`, `MESSAGE`, `TEMPLATE`,
 `ADAPTER`, `LICENSE` and `REQUIRES` the message is `<INSTRUCTION> isn't
 supported yet`; for another parameter, `PARAMETER <name> isn't supported yet`;
 for any other word, `<WORD> isn't a Modelfile instruction`. Nothing is ignored
-silently.
+silently. Only the first error in a file is reported.
 
 ```
 # fast-review.Modelfile
 FROM gpt-5.4
 PARAMETER reasoning_effort low
 ```
+
+```
+# opus-1m.Modelfile
+FROM claude-opus-4.7
+PARAMETER reasoning_effort max
+PARAMETER num_ctx 1m
+```
+
+A file written for Ollama won't load as it is. Its `FROM` names an Ollama
+model, and most of them use `TEMPLATE`, `SYSTEM` or sampling parameters. A
+file exported by `ollama show --modelfile` starts with a `FROM` that is the
+path of a weights file, and Maximal names that line:
+`FROM "<path>" is a file path; FROM names a Copilot model id`.
 
 ## How a request is served
 
@@ -84,26 +98,62 @@ it is sent depends on how the request reaches Copilot:
 - `/v1/messages` to a model served only through chat completions: no effort is
   sent, so the Modelfile's is dropped.
 
+When the model lists no levels, `max` goes as it is to `/v1/messages` and
+`/responses`, which take it, and as `xhigh` to `/chat/completions`, whose
+levels stop there.
+
+## Context window
+
+`num_ctx` asks for a context window of at least that many tokens. Maximal
+takes the window from Copilot's catalog (the model's context window, else its
+prompt limit) and serves the request with:
+
+- the `FROM` model, when its window is large enough;
+- otherwise the smallest long-context variant of it in the catalog that is
+  large enough (`<FROM>-1m`, `<FROM>-1m-internal`, which the model lists
+  hide).
+
+When a window it needs isn't in the catalog, Maximal fetches Copilot's model
+list again (at most once a minute). If a Claude model's window is still
+missing and an Anthropic API key is configured, it asks Anthropic's Models
+API (`max_input_tokens`); an id it gets no answer for isn't asked about again
+for ten minutes.
+
+A request Maximal can't serve that way gets a `400` that says why:
+
+- `Modelfile "<name>" (<file name>) asks for a 2,000,000-token context window,
+  but "<from>" has at most 1,000,000 tokens.`
+- `Modelfile "<name>" (<file name>) asks for a 1,000,000-token context window,
+  but neither Copilot nor the model's provider says how large "<from>"'s
+  context window is.`
+
+A smaller `num_ctx` than the model's window is what the model lists show, so a
+client that compacts by the listed window compacts sooner. Maximal doesn't
+trim a request to it.
+
 Copilot variant picking (the `-high`, `-xhigh` and `-1m` ids Maximal otherwise
 chooses from the effort and the 1M-context beta) is skipped for a Modelfile
 name: the file names the model outright.
 
 ## Model lists
 
-`GET /models` lists a Modelfile as a copy of its `FROM` model under the new
-name, in the OpenAI, Anthropic and Codex shapes. A file is listed when its name
-is not a catalog model id and its `FROM` is a chat model in the catalog.
+`GET /models` lists a Modelfile as a copy of the model that serves it (its
+`FROM` model, or the long-context variant `num_ctx` needs) under the new name,
+in the OpenAI, Anthropic and Codex shapes, with `num_ctx`, when set, as its
+context window. A file is listed when its name is not a catalog model id, its
+`FROM` is a chat model in the catalog, and a model can hold its `num_ctx`.
 Listing doesn't check which endpoints the `FROM` model serves: an alias of a
 model that serves only `/chat/completions` is listed, and a `/responses`
 request for it gets a `400`. Codex's list holds only aliases of models Codex
 can drive, so a file whose `FROM` is a variant id is in the OpenAI and
 Anthropic lists but not Codex's. Codex's entry takes the `FROM` model's catalog
-entry and sets its default reasoning level to the Modelfile's effort.
+entry and sets its default reasoning level to the Modelfile's effort and its
+context window to `num_ctx`.
 
 ## When something is wrong
 
 - A file that can't be parsed (bad instruction, missing `FROM`, repeated
-  `FROM`, unknown effort level) is skipped. Maximal logs the file, line and
+  `FROM`, a `FROM` file path, unknown effort level, bad `num_ctx`) is skipped. Maximal logs the file, line and
   message once each time the file is saved, and loads the other files.
 - A file whose `FROM` isn't in the catalog, or isn't a chat model, isn't
   listed. Maximal logs it once each time the file is saved, with the reason:
@@ -111,5 +161,8 @@ entry and sets its default reasoning level to the Modelfile's effort.
   `Modelfile <path>: FROM "<from>" isn't a chat model.` A request for it, or
   for an alias whose `FROM` lacks the route's endpoint, gets a `400`:
   `Modelfile "<name>" (<file name>) targets unavailable model "<from>".`
+- A file whose `num_ctx` no model can hold, or can't be checked, isn't listed.
+  Maximal logs it once each time the file is saved, and a request for it gets
+  the `400` under Context window.
 - A file whose name is a catalog model id is ignored, with one warning per
   name (see above).

@@ -188,6 +188,40 @@ describe("alias in the model lists", () => {
     ).toBe("high")
   })
 
+  test("num_ctx is the window every list shows", async () => {
+    writeModelfile("gpt-small", "FROM gpt-test\nPARAMETER num_ctx 100k\n")
+    for (const headers of [{}, ANTHROPIC]) {
+      const alias = (await list("/v1/models", headers)).find(
+        (m) => m.id === "gpt-small",
+      )
+      expect(alias?.max_input_tokens).toBe(100_000)
+    }
+    const codex = (await list("/v1/models?client_version=0.146.1")).find(
+      (m) => m.slug === "gpt-small",
+    )
+    expect(codex?.context_window).toBe(100_000)
+    expect(codex?.max_context_window).toBe(100_000)
+  })
+
+  test("an alias whose num_ctx no model can hold is in no list, with one warning", async () => {
+    writeModelfile("gpt-huge", "FROM gpt-test\nPARAMETER num_ctx 2m\n")
+    for (const [url, headers] of [
+      ["/v1/models", {}],
+      ["/v1/models", ANTHROPIC],
+      ["/v1/models?client_version=0.146.1", {}],
+    ] as const) {
+      const rows = await list(url, headers)
+      expect(rows.some((m) => (m.id ?? m.slug) === "gpt-huge")).toBe(false)
+    }
+    const warnings = warn.mock.calls.filter((call) =>
+      String(call[0]).includes("gpt-huge.Modelfile"),
+    )
+    expect(warnings).toHaveLength(1)
+    expect(String(warnings[0]?.[0])).toContain(
+      'num_ctx 2000000 is larger than the 272000-token context window FROM "gpt-test" has',
+    )
+  })
+
   test("an alias whose FROM isn't in the catalog is in no list", async () => {
     writeModelfile("ghost", "FROM not-a-model\n")
     for (const [url, headers] of [

@@ -8,6 +8,7 @@ import {
 import { forwardError } from "~/lib/errors/error"
 import { isVariantId } from "~/lib/models/anthropic-id-rewrite"
 import { aliasModels } from "~/lib/models/modelfile-listing"
+import { prepareModelfileContexts } from "~/lib/models/modelfile-prepare"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { cacheModels } from "~/lib/platform/utils"
 import { getPluginGateway } from "~/lib/plugins/gateway"
@@ -43,6 +44,7 @@ modelRoutes.get("/", async (c) => {
     // Modelfile aliases join after the variant filter, so one named like a
     // variant id is judged by the full catalog, as the routes judge it. Codex
     // builds its alias entries from the base list's catalog.
+    await prepareModelfileContexts()
     const files = modelfiles()
     const aliases = aliasModels(state.models?.data ?? [], files)
     const models = [...base, ...aliases]

@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
 import consola from "consola"
 import { Hono } from "hono"
 import fs from "node:fs"
@@ -6,6 +14,7 @@ import path from "node:path"
 
 import { __resetBudgetServiceForTests } from "~/lib/budget/runtime"
 import { getConfig, writeConfig } from "~/lib/config/config"
+import { __setContextLookupForTests } from "~/lib/models/modelfile-context"
 import {
   __setModelfileRegistryForTests,
   createModelfileRegistry,
@@ -72,6 +81,23 @@ function catalogModel(
   }
 }
 
+/** `model` with these context limits instead of the default prompt limit. */
+function withLimits(
+  model: ReturnType<typeof catalogModel>,
+  limits: Record<string, number>,
+): ReturnType<typeof catalogModel> {
+  return {
+    ...model,
+    capabilities: {
+      ...model.capabilities,
+      limits: { max_output_tokens: 1000, ...limits },
+    },
+  } as ReturnType<typeof catalogModel>
+}
+
+const MESSAGES = ["/v1/messages"]
+const OPENAI = ["/responses", "/chat/completions"]
+
 function seedCatalog(): void {
   state.models = {
     object: "list",
@@ -95,6 +121,17 @@ function seedCatalog(): void {
         reasoning_effort: ["none", ...LMH],
       }),
       catalogModel("gpt-flat", ["/responses", "/chat/completions"], {}),
+      catalogModel("gpt-max", OPENAI, {
+        reasoning_effort: [...LMH, "xhigh", "max"],
+      }),
+      withLimits(catalogModel("claude-ctx", MESSAGES, {}), {
+        max_context_window_tokens: 200_000,
+      }),
+      withLimits(catalogModel("claude-ctx-1m", MESSAGES, {}), {
+        max_context_window_tokens: 1_000_000,
+      }),
+      withLimits(catalogModel("claude-blank", MESSAGES, {}), {}),
+      withLimits(catalogModel("gpt-blank", OPENAI, {}), {}),
     ],
   }
 }
@@ -184,6 +221,12 @@ function onlySent(): Sent {
 
 const hello = [{ role: "user", content: "hello" }]
 
+// The providers asked when the catalog leaves a context window blank.
+let refreshCatalog: ReturnType<typeof mock<() => Promise<void>>>
+let anthropicWindow: ReturnType<
+  typeof mock<(id: string) => Promise<number | undefined>>
+>
+
 const readTool = {
   name: "Read",
   description: "Read a file",
@@ -215,6 +258,9 @@ beforeEach(async () => {
     createModelfileRegistry({ dir: modelfileDir, minRescanMs: 0 }),
   )
   sent = []
+  refreshCatalog = mock(() => Promise.resolve())
+  anthropicWindow = mock(() => Promise.resolve(undefined))
+  __setContextLookupForTests({ refreshCatalog, anthropicWindow })
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
     input: string | URL | Request,
     init?: RequestInit,
@@ -222,6 +268,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  __setContextLookupForTests(undefined)
   __setModelfileRegistryForTests(undefined)
   fs.rmSync(modelfileDir, { recursive: true, force: true })
   __resetBudgetServiceForTests()
@@ -545,6 +592,192 @@ describe("a Modelfile whose FROM isn't in the catalog", () => {
           type: "invalid_request_error",
         },
       })
+      expect(sent).toHaveLength(0)
+    },
+  )
+})
+
+describe("reasoning_effort max", () => {
+  test("/v1/messages sends max to a Claude model that lists it", async () => {
+    state.models?.data.push(
+      catalogModel("claude-max", MESSAGES, {
+        adaptive_thinking: true,
+        reasoning_effort: [...LMH, "xhigh", "max"],
+      }),
+    )
+    writeModelfile(
+      "opus-max",
+      "FROM claude-max\nPARAMETER reasoning_effort max\n",
+    )
+
+    const response = await post("/v1/messages", {
+      model: "opus-max",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    expect(onlySent().body.output_config).toEqual({ effort: "max" })
+  })
+
+  test("/v1/messages moves max to the highest level the model lists", async () => {
+    writeModelfile(
+      "opus-max",
+      "FROM claude-opus-5.5\nPARAMETER reasoning_effort max\n",
+    )
+
+    await post("/v1/messages", {
+      model: "opus-max",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    const request = onlySent()
+    expect(request.body.model).toBe("claude-opus-5.5")
+    expect(request.body.output_config).toEqual({ effort: "high" })
+  })
+
+  test("/v1/responses sends max to a model that lists it", async () => {
+    writeModelfile("gpt-top", "FROM gpt-max\nPARAMETER reasoning_effort max\n")
+
+    await post("/v1/responses", {
+      model: "gpt-top",
+      input: "hello",
+      reasoning: { effort: "low" },
+    })
+
+    expect(onlySent().body.reasoning).toEqual({ effort: "max" })
+  })
+
+  test("/v1/chat/completions sends max to a model that lists it", async () => {
+    writeModelfile("gpt-top", "FROM gpt-max\nPARAMETER reasoning_effort max\n")
+
+    await post("/v1/chat/completions", { model: "gpt-top", messages: hello })
+
+    expect(onlySent().body.reasoning_effort).toBe("max")
+  })
+
+  test("/v1/chat/completions sends xhigh for max when the model lists no levels", async () => {
+    writeModelfile(
+      "flat-top",
+      "FROM gpt-flat\nPARAMETER reasoning_effort max\n",
+    )
+
+    await post("/v1/chat/completions", {
+      model: "flat-top",
+      messages: hello,
+      reasoning_effort: "low",
+    })
+
+    expect(onlySent().body.reasoning_effort).toBe("xhigh")
+  })
+})
+
+describe("a Modelfile with num_ctx", () => {
+  test("keeps FROM when its window is large enough", async () => {
+    writeModelfile("ctx-small", "FROM claude-ctx\nPARAMETER num_ctx 200k\n")
+
+    const response = await post("/v1/messages", {
+      model: "ctx-small",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    expect(onlySent().body.model).toBe("claude-ctx")
+  })
+
+  test("moves to the long-context variant when FROM's window is too small", async () => {
+    writeModelfile("ctx-1m", "FROM claude-ctx\nPARAMETER num_ctx 1m\n")
+
+    const response = await post("/v1/messages", {
+      model: "ctx-1m",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    expect(onlySent().body.model).toBe("claude-ctx-1m")
+    expect(refreshCatalog).not.toHaveBeenCalled()
+  })
+
+  test("answers 400 when no model can hold it", async () => {
+    writeModelfile("ctx-2m", "FROM claude-ctx\nPARAMETER num_ctx 2m\n")
+
+    const response = await post("/v1/messages", {
+      model: "ctx-2m",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({
+      error: {
+        message:
+          'Modelfile "ctx-2m" (ctx-2m.Modelfile) asks for a 2,000,000-token context window, but "claude-ctx" has at most 1,000,000 tokens.',
+        type: "invalid_request_error",
+      },
+    })
+    expect(sent).toHaveLength(0)
+  })
+
+  test("asks Copilot's list again, then the provider, when the window is blank", async () => {
+    anthropicWindow.mockImplementation(() => Promise.resolve(1_000_000))
+    writeModelfile("blank-1m", "FROM claude-blank\nPARAMETER num_ctx 1m\n")
+
+    const response = await post("/v1/messages", {
+      model: "blank-1m",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    expect(refreshCatalog).toHaveBeenCalledTimes(1)
+    expect(anthropicWindow).toHaveBeenCalledWith("claude-blank")
+    expect(onlySent().body.model).toBe("claude-blank")
+  })
+
+  test("uses a window the refreshed list now states", async () => {
+    refreshCatalog.mockImplementation(() => {
+      const blank = state.models?.data.find((m) => m.id === "gpt-blank")
+      if (blank) blank.capabilities.limits.max_context_window_tokens = 400_000
+      return Promise.resolve()
+    })
+    writeModelfile("blank-400k", "FROM gpt-blank\nPARAMETER num_ctx 400k\n")
+
+    const response = await post("/v1/responses", {
+      model: "blank-400k",
+      input: "hello",
+    })
+
+    expect(response.status).toBe(200)
+    expect(anthropicWindow).not.toHaveBeenCalled()
+    expect(onlySent().body.model).toBe("gpt-blank")
+  })
+
+  const routes: Array<[string, Record<string, unknown>]> = [
+    ["/v1/messages/count_tokens", { max_tokens: 64, messages: hello }],
+    ["/v1/responses", { input: "hello" }],
+    ["/v1/chat/completions", { messages: hello }],
+  ]
+
+  test.each(routes)(
+    "%s answers 400 with the reason when no source knows the window",
+    async (route, rest) => {
+      writeModelfile("blank-1m", "FROM gpt-blank\nPARAMETER num_ctx 1m\n")
+
+      const response = await post(route, { model: "blank-1m", ...rest })
+
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({
+        error: {
+          message:
+            'Modelfile "blank-1m" (blank-1m.Modelfile) asks for a 1,000,000-token context window, but neither Copilot nor the model\'s provider says how large "gpt-blank"\'s context window is.',
+          type: "invalid_request_error",
+        },
+      })
+      expect(refreshCatalog).toHaveBeenCalledTimes(1)
+      expect(anthropicWindow).toHaveBeenCalledWith("gpt-blank")
       expect(sent).toHaveLength(0)
     },
   )

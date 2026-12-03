@@ -36,7 +36,7 @@ export const RESPONSES_EFFORTS = [
 /** A configured effort as `output_config.effort`, which has no `none` or
  *  `minimal`: those become `low`. */
 export function toMessagesEffort(
-  effort: ModelfileEffort | "max",
+  effort: ModelfileEffort,
 ): (typeof MESSAGES_EFFORTS)[number] {
   return effort === "none" || effort === "minimal" ? "low" : effort
 }
@@ -70,11 +70,6 @@ export function nearestSupportedEffort<T extends string>(
   return nearest ?? wanted
 }
 
-/** The Responses levels a Modelfile can name; `max` isn't one of them. */
-const MODELFILE_LEVELS = RESPONSES_EFFORTS.filter(
-  (level): level is ModelfileEffort => level !== "max",
-)
-
 /**
  * The effort a Modelfile sets for a Responses or chat completions request, as
  * the nearest level the model lists; undefined when it sets none. When the
@@ -94,6 +89,6 @@ export function modelfileResponsesEffort(
   return nearestSupportedEffort(
     modelfile.reasoningEffort,
     supported,
-    MODELFILE_LEVELS,
+    RESPONSES_EFFORTS,
   )
 }

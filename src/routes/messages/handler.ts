@@ -15,6 +15,7 @@ import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases
 import { type AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import { type ModelfileEffort, modelfiles } from "~/lib/models/modelfiles"
 import { findEndpointModel } from "~/lib/models/models"
 import {
@@ -293,6 +294,7 @@ export async function handleCompletion(c: Context) {
   stripUnsupportedTopLevelAnthropicFields(anthropicPayload)
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
+  await prepareModelfileContext(reverseId(anthropicPayload.model))
   const { error: mappingError, modelfileEffort } = applyModelMapping(
     c,
     anthropicPayload,

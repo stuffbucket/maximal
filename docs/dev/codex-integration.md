@@ -103,7 +103,8 @@ own actions instead.
 A Modelfile (see [`modelfiles.md`](../modelfiles.md)) adds an alias to this
 catalog: the entry of its `FROM` model under the Modelfile's name, with
 `default_reasoning_level` set to the Modelfile's effort (the nearest level the
-entry lists). Only a `FROM` model that is itself in this catalog gets an alias;
+entry lists) and `context_window` and `max_context_window` set to its
+`num_ctx` (an `auto_compact_token_limit` above that is dropped). Only a `FROM` model that is itself in this catalog gets an alias;
 a name that is already a slug is skipped.
 
 Re-pin the snapshot when a Codex release changes the catalog shape or prompts:

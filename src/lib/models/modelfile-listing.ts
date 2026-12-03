@@ -4,6 +4,27 @@ import type { Modelfile } from "./modelfiles"
 
 import { resolveModelMapping } from "./model-mapping"
 
+/** `model` with `num_ctx` as its window, when the Modelfile sets one. The
+ *  prompt limit never exceeds the window. */
+function withContextWindow(model: Model, window: number | undefined): Model {
+  if (window === undefined) return model
+  const { limits } = model.capabilities
+  const prompt = limits.max_prompt_tokens
+  return {
+    ...model,
+    capabilities: {
+      ...model.capabilities,
+      limits: {
+        ...limits,
+        max_context_window_tokens: window,
+        ...(prompt === undefined ?
+          {}
+        : { max_prompt_tokens: Math.min(prompt, window) }),
+      },
+    },
+  }
+}
+
 /**
  * The catalog rows Modelfile aliases add to a model list: a copy of the
  * resolved `FROM` model under the alias name. `models` is the full catalog.
@@ -11,7 +32,8 @@ import { resolveModelMapping } from "./model-mapping"
  * the list and the routes agree on a name that shadows a real model (variant
  * ids included), a missing `FROM`, and a `FROM` that isn't a chat model; the
  * last two are warned about once. A route whose endpoint `FROM` lacks still
- * answers 400.
+ * answers 400. The row is the model that serves the alias (a long-context
+ * variant when `num_ctx` needs one), with `num_ctx` as its window.
  */
 export function aliasModels(
   models: ReadonlyArray<Model>,
@@ -27,7 +49,11 @@ export function aliasModels(
       modelfiles: files,
     })
     if (result.status === "resolved" && result.modelfile) {
-      aliases.push({ ...result.model, id: name, name })
+      aliases.push({
+        ...withContextWindow(result.model, result.modelfile.contextWindow),
+        id: name,
+        name,
+      })
     }
   }
   return aliases

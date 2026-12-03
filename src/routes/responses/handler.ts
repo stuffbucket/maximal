@@ -21,6 +21,7 @@ import {
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
 import { modelfiles } from "~/lib/models/modelfiles"
 import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
 import {
@@ -111,6 +112,7 @@ export const handleResponses = async (c: Context) => {
 
   const payload = await c.req.json<ResponsesPayload>()
   payload.model = reverseId(payload.model)
+  await prepareModelfileContext(payload.model)
   const mapping = resolveModelMapping({
     requestedModel: payload.model,
     rules: getConfig().modelMappings ?? [],
