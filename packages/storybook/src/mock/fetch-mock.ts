@@ -66,8 +66,8 @@ export function installMockApi(win: Window & typeof globalThis, params: MockApiP
   }) as typeof fetch;
 
   // The real client opens one EventSource on /settings/api/events and listens
-  // for `auth.changed`, `plugins.changed` and `budget.changed`. Emulate exactly that; pass any
-  // other URL through.
+  // for `auth.changed`, `plugins.changed`, `budget.changed` and `modelfiles.changed`. Emulate
+  // exactly that; pass any other URL through.
   class MockEventSource extends EventTarget {
     static readonly CONNECTING = 0;
     static readonly OPEN = 1;
@@ -99,6 +99,9 @@ export function installMockApi(win: Window & typeof globalThis, params: MockApiP
           ),
           backend.onBudgetChange((status) =>
             this.dispatchEvent(new MessageEvent("budget.changed", { data: JSON.stringify(status) })),
+          ),
+          backend.onModelfilesChange((list) =>
+            this.dispatchEvent(new MessageEvent("modelfiles.changed", { data: JSON.stringify(list) })),
           ),
         ];
       }, 0);

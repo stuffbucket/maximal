@@ -21,6 +21,10 @@ import {
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { applyModelfileToResponses } from "~/lib/models/modelfile-apply"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
+import { modelfiles, noteClientSession } from "~/lib/models/modelfiles"
+import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
 import {
   createHandlerLogger,
   debugJson,
@@ -109,11 +113,16 @@ export const handleResponses = async (c: Context) => {
 
   const payload = await c.req.json<ResponsesPayload>()
   payload.model = reverseId(payload.model)
+  // Codex's prompt_cache_key is its conversation; a new one picks up
+  // Modelfile changes first.
+  noteClientSession(payload.prompt_cache_key ?? undefined)
+  await prepareModelfileContext(payload.model)
   const mapping = resolveModelMapping({
     requestedModel: payload.model,
     rules: getConfig().modelMappings ?? [],
     models: state.models?.data ?? [],
     endpoint: RESPONSES_ENDPOINT,
+    modelfiles: modelfiles(),
   })
   if (mapping.status === "invalid-target") {
     return c.json(modelMappingErrorBody(mapping), 400)
@@ -157,6 +166,28 @@ export const handleResponses = async (c: Context) => {
   const selectedModel = state.models?.data.find(
     (model) => model.id === payload.model,
   )
+  // A Modelfile's effort replaces the client's.
+  const modelfileEffort = modelfileResponsesEffort(
+    mapping.status === "resolved" ? mapping.modelfile : undefined,
+    selectedModel,
+    payload.reasoning?.effort,
+  )
+  if (modelfileEffort) {
+    payload.reasoning = { ...payload.reasoning, effort: modelfileEffort }
+  }
+  if (mapping.status === "resolved" && mapping.modelfile && selectedModel) {
+    const refusal = applyModelfileToResponses(
+      payload,
+      mapping.modelfile,
+      selectedModel,
+    )
+    if (refusal) {
+      return c.json(
+        { error: { message: refusal, type: "invalid_request_error" } },
+        400,
+      )
+    }
+  }
   const supportsResponses =
     selectedModel?.supported_endpoints?.includes(RESPONSES_ENDPOINT) ?? false
 

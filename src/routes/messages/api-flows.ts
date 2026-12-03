@@ -5,6 +5,7 @@ import { streamSSE } from "hono/streaming"
 
 import type { BudgetHold, ObservedBudgetTokens } from "~/lib/budget/service"
 import type { CompactType } from "~/lib/models/compact"
+import type { ModelfileEffort } from "~/lib/models/modelfiles"
 import type { SubagentMarker } from "~/lib/runtime-state/subagent"
 import type { Model } from "~/services/copilot/get-models"
 
@@ -81,6 +82,9 @@ export interface FlowBaseOptions {
   sessionId?: string
   compactType?: CompactType
   keepAliveIntervalMs?: number
+  /** The effort of the Modelfile the request named. Native Messages and
+   *  Responses apply it; chat completions has no effort to set. */
+  modelfileEffort?: ModelfileEffort
 }
 
 interface HeldFlowOptions extends FlowBaseOptions {
@@ -285,11 +289,18 @@ export const handleWithResponsesApi = async (
   anthropicPayload: AnthropicMessagesPayload,
   options: ResponsesFlowOptions,
 ) => {
-  const { logger, selectedModel, keepAliveIntervalMs, ...requestOptions } =
-    options
+  const {
+    logger,
+    selectedModel,
+    keepAliveIntervalMs,
+    modelfileEffort,
+    ...requestOptions
+  } = options
 
-  const responsesPayload =
-    translateAnthropicMessagesToResponsesPayload(anthropicPayload)
+  const responsesPayload = translateAnthropicMessagesToResponsesPayload(
+    anthropicPayload,
+    modelfileEffort,
+  )
   const recordUsage = createBudgetUsagePreparer({
     endpoint: "responses",
     fallbackSessionId: requestOptions.sessionId,
@@ -493,7 +504,11 @@ export const handleWithMessagesApi = async (
     compactType,
   } = options
 
-  prepareMessagesApiPayload(anthropicPayload, selectedModel)
+  prepareMessagesApiPayload(
+    anthropicPayload,
+    selectedModel,
+    options.modelfileEffort,
+  )
   const recordUsage = createBudgetUsagePreparer({
     endpoint: "messages",
     fallbackSessionId: sessionId,

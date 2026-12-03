@@ -72,7 +72,7 @@ export function isVariantId(copilotId: string): boolean {
 }
 
 export interface VariantOpts {
-  effort?: "low" | "medium" | "high" | "xhigh" | "max"
+  effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   longContext?: boolean
 }
 
@@ -90,7 +90,11 @@ export function pickCopilotVariantId(
   if (!FORWARD_RE.test(baseId)) return baseId
 
   const candidates: Array<string> = []
-  if (opts.effort && opts.effort !== "low" && opts.effort !== "medium") {
+  if (
+    opts.effort === "high"
+    || opts.effort === "xhigh"
+    || opts.effort === "max"
+  ) {
     candidates.push(`${baseId}-${opts.effort}`)
   }
   if (opts.longContext) {

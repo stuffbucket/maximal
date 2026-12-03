@@ -23,6 +23,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "~/lib/models/anthropic-types"
+import type { ModelfileEffort } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 import type { CopilotCallOptions } from "~/services/copilot/upstream-request"
 
@@ -93,6 +94,9 @@ export interface TurnUpstream {
   /** The client's `anthropic-beta`; only the `messages` transport sends it
    *  (filtered by `createMessages`, as on the ordinary Messages flow). */
   anthropicBetaHeader?: string
+  /** The effort of the Modelfile the request named; the `responses`
+   *  transport sets it on every turn. */
+  modelfileEffort?: ModelfileEffort
   deps: WebToolsUpstreamDeps
 }
 
@@ -101,6 +105,7 @@ export function buildTurnUpstream(input: {
   transport?: TurnTransport
   options: CopilotCallOptions
   anthropicBetaHeader?: string
+  modelfileEffort?: ModelfileEffort
   deps?: Partial<WebToolsUpstreamDeps>
 }): TurnUpstream {
   const { options } = input
@@ -113,6 +118,7 @@ export function buildTurnUpstream(input: {
       subagentMarker: options.subagentMarker,
     },
     anthropicBetaHeader: input.anthropicBetaHeader,
+    modelfileEffort: input.modelfileEffort,
     deps: { ...defaultUpstreamDeps, ...input.deps },
   }
 }
@@ -139,8 +145,10 @@ export function buildCallOnce(
     }
     case "responses": {
       return async (turnPayload) => {
-        const responsesPayload =
-          translateAnthropicMessagesToResponsesPayload(turnPayload)
+        const responsesPayload = translateAnthropicMessagesToResponsesPayload(
+          turnPayload,
+          upstream.modelfileEffort,
+        )
         responsesPayload.stream = false
         const { vision, initiator } =
           getResponsesRequestOptions(responsesPayload)
@@ -182,14 +190,16 @@ export function buildCallOnce(
  *     echoes back from earlier web-tools replies. Copilot has no server tools
  *     and the search results carry a local stand-in for `encrypted_content`,
  *     so they can't go upstream. The translated transports drop them too.
- *  2. Run the ordinary Messages preprocessing (`prepareMessagesApiPayload`).
+ *  2. Run the ordinary Messages preprocessing (`prepareMessagesApiPayload`),
+ *     which applies a Modelfile's effort.
  */
 export function prepareNativeMessagesPayload(
   payload: AnthropicMessagesPayload,
   selectedModel: Model | undefined,
+  modelfileEffort?: ModelfileEffort,
 ): void {
   stripServerToolHistory(payload)
-  prepareMessagesApiPayload(payload, selectedModel)
+  prepareMessagesApiPayload(payload, selectedModel, modelfileEffort)
 }
 
 const SYNTHESIZED_RESULT_KINDS: ReadonlySet<string> = new Set([

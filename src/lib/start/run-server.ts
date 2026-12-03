@@ -21,6 +21,8 @@ import { refreshAllowanceAtStartup } from "~/lib/budget/runtime"
 import { mergeConfigWithDefaults } from "~/lib/config/config"
 import { figjamRelay } from "~/lib/figjam/relay"
 import { initProxyFromEnv } from "~/lib/http/proxy"
+import { startModelfileEvents } from "~/lib/models/modelfile-api"
+import { currentModelfileStatuses } from "~/lib/models/modelfile-status"
 import { initOpencodeVersion } from "~/lib/platform/opencode"
 import { ensurePaths } from "~/lib/platform/paths"
 import { writePidfile } from "~/lib/platform/replace-running"
@@ -276,6 +278,11 @@ function afterListening(
   // clean exit, present-on-next-boot means an ungraceful one (see the
   // staleSession check above).
   markSessionRunning(port)
+
+  // Report any Modelfile that can't be used, keep watching the folder and
+  // the catalog, and tell the Settings screen about changes.
+  currentModelfileStatuses()
+  startModelfileEvents()
 
   installShutdownHandlers(httpServer, stopPlugins)
 }

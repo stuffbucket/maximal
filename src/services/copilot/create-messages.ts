@@ -11,6 +11,7 @@ import {
   prepareMessageProxyHeaders,
 } from "~/lib/config/api-config"
 import { sendRequest } from "~/lib/http/send-request"
+import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
 import { state } from "~/lib/runtime-state/state"
 
@@ -243,7 +244,7 @@ export const createMessages = async (
 
   consola.log(`<-- model: ${requestPayload.model}`)
 
-  const response = await sendWithContextFallback({
+  const first = await sendWithContextFallback({
     baseUrl,
     headers,
     payload,
@@ -251,6 +252,16 @@ export const createMessages = async (
     capabilityScope,
     omitContextManagement,
   })
+  const response = await retryWithoutRefusedSampling(
+    first,
+    requestPayload,
+    (body) =>
+      sendRequest(`${baseUrl}/v1/messages`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      }),
+  )
 
   return finishUpstreamResponse<AnthropicResponse>(response, {
     stream: Boolean(requestPayload.stream),

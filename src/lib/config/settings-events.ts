@@ -22,6 +22,7 @@ import type {
   BudgetStatusResponse,
   PluginsListResponse,
   PresenceStatus,
+  ModelfilesListResponse,
 } from "~/lib/config/settings-types"
 
 import { EventBus } from "~/lib/runtime-state/event-bus"
@@ -39,6 +40,9 @@ export interface SettingsEventMap {
    *  to unknown and back); identical to GET /settings/api/presence. Not
    *  sent for idle time alone. */
   "presence.changed": PresenceStatus
+  /** A Modelfile was added, changed, moved or removed, or its status
+   *  changed; identical to GET /settings/api/modelfiles. */
+  "modelfiles.changed": ModelfilesListResponse
 }
 
 export const settingsEventBus = new EventBus<SettingsEventMap>()

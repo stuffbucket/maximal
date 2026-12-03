@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
 import consola from "consola"
 import { Hono } from "hono"
 
@@ -53,6 +61,11 @@ const policy = {
 }
 
 beforeEach(() => {
+  // Upstream calls log the model and a failed stream logs its error; keep the
+  // output quiet. The preload restores the spies.
+  const silent = Object.assign(() => {}, { raw: () => {} })
+  spyOn(consola, "log").mockImplementation(silent)
+  spyOn(consola, "error").mockImplementation(silent)
   state.copilotToken = "test-token"
   state.vsCodeVersion = "1.0.0"
   state.accountType = "individual"
@@ -226,4 +239,81 @@ test("emits an Anthropic stream error when the web-tools upstream fails", async 
   expect(response.status).toBe(200)
   expect(body).toContain("event: error")
   expect(body).toContain("upstream stream unavailable")
+})
+
+/** Answers every upstream call with `reply()`; the Responses payloads sent. */
+function captureResponses(reply: () => Response): Array<ResponsesPayload> {
+  const sent: Array<ResponsesPayload> = []
+  globalThis.fetch = mock((_input: unknown, init?: RequestInit) => {
+    if (typeof init?.body !== "string") throw new Error("missing body")
+    sent.push(JSON.parse(init.body) as ResponsesPayload)
+    return Promise.resolve(reply())
+  }) as unknown as typeof fetch
+  return sent
+}
+
+describe("a Modelfile's effort over the Responses transport", () => {
+  async function post(stream: boolean): Promise<Response> {
+    const app = new Hono()
+    app.post("/", (c) =>
+      handleWithWebToolsAgent({
+        c,
+        payload: { ...payload(), stream, output_config: { effort: "high" } },
+        options: {
+          logger: consola.create({ level: 0 }),
+          requestId: "req-modelfile",
+          sessionId: "session-modelfile",
+          modelfileEffort: "none",
+        },
+        policy,
+        selectedModel: responsesModel,
+        executor: new FakeExecutor(),
+      }),
+    )
+    return await app.request("/", { method: "POST" })
+  }
+
+  const completed = {
+    id: "resp_mf",
+    object: "response",
+    created_at: 0,
+    model: responsesModel.id,
+    output: [],
+    output_text: "ok",
+    status: "completed",
+    usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+    error: null,
+    incomplete_details: null,
+    instructions: null,
+    metadata: null,
+    parallel_tool_calls: true,
+    temperature: 1,
+    tool_choice: "auto",
+    tools: [],
+    top_p: null,
+  }
+
+  test("non-streaming: replaces the client's effort", async () => {
+    const sent = captureResponses(() => Response.json(completed))
+
+    const response = await post(false)
+    await response.text()
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0].reasoning?.effort).toBe("none")
+  })
+
+  test("streaming: replaces the client's effort", async () => {
+    const sse = `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", sequence_number: 0, response: completed })}\n\n`
+    const sent = captureResponses(
+      () =>
+        new Response(sse, { headers: { "content-type": "text/event-stream" } }),
+    )
+
+    const response = await post(true)
+    await response.text()
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0].reasoning?.effort).toBe("none")
+  })
 })

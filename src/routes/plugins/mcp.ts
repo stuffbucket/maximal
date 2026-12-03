@@ -45,6 +45,7 @@ import { Hono } from "hono"
 
 import type { GenerationAffinityDiagnostics } from "~/lib/plugins/generation-affinity"
 
+import { MAXIMAL_MCP_ID } from "~/lib/api-reference/maximal-api"
 import { hasForeignOrigin } from "~/lib/auth/origin"
 import {
   createAuthMiddleware,
@@ -194,8 +195,9 @@ export function createPluginMcpRoutes(
       return sessions.serve(session, c.req.raw)
     }
 
-    if (!gateway) return mcpError(c, "MCP_ENDPOINT_NOT_FOUND")
-    if (pluginId !== undefined) {
+    const own = pluginId === MAXIMAL_MCP_ID
+    if (!gateway && !own) return mcpError(c, "MCP_ENDPOINT_NOT_FOUND")
+    if (gateway && pluginId !== undefined && !own) {
       const snapshot = gateway.get(pluginId)
       if (snapshot?.kind !== "connector" || !snapshot.enabled) {
         return mcpError(c, "MCP_ENDPOINT_NOT_FOUND")

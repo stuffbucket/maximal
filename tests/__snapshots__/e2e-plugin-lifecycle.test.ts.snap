@@ -642,6 +642,16 @@ exports[`Work IQ end to end: boot → setup → tools → calls → config → s
         "status": 200,
       },
     ],
+    "claudeMcpServers": {
+      "github": {
+        "type": "http",
+        "url": "https://mcp.example.test/github",
+      },
+      "maximal": {
+        "type": "http",
+        "url": "<maximal>/mcp/maximal",
+      },
+    },
     "plugin": [],
     "sse": [
       {
@@ -815,6 +825,13 @@ exports[`Work IQ end to end: boot → setup → tools → calls → config → s
       "github": {
         "type": "http",
         "url": "https://mcp.example.test/github",
+      },
+      "maximal": {
+        "headers": {
+          "Authorization": "Bearer <claude-code-api-key>",
+        },
+        "type": "http",
+        "url": "<maximal>/mcp/maximal",
       },
       "maximal-workiq": {
         "headers": {
@@ -1116,6 +1133,13 @@ exports[`Work IQ end to end: boot → setup → tools → calls → config → s
         "type": "http",
         "url": "https://mcp.example.test/github",
       },
+      "maximal": {
+        "headers": {
+          "Authorization": "Bearer <claude-code-api-key>",
+        },
+        "type": "http",
+        "url": "<maximal>/mcp/maximal",
+      },
       "workiq": {
         "args": [
           "-y",
@@ -1301,6 +1325,13 @@ exports[`Work IQ end to end: boot → setup → tools → calls → config → s
       "github": {
         "type": "http",
         "url": "https://mcp.example.test/github",
+      },
+      "maximal": {
+        "headers": {
+          "Authorization": "Bearer <claude-code-api-key>",
+        },
+        "type": "http",
+        "url": "<maximal>/mcp/maximal",
       },
       "maximal-workiq": {
         "headers": {
@@ -2312,6 +2343,13 @@ exports[`Work IQ end to end: boot → setup → tools → calls → config → s
       "github": {
         "type": "http",
         "url": "https://mcp.example.test/github",
+      },
+      "maximal": {
+        "headers": {
+          "Authorization": "Bearer <claude-code-api-key>",
+        },
+        "type": "http",
+        "url": "<maximal>/mcp/maximal",
       },
     },
     "configJson": {

@@ -19,7 +19,13 @@
  * bigger model than the task.
  */
 
+import type { Modelfile } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
+
+import {
+  nearestSupportedEffort,
+  RESPONSES_EFFORTS,
+} from "~/lib/models/reasoning-effort"
 
 import pinned from "./data/codex-catalog.json" with { type: "json" }
 
@@ -176,6 +182,52 @@ export function codexModelCatalog(models: Array<Model>): Array<CodexModelInfo> {
       entry.auto_review_model_override = model.id
       return entry
     })
+}
+
+/**
+ * One catalog entry per Modelfile name (file name or `ALIAS`) whose `FROM`
+ * model is in `catalog`: a copy of the FROM entry (so Codex keeps its tuned
+ * prompt) under that slug. An `ALIAS` that is a real slug replaces that
+ * entry and keeps its display name.
+ * The Modelfile's effort, clipped to the levels the model lists, becomes the
+ * default, and its `num_ctx` the context window; the review model stays the
+ * real `FROM` model.
+ */
+export function codexAliasEntries(
+  catalog: ReadonlyArray<CodexModelInfo>,
+  files: ReadonlyMap<string, Modelfile>,
+): Array<CodexModelInfo> {
+  const bySlug = new Map(catalog.map((entry) => [entry.slug, entry]))
+  const aliases: Array<CodexModelInfo> = []
+  for (const [name, modelfile] of files) {
+    const { from, reasoningEffort, contextWindow } = modelfile
+    const base = bySlug.get(from)
+    if (!base) continue
+    const entry = structuredClone(base)
+    entry.slug = name
+    // An ALIAS that is a real slug keeps that model's display name.
+    entry.display_name = bySlug.get(name)?.display_name ?? name
+    const levels = (
+      entry.supported_reasoning_levels as Array<ReasoningLevel>
+    ).map((level) => level.effort)
+    if (reasoningEffort && levels.length > 0) {
+      entry.default_reasoning_level = nearestSupportedEffort(
+        reasoningEffort,
+        levels,
+        RESPONSES_EFFORTS,
+      )
+    }
+    if (contextWindow !== undefined) {
+      entry.context_window = contextWindow
+      entry.max_context_window = contextWindow
+      const compact = entry.auto_compact_token_limit
+      if (typeof compact === "number" && compact > contextWindow) {
+        delete entry.auto_compact_token_limit
+      }
+    }
+    aliases.push(entry)
+  }
+  return aliases
 }
 
 const catalogByModels = new WeakMap<Array<Model>, Array<CodexModelInfo>>()

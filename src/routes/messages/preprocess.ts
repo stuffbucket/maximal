@@ -8,6 +8,7 @@ import type {
   AnthropicToolResultBlock,
   AnthropicUserContentBlock,
 } from "~/lib/models/anthropic-types"
+import type { ModelfileEffort } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 
 import { getReasoningEffortForModel } from "~/lib/config/config"
@@ -22,10 +23,11 @@ import {
   compactTextOnlyGuard,
   type CompactType,
 } from "~/lib/models/compact"
-import { nearestSupportedEffort } from "~/lib/models/reasoning-effort"
-
-/** The effort levels Anthropic's `output_config.effort` takes. */
-const MESSAGES_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
+import {
+  MESSAGES_EFFORTS,
+  nearestSupportedEffort,
+  toMessagesEffort,
+} from "~/lib/models/reasoning-effort"
 
 export const TOOL_REFERENCE_TURN_BOUNDARY = "Tool loaded."
 
@@ -650,9 +652,29 @@ const stripSamplingParams = (
 // intent read and the overwrite live in ONE pass so the ordering contract
 // (read-before-overwrite) can't be split apart by a later edit — the exact
 // class of regression that produced #210.
+// Where adaptive thinking doesn't apply, a Modelfile's effort still replaces an
+// effort the client sent, made valid for the model; with none sent, none is
+// added (the model or request may not take one).
+const replaceClientEffort = (
+  payload: AnthropicMessagesPayload,
+  selectedModel?: Model,
+  modelfileEffort?: ModelfileEffort,
+): void => {
+  if (!modelfileEffort || !payload.output_config?.effort) return
+  payload.output_config = {
+    ...payload.output_config,
+    effort: nearestSupportedEffort(
+      toMessagesEffort(modelfileEffort),
+      selectedModel?.capabilities.supports.reasoning_effort,
+      MESSAGES_EFFORTS,
+    ),
+  }
+}
+
 const applyAdaptiveThinking = (
   payload: AnthropicMessagesPayload,
   selectedModel?: Model,
+  modelfileEffort?: ModelfileEffort,
 ): void => {
   // Capture the client's incoming thinking intent BEFORE we overwrite
   // payload.thinking below.
@@ -675,6 +697,7 @@ const applyAdaptiveThinking = (
     || clientDisabledThinking
 
   if (!selectedModel?.capabilities.supports.adaptive_thinking || disableThink) {
+    replaceClientEffort(payload, selectedModel, modelfileEffort)
     return
   }
 
@@ -691,16 +714,15 @@ const applyAdaptiveThinking = (
   if (payload.model === "claude-opus-4.7") {
     payload.thinking.display = "summarized"
   }
-  // The client's effort wins; the per-model config is the default. Either
-  // way, send the nearest level the model supports.
-  let effort =
-    payload.output_config?.effort ?? getReasoningEffortForModel(payload.model)
-  if (effort === "none" || effort === "minimal") {
-    effort = "low"
-  }
+  // A Modelfile's effort wins, then the client's; the per-model config is the
+  // default. Either way, send the nearest level the model supports.
+  const effort =
+    modelfileEffort
+    ?? payload.output_config?.effort
+    ?? getReasoningEffortForModel(payload.model)
   payload.output_config = {
     effort: nearestSupportedEffort(
-      effort,
+      toMessagesEffort(effort),
       selectedModel.capabilities.supports.reasoning_effort,
       MESSAGES_EFFORTS,
     ),
@@ -709,10 +731,14 @@ const applyAdaptiveThinking = (
 
 // A single named transformation of the outbound Messages-API payload. Passes
 // mutate `payload` in place (matching the existing contract) and read nothing
-// beyond the payload + selected model.
+// beyond the payload, the selected model and a Modelfile's effort.
 type MessagesApiPass = {
   name: string
-  run: (payload: AnthropicMessagesPayload, selectedModel?: Model) => void
+  run: (
+    payload: AnthropicMessagesPayload,
+    selectedModel?: Model,
+    modelfileEffort?: ModelfileEffort,
+  ) => void
 }
 
 // The Messages-API preprocessing pipeline, as an explicit ordered list of
@@ -740,16 +766,19 @@ const MESSAGES_API_PASSES: ReadonlyArray<MessagesApiPass> = [
   },
   {
     name: "applyAdaptiveThinking",
-    run: (payload, selectedModel) =>
-      applyAdaptiveThinking(payload, selectedModel),
+    run: (payload, selectedModel, modelfileEffort) =>
+      applyAdaptiveThinking(payload, selectedModel, modelfileEffort),
   },
 ]
 
+/** `modelfileEffort` is the effort of the Modelfile the request named, if
+ *  any; it applies only where adaptive thinking does. */
 export const prepareMessagesApiPayload = (
   payload: AnthropicMessagesPayload,
   selectedModel?: Model,
+  modelfileEffort?: ModelfileEffort,
 ): void => {
   for (const pass of MESSAGES_API_PASSES) {
-    pass.run(payload, selectedModel)
+    pass.run(payload, selectedModel, modelfileEffort)
   }
 }

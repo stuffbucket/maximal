@@ -15,6 +15,17 @@ import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases
 import { type AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import {
+  applyModelfileToMessages,
+  messagesWire,
+} from "~/lib/models/modelfile-apply"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
+import {
+  type Modelfile,
+  type ModelfileEffort,
+  modelfiles,
+  noteClientSession,
+} from "~/lib/models/modelfiles"
 import { findEndpointModel } from "~/lib/models/models"
 import {
   createHandlerLogger,
@@ -148,25 +159,51 @@ function resolveRequestId(
 }
 
 /**
- * Apply a configured model mapping, then pick the Copilot variant. Returns
- * the 400 to send when a mapping targets a model that isn't available.
+ * Apply a Modelfile or configured model mapping, then pick the Copilot
+ * variant. A Modelfile names its model outright, so it skips variant picking;
+ * its effort is returned for the flows to apply, which leaves the client's
+ * `output_config` as sent. `error` is the 400 to send when a mapping targets a
+ * model that isn't available.
  */
 function applyModelMapping(
   c: Context,
   payload: AnthropicMessagesPayload,
-): Response | null {
+): {
+  error?: Response
+  modelfile?: Modelfile
+  modelfileEffort?: ModelfileEffort
+} {
   const config = getConfig()
   const mapping = resolveAnthropicModelAlias({
     requestedModel: reverseId(payload.model),
     rules: config.modelMappings ?? [],
     config: anthropicMessagesConfig(config),
     models: state.models?.data ?? [],
+    modelfiles: modelfiles(),
   })
   if (mapping.status === "invalid-target") {
-    return c.json(modelMappingErrorBody(mapping), 400)
+    return { error: c.json(modelMappingErrorBody(mapping), 400) }
+  }
+  if (mapping.status === "resolved" && mapping.modelfile) {
+    payload.model = mapping.resolvedModel
+    return {
+      modelfile: mapping.modelfile,
+      modelfileEffort: mapping.modelfile.reasoningEffort,
+    }
   }
   payload.model = resolveCopilotVariant(c, payload, mapping.resolvedModel)
-  return null
+  return {}
+}
+
+/** The transport a request goes upstream on: the loop's when server tools
+ *  drive it, else the one the endpoint selection picks below. */
+function messagesTransport(
+  loop: ServerToolLoop,
+  selectedModel: Model,
+): "messages" | "responses" | "chat" {
+  if (loop.active) return loop.transport
+  if (shouldUseMessagesApi(selectedModel)) return "messages"
+  return shouldUseResponsesApi(selectedModel) ? "responses" : "chat"
 }
 
 /** How a request's server tools take it through the loop. */
@@ -284,7 +321,15 @@ export async function handleCompletion(c: Context) {
   stripUnsupportedTopLevelAnthropicFields(anthropicPayload)
   debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
-  const mappingError = applyModelMapping(c, anthropicPayload)
+  // A new client session (a new conversation, or one after /clear) picks up
+  // Modelfile changes before its first request is resolved.
+  noteClientSession(getRootSessionId(anthropicPayload, c))
+  await prepareModelfileContext(reverseId(anthropicPayload.model))
+  const {
+    error: mappingError,
+    modelfile,
+    modelfileEffort,
+  } = applyModelMapping(c, anthropicPayload)
   if (mappingError) return mappingError
 
   sanitizeIdeTools(anthropicPayload)
@@ -367,6 +412,23 @@ export async function handleCompletion(c: Context) {
     viaWebTools: loop.active && loop.transport !== "messages",
   })
 
+  // The Modelfile's other settings go in after the request has been
+  // classified (session, subagent, compaction), which reads the client's own
+  // system prompt and first message.
+  if (modelfile && selectedModel) {
+    const refusal = applyModelfileToMessages(anthropicPayload, {
+      modelfile,
+      model: selectedModel,
+      wire: messagesWire(messagesTransport(loop, selectedModel)),
+    })
+    if (refusal) {
+      return c.json(
+        { error: { message: refusal, type: "invalid_request_error" } },
+        400,
+      )
+    }
+  }
+
   const budgetRequest = {
     model: anthropicPayload.model,
     maxTokens: anthropicPayload.max_tokens,
@@ -384,7 +446,14 @@ export async function handleCompletion(c: Context) {
     return await handleViaServerToolLoop(loop, {
       c,
       payload: anthropicPayload,
-      options: { subagentMarker, requestId, sessionId, compactType, logger },
+      options: {
+        subagentMarker,
+        requestId,
+        sessionId,
+        compactType,
+        logger,
+        modelfileEffort,
+      },
       webPolicy: webToolPolicy,
       selectedModel,
     })
@@ -401,6 +470,7 @@ export async function handleCompletion(c: Context) {
       sessionId,
       compactType,
       logger,
+      modelfileEffort,
     })
   }
 
@@ -413,9 +483,11 @@ export async function handleCompletion(c: Context) {
       sessionId,
       compactType,
       logger,
+      modelfileEffort,
     })
   }
 
+  // Chat completions carries no effort, so a Modelfile's is dropped here.
   return await handleWithChatCompletions(c, anthropicPayload, {
     hold,
     subagentMarker,

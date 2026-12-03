@@ -36,6 +36,12 @@ import {
 import consola from "consola"
 import { randomUUID } from "node:crypto"
 
+import {
+  MAXIMAL_API_TOOL,
+  MAXIMAL_MCP_ID,
+  maximalApiReference,
+  maximalOwnTools,
+} from "~/lib/api-reference/maximal-api"
 import { getConfig } from "~/lib/config/config"
 import {
   PLUGIN_UNIDENTIFIED_ACCESS_ID,
@@ -246,6 +252,32 @@ function releaseWhenSettled(
   })
 }
 
+/** The result of one of Maximal's own tools on the aggregate endpoint, or
+ *  undefined when the call is for a connector's tool. */
+function maximalToolResult(
+  session: Session,
+  request: CallToolRequest,
+): CallToolResult | undefined {
+  const own = session.pluginId === MAXIMAL_MCP_ID
+  if (session.pluginId !== undefined && !own) return undefined
+  if (request.params.name !== MAXIMAL_API_TOOL.name) {
+    // /mcp/maximal has only Maximal's own tools.
+    return own ?
+        {
+          content: [
+            { type: "text", text: `Unknown tool "${request.params.name}".` },
+          ],
+          isError: true,
+        }
+      : undefined
+  }
+  const section = request.params.arguments?.section
+  const text = maximalApiReference(
+    typeof section === "string" ? section : undefined,
+  )
+  return { content: [{ type: "text", text }] }
+}
+
 /** Progress and elicitation for one `tools/call`, wired to the session. */
 function callContext(
   session: Session,
@@ -422,8 +454,11 @@ export class McpSessions {
     session.server.setRequestHandler("tools/list", () =>
       this.#listTools(session),
     )
-    session.server.setRequestHandler("tools/call", (request, ctx) =>
-      this.#callTool(session, request, ctx),
+    session.server.setRequestHandler(
+      "tools/call",
+      (request, ctx) =>
+        maximalToolResult(session, request)
+        ?? this.#callTool(session, request, ctx),
     )
     this.#opening.add(session)
     try {
@@ -552,6 +587,9 @@ export class McpSessions {
 
   async #listTools(session: Session): Promise<{ tools: Array<Tool> }> {
     if (session.id === undefined) return { tools: [] }
+    if (session.pluginId === MAXIMAL_MCP_ID) {
+      return { tools: maximalOwnTools() }
+    }
     let call: AffinedGenerationCall | undefined
     try {
       call = await this.#affinity.acquire(session.id)
@@ -560,9 +598,15 @@ export class McpSessions {
         session.pluginId === undefined ?
           this.#aggregatePluginIds(generation)
         : [session.pluginId]
-      const listed = pluginIds.flatMap((pluginId) =>
-        this.#listedToolsFor(generation, session, pluginId),
-      )
+      const listed = [
+        // Maximal's own tools come first on the aggregate endpoint.
+        ...(session.pluginId === undefined ?
+          (maximalOwnTools() as Array<Tool>)
+        : []),
+        ...pluginIds.flatMap((pluginId) =>
+          this.#listedToolsFor(generation, session, pluginId),
+        ),
+      ]
       session.promptedTools = new Set(
         listed
           .filter((tool) => tool._meta?.[REQUIRES_USER_INTERACTION] === true)
