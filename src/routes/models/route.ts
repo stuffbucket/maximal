@@ -24,6 +24,7 @@ import { state } from "~/lib/runtime-state/state"
 import { withoutUnservedModels } from "./served-models"
 import {
   anthropicModelList,
+  type ListedModel,
   openAiModelList,
   prefersAnthropicModels,
 } from "./wire-models"
@@ -90,11 +91,14 @@ modelRoutes.get("/", async (c) => {
     // A real model an ALIAS claims is replaced by the alias's row, or left
     // out when the alias can't be used: requests for it get a 400.
     const claimed = claimedRealIds(visible, files)
-    const aliasIds = new Set(aliases.map((alias) => alias.id))
+    const aliasIds = new Set(aliases.map((alias) => alias.model.id))
     const base = visible.filter(
       (model) => !aliasIds.has(model.id) && !claimed.has(model.id),
     )
-    const models = [...base, ...aliases]
+    const models: Array<ListedModel> = [
+      ...base.map((model) => ({ model })),
+      ...aliases,
+    ]
 
     // Serve the shape the client's protocol expects. Anthropic clients
     // (Claude Desktop, the anthropic SDK) are detected via the
@@ -108,7 +112,7 @@ modelRoutes.get("/", async (c) => {
       // model that Codex can't drive is still shadowed by that model.
       const listed = new Map(
         [...files].filter(([name]) =>
-          aliases.some((alias) => alias.id === name),
+          aliases.some((alias) => alias.model.id === name),
         ),
       )
       const catalog = codexModelCatalog(visible)

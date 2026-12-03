@@ -115,13 +115,15 @@ function file(name: string, from: string): Modelfile {
 
 describe("aliasModels", () => {
   test("clones the FROM model under the alias name, in map order", () => {
+    const bFile = file("b-alias", "gpt-test")
     const files = new Map([
-      ["b-alias", file("b-alias", "gpt-test")],
+      ["b-alias", bFile],
       ["a-alias", file("a-alias", "claude-opus-5.5")],
     ])
     const out = aliasModels([OPUS, GPT], files)
-    expect(out.map((m) => m.id)).toEqual(["b-alias", "a-alias"])
-    expect(out[0]).toEqual({ ...GPT, id: "b-alias", name: "b-alias" })
+    expect(out.map((row) => row.model.id)).toEqual(["b-alias", "a-alias"])
+    expect(out[0]?.model).toEqual({ ...GPT, id: "b-alias", name: "b-alias" })
+    expect(out[0]?.modelfile).toBe(bFile)
   })
 
   test("skips a missing FROM and a name that is already a model id", () => {
@@ -424,5 +426,118 @@ describe("model lists reread the folder", () => {
     writeModelfile("late", "FROM gpt-test\n")
 
     expect((await list("/v1/models")).some((m) => m.id === "late")).toBe(true)
+  })
+})
+
+function marker(
+  name: string,
+  from: string,
+  aliases: Array<string>,
+): Record<string, unknown> {
+  return { name, from, aliases }
+}
+
+describe("the modelfile marker", () => {
+  const CODEX = "/v1/models?client_version=0.146.1"
+
+  beforeEach(() => {
+    writeModelfile("gpt", "FROM gpt-test\nALIAS gpt-4o\nALIAS gpt-fast\n")
+    writeModelfile("plain", "FROM gpt-test\n")
+    writeModelfile(
+      "opus",
+      "FROM claude-opus-5.5\nPARAMETER num_ctx 100k\nALIAS claude-opus-5.5\n",
+    )
+  })
+
+  test("a file-name row names its file, FROM and aliases", async () => {
+    for (const headers of [{}, ANTHROPIC]) {
+      const rows = await list("/v1/models", headers)
+      expect(rows.find((m) => m.id === "gpt")?.modelfile).toEqual(
+        marker("gpt", "gpt-test", ["gpt-4o", "gpt-fast"]),
+      )
+    }
+  })
+
+  test("a file with no ALIAS has an empty list", async () => {
+    for (const headers of [{}, ANTHROPIC]) {
+      const rows = await list("/v1/models", headers)
+      expect(rows.find((m) => m.id === "plain")?.modelfile).toEqual(
+        marker("plain", "gpt-test", []),
+      )
+    }
+  })
+
+  test("an ALIAS row names the file, not the alias", async () => {
+    for (const headers of [{}, ANTHROPIC]) {
+      const rows = await list("/v1/models", headers)
+      expect(rows.find((m) => m.id === "gpt-4o")?.modelfile).toEqual(
+        marker("gpt", "gpt-test", ["gpt-4o", "gpt-fast"]),
+      )
+    }
+  })
+
+  test("a real-id ALIAS row is marked and keeps its other fields", async () => {
+    for (const headers of [{}, ANTHROPIC]) {
+      const rows = await list("/v1/models", headers)
+      const row = rows.find(
+        (m) =>
+          m.id === "claude-opus-5.5" || m.id === "claude-opus-5-5-20260301",
+      )
+      expect(row).toMatchObject({
+        display_name: "Name of claude-opus-5.5",
+        max_input_tokens: 100_000,
+        max_tokens: 32_000,
+        modelfile: marker("opus", "claude-opus-5.5", ["claude-opus-5.5"]),
+      })
+    }
+  })
+
+  test("a real model's row has no modelfile field", async () => {
+    for (const headers of [{}, ANTHROPIC]) {
+      const rows = await list("/v1/models", headers)
+      const real = rows.find((m) => m.id === "chat-only")
+      expect(real).toBeDefined()
+      expect(real).not.toHaveProperty("modelfile")
+    }
+  })
+
+  test("the OpenAI and Anthropic rows keep exactly their documented fields", async () => {
+    const openai = (await list("/v1/models")).find((m) => m.id === "plain")
+    expect(Object.keys(openai ?? {}).sort()).toEqual(
+      [
+        "created",
+        "display_name",
+        "id",
+        "max_input_tokens",
+        "max_tokens",
+        "modelfile",
+        "object",
+        "owned_by",
+      ].sort(),
+    )
+    const row = (await list("/v1/models", ANTHROPIC)).find(
+      (m) => m.id === "opus",
+    )
+    expect(Object.keys(row ?? {}).sort()).toEqual(
+      [
+        "capabilities",
+        "created_at",
+        "display_name",
+        "id",
+        "max_input_tokens",
+        "max_tokens",
+        "modelfile",
+        "type",
+      ].sort(),
+    )
+  })
+
+  test("Codex's catalog rows are unchanged", async () => {
+    const rows = await list(CODEX)
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(row).not.toHaveProperty("modelfile")
+    const alias = rows.find((m) => m.slug === "gpt")
+    expect(alias).toBeDefined()
+    expect(alias).not.toHaveProperty("modelfile")
   })
 })
