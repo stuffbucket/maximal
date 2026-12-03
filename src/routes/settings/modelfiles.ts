@@ -6,6 +6,8 @@
  * - `PUT /:name` with `{ text?, enabled? }`: `text` creates or overwrites
  *   the file, which must parse (400 naming the line, nothing written);
  *   `enabled` moves it in or out of `models/disabled/` (404 when missing).
+ *   Never replaces another file: 409 for a name that differs from an
+ *   existing one only in case, or a move onto a file already there.
  *   Replies with the file's new entry.
  *
  * Auth-gated by the parent `/settings/api` middleware. Changes are also

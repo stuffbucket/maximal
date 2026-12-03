@@ -197,6 +197,45 @@ describe("PUT /settings/api/modelfiles/:name", () => {
     expect(response.status).toBe(400)
   })
 
+  test("never moves a file onto one already in the other folder", async () => {
+    write("review", "FROM gpt-test\n")
+    write("review", "FROM old\n", disabled)
+
+    const response = await put("review", { enabled: false })
+
+    expect(response.status).toBe(409)
+    expect(fs.readFileSync(path.join(folder, "review.Modelfile"), "utf8")).toBe(
+      "FROM gpt-test\n",
+    )
+    expect(
+      fs.readFileSync(path.join(disabled, "review.Modelfile"), "utf8"),
+    ).toBe("FROM old\n")
+  })
+
+  test("refuses a name that differs from an existing file only in case, writing nothing", async () => {
+    write("foo", "FROM gpt-test\n")
+
+    const response = await put("Foo", { text: "FROM other\n" })
+
+    expect(response.status).toBe(409)
+    expect(
+      ((await response.json()) as { error: { message: string } }).error.message,
+    ).toContain('Use "foo"')
+    expect(fs.readFileSync(path.join(folder, "foo.Modelfile"), "utf8")).toBe(
+      "FROM gpt-test\n",
+    )
+  })
+
+  test("refuses to enable a file when another differs from it only in case", async () => {
+    write("Review", "FROM gpt-test\n")
+    write("review", "FROM old\n", disabled)
+
+    const response = await put("review", { enabled: true })
+
+    expect(response.status).toBe(409)
+    expect(fs.existsSync(path.join(disabled, "review.Modelfile"))).toBe(true)
+  })
+
   test("answers 400 for a body with neither text nor enabled", async () => {
     const response = await put("x", {})
     expect(response.status).toBe(400)
@@ -217,6 +256,40 @@ describe("modelfiles.changed", () => {
     }
     expect(events.length).toBeGreaterThan(0)
     expect(events.at(-1)?.files.map((f) => f.name)).toEqual(["fresh"])
+  })
+})
+
+describe("modelfiles.changed, only on change", () => {
+  test("is published for a change inside models/disabled/", async () => {
+    write("old", "FROM gpt-test\n", disabled)
+    startModelfileEvents()
+    const events: Array<ModelfilesListResponse> = []
+    const stop = settingsEventBus.subscribe("modelfiles.changed", (event) =>
+      events.push(event),
+    )
+    try {
+      await put("old", { text: "FROM gpt-test\nPARAMETER temperature 0.5\n" })
+    } finally {
+      stop()
+    }
+    expect(events).toHaveLength(1)
+    expect(events[0]?.files[0]?.text).toContain("temperature")
+  })
+
+  test("isn't published again when the catalog is replaced with no effect", async () => {
+    startModelfileEvents()
+    const events: Array<ModelfilesListResponse> = []
+    const stop = settingsEventBus.subscribe("modelfiles.changed", (event) =>
+      events.push(event),
+    )
+    try {
+      await put("fresh", { text: "FROM gpt-test\n" })
+      const before = events.length
+      if (state.models) setModels(state.models)
+      expect(events).toHaveLength(before)
+    } finally {
+      stop()
+    }
   })
 })
 

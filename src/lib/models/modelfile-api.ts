@@ -109,30 +109,47 @@ export function listModelfiles(glob = "*"): ModelfilesListResponse {
 
 export type ModelfileUpdateResult =
   | { ok: true; entry: ModelfileEntry }
-  | { ok: false; status: 400 | 404; message: string }
+  | { ok: false; status: 400 | 404 | 409; message: string }
 
 function entryFor(name: string): ModelfileEntry | undefined {
   return listModelfiles(name).files.find((entry) => entry.name === name)
 }
 
-/** Where `name`'s file is now: enabled, disabled, or nowhere. */
-function locate(name: string): { file: string; disabled: boolean } | undefined {
-  const enabled = filesIn(modelfilesFolder()).find((f) => f.name === name)
-  if (enabled) return { file: enabled.file, disabled: false }
-  const disabled = filesIn(disabledFolder()).find((f) => f.name === name)
-  return disabled ? { file: disabled.file, disabled: true } : undefined
+/** Names are compared ignoring case: on a case-insensitive disk (macOS,
+ *  Windows) `Foo.Modelfile` and `foo.Modelfile` are the same file. */
+function sameName(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase()
 }
 
-/**
- * Writes `text` to `name`'s file (creating it when missing, as enabled
- * unless `enabled` is false) after checking that it parses, and/or moves
- * the file in or out of `models/disabled/`. Then rereads the folder, so the
- * returned entry and every route see the change at once.
- */
-export function updateModelfile(
+function fileNamed(
+  dir: string,
   name: string,
+): { name: string; file: string } | undefined {
+  return filesIn(dir).find((f) => sameName(f.name, name))
+}
+
+interface Place {
+  name: string
+  file: string
+  disabled: boolean
+}
+
+/** Where `name`'s file is now (ignoring case): enabled, disabled, or nowhere. */
+function locate(name: string): Place | undefined {
+  const enabled = fileNamed(modelfilesFolder(), name)
+  if (enabled) return { ...enabled, disabled: false }
+  const disabled = fileNamed(disabledFolder(), name)
+  return disabled ? { ...disabled, disabled: true } : undefined
+}
+
+type Refusal = Extract<ModelfileUpdateResult, { ok: false }>
+
+/** Why `name` can't be written or moved as asked, before anything changes. */
+function refusal(
+  name: string,
+  place: Place | undefined,
   update: { text?: string; enabled?: boolean },
-): ModelfileUpdateResult {
+): Refusal | undefined {
   if (modelfileName(`${name}.Modelfile`) !== name) {
     return {
       ok: false,
@@ -140,7 +157,46 @@ export function updateModelfile(
       message: `"${name}" isn't a valid Modelfile name: a letter or digit, then letters, digits, _, . or -, up to 80 characters`,
     }
   }
+  if (place && place.name !== name) {
+    return {
+      ok: false,
+      status: 409,
+      message: `A Modelfile named "${place.name}" already exists, and names that differ only in case can't both exist. Use "${place.name}".`,
+    }
+  }
+  if (update.enabled === undefined) return undefined
+  if (!place && update.text === undefined) {
+    return { ok: false, status: 404, message: `No Modelfile named "${name}".` }
+  }
+  if (place && place.disabled === update.enabled) {
+    const dir = update.enabled ? modelfilesFolder() : disabledFolder()
+    const there = fileNamed(dir, name)
+    if (there) {
+      return {
+        ok: false,
+        status: 409,
+        message: `"${name}" can't be ${update.enabled ? "enabled" : "disabled"}: ${there.file} is already there. Rename or remove one of them.`,
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Writes `text` to `name`'s file (creating it when missing, as enabled
+ * unless `enabled` is false) after checking that it parses, and/or moves
+ * the file in or out of `models/disabled/`. Never replaces another file:
+ * a name that differs only in case, or a move onto a file already in the
+ * other folder, is refused before anything changes. Then rereads the
+ * folder, so the returned entry and every route see the change at once.
+ */
+export function updateModelfile(
+  name: string,
+  update: { text?: string; enabled?: boolean },
+): ModelfileUpdateResult {
   let place = locate(name)
+  const refused = refusal(name, place, update)
+  if (refused) return refused
   if (update.text !== undefined) {
     const target =
       place?.file
@@ -160,26 +216,24 @@ export function updateModelfile(
     fs.mkdirSync(path.dirname(target), { recursive: true })
     fs.writeFileSync(target, update.text)
     place = {
+      name,
       file: target,
       disabled: path.dirname(target) === disabledFolder(),
     }
   }
-  if (update.enabled !== undefined) {
-    if (!place) {
-      return {
-        ok: false,
-        status: 404,
-        message: `No Modelfile named "${name}".`,
-      }
-    }
-    if (place.disabled === update.enabled) {
-      const dir = update.enabled ? modelfilesFolder() : disabledFolder()
-      const target = path.join(dir, path.basename(place.file))
-      fs.mkdirSync(dir, { recursive: true })
-      fs.renameSync(place.file, target)
-    }
+  if (
+    place
+    && update.enabled !== undefined
+    && place.disabled === update.enabled
+  ) {
+    const dir = update.enabled ? modelfilesFolder() : disabledFolder()
+    fs.mkdirSync(dir, { recursive: true })
+    fs.renameSync(place.file, path.join(dir, path.basename(place.file)))
   }
   refreshModelfiles()
+  // A change inside models/disabled/ doesn't change the loaded set, so the
+  // registry's subscribers don't hear of it; publish here as well.
+  publish()
   const entry = entryFor(name)
   return entry ?
       { ok: true, entry }
@@ -187,9 +241,20 @@ export function updateModelfile(
 }
 
 let unsubscribe: Array<() => void> | undefined
+let lastPublished: string | undefined
 
+/** Sends the folder's current state, unless nobody listens or it is what
+ *  was sent last (a catalog refresh that changed nothing, or a PUT the
+ *  folder watch reports again). */
 function publish(): void {
-  settingsEventBus.publish("modelfiles.changed", listModelfiles())
+  if (!unsubscribe || !settingsEventBus.hasSubscribers("modelfiles.changed")) {
+    return
+  }
+  const list = listModelfiles()
+  const json = JSON.stringify(list)
+  if (json === lastPublished) return
+  lastPublished = json
+  settingsEventBus.publish("modelfiles.changed", list)
 }
 
 /**
@@ -209,4 +274,5 @@ export function startModelfileEvents(): void {
 export function __stopModelfileEventsForTests(): void {
   for (const stop of unsubscribe ?? []) stop()
   unsubscribe = undefined
+  lastPublished = undefined
 }

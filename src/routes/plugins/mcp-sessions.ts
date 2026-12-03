@@ -272,9 +272,10 @@ function maximalToolResult(
       : undefined
   }
   const section = request.params.arguments?.section
-  return textResult(
-    maximalApiReference(typeof section === "string" ? section : undefined),
+  const text = maximalApiReference(
+    typeof section === "string" ? section : undefined,
   )
+  return { content: [{ type: "text", text }] }
 }
 
 /** Progress and elicitation for one `tools/call`, wired to the session. */

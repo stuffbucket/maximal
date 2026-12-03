@@ -351,6 +351,8 @@ describe("/mcp: aggregate connector server", () => {
       name: "maximal_api",
       arguments: {},
     })
+    // A description is a successful call, not a failed one.
+    expect(overview.isError).toBeFalsy()
     const listed = JSON.parse(
       (overview.content as Array<{ text: string }>)[0]?.text ?? "{}",
     ) as { sections: Array<{ name: string }>; baseUrl: string }
@@ -386,6 +388,12 @@ describe("/mcp: aggregate connector server", () => {
     ])
     const other = await client.callTool({ name: "demo__echo", arguments: {} })
     expect(other.isError).toBe(true)
+
+    const own = await client.callTool({ name: "maximal_api", arguments: {} })
+    expect(own.isError).toBeFalsy()
+    expect((own.content as Array<{ text: string }>)[0]?.text ?? "").toContain(
+      '"modelfiles"',
+    )
   })
 
   test("isn't listed on a single connector's endpoint", async () => {

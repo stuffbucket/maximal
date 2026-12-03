@@ -310,11 +310,17 @@ Settings API (the same API the Settings screen uses):
   the line and nothing is written. With `{ "enabled": false }` it moves the
   file into `models/disabled/`, and `true` moves it back (`404` when there is
   no such file). Both can be sent together. The reply is the file's new
-  entry.
+  entry. Names are compared ignoring case, and a PUT never replaces another
+  file: a name that differs from an existing one only in case, or a move
+  onto a file of the same name already in the other folder, gets a `409`
+  and nothing changes.
 
 Both take the same API key as the rest of the Settings API when Maximal
-enforces keys. Every change, from the API or the folder, is also sent as a
-`modelfiles.changed` event on `/settings/api/events`.
+enforces keys. Every change made through the API, every file added, changed
+or removed in `models/` itself, and every change to a file's status (for
+example when the model catalog changes) is also sent as a
+`modelfiles.changed` event on `/settings/api/events`. Files edited by hand
+inside `models/disabled/` aren't watched; they show up in the next list.
 
 An agent connected to Maximal's `maximal` MCP server (registered for Claude
 Code and Claude Desktop while their integration is on) can call the

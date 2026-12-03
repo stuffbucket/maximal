@@ -5,9 +5,12 @@ import os from "node:os"
 import path from "node:path"
 
 import {
+  __setModelfileRegistryForTests,
   createModelfileRegistry,
   type ModelfileFile,
+  modelfiles,
   modelfileSet,
+  noteClientSession,
 } from "~/lib/models/modelfiles"
 
 let dir: string
@@ -260,5 +263,33 @@ describe("modelfileSet with ALIAS", () => {
       reason: "clash",
       clash: { name: "b", files: ["/m/a.Modelfile", "/m/b.Modelfile"] },
     })
+  })
+})
+
+describe("noteClientSession", () => {
+  afterEach(() => {
+    __setModelfileRegistryForTests(undefined)
+  })
+
+  test("a new client session rereads the folder; a known one doesn't", () => {
+    let now = 0
+    __setModelfileRegistryForTests(
+      createModelfileRegistry({ dir, minRescanMs: 60_000, now: () => now }),
+    )
+    expect(modelfiles().size).toBe(0)
+
+    write("first.Modelfile", "FROM gpt-test\n")
+    now += 1
+    expect(modelfiles().has("first")).toBe(false)
+    noteClientSession(`a-${dir}`)
+    expect(modelfiles().has("first")).toBe(true)
+
+    write("second.Modelfile", "FROM gpt-test\n")
+    noteClientSession(`a-${dir}`)
+    expect(modelfiles().has("second")).toBe(false)
+    noteClientSession(undefined)
+    expect(modelfiles().has("second")).toBe(false)
+    noteClientSession(`b-${dir}`)
+    expect(modelfiles().has("second")).toBe(true)
   })
 })

@@ -59,6 +59,8 @@ const SECTIONS: ReadonlyArray<Section> = [
           "400":
             "The text doesn't parse (the message names the line; nothing is written), the name isn't valid, or the body sets neither field.",
           "404": "enabled was sent for a file that doesn't exist.",
+          "409":
+            "Another file already has this name ignoring case, or moving the file would replace a file of the same name in the other folder. Nothing was changed.",
         },
       },
     ],
