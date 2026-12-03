@@ -50,6 +50,9 @@ import type {
   ClaudeAutoModelsUpdateRequest,
   ClaudeCodeInstallStatus,
   DiagnosticsResponse,
+  ModelfileEntry,
+  ModelfilesListResponse,
+  ModelfileUpdateRequest,
   ModelsListResponse,
   PluginActionResponse,
   PluginDetailView,
@@ -332,6 +335,17 @@ type Endpoint =
       body: ClaudeAutoModelsUpdateRequest;
     }
   | {
+      kind: "modelfiles-list";
+      method: "GET";
+      path: "/settings/api/modelfiles";
+    }
+  | {
+      kind: "modelfiles-update";
+      method: "PUT";
+      path: `/settings/api/modelfiles/${string}`;
+      body: ModelfileUpdateRequest;
+    }
+  | {
       kind: "app-toggle";
       method: "POST";
       path: `/settings/api/apps/${AppId}/toggle`;
@@ -489,6 +503,8 @@ interface ResponseFor {
   "models-list": ModelsListResponse;
   "models-refresh": ModelsListResponse;
   "models-auto-update": ModelsListResponse;
+  "modelfiles-list": ModelfilesListResponse;
+  "modelfiles-update": ModelfileEntry;
   "budget-status": BudgetStatusResponse;
   "budget-settings": BudgetStatusResponse;
   "budget-limit-put": BudgetStatusResponse;
@@ -752,6 +768,48 @@ export async function subscribeBudgetEvents(handlers: {
     } catch {
       // Malformed frame: drop it; the next event or reconnect resyncs.
     }
+  });
+
+  return { close: () => source.close() };
+}
+
+/**
+ * Subscribe to `modelfiles.changed` on the same stream: a file in the
+ * Modelfile folder was added, changed, moved or removed, or a file's status
+ * changed with the model catalog. The frame carries the whole folder (the
+ * same payload as GET /settings/api/modelfiles), so the listener needs no
+ * refetch. `onOpen` fires on every (re)connect so the caller can resync what
+ * it missed while the stream was down.
+ */
+export async function subscribeModelfileEvents(handlers: {
+  onChanged: (list: ModelfilesListResponse) => void;
+  onOpen?: () => void;
+  onError?: () => void;
+}): Promise<EventSubscription> {
+  const deliver = (data: string): void => {
+    try {
+      handlers.onChanged(JSON.parse(data) as ModelfilesListResponse);
+    } catch {
+      // Malformed frame: drop it; the next event or reconnect resyncs.
+    }
+  };
+  if (!isNativeShell()) {
+    return subscribeBrowserEvents({
+      onOpen: handlers.onOpen,
+      onError: handlers.onError,
+      onEvent: (event, data) => {
+        if (event === "modelfiles.changed") deliver(data);
+      },
+    });
+  }
+  const apiKey = await resolveApiKey();
+  const query = apiKey ? `?key=${encodeURIComponent(apiKey)}` : "";
+  const source = new EventSource(`${baseUrl()}/settings/api/events${query}`);
+
+  source.addEventListener("open", () => handlers.onOpen?.());
+  source.addEventListener("error", () => handlers.onError?.());
+  source.addEventListener("modelfiles.changed", (event) => {
+    deliver((event as MessageEvent<string>).data);
   });
 
   return { close: () => source.close() };

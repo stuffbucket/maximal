@@ -17,6 +17,7 @@
 import type { AuthStatus, PluginDetailView } from "../src/lib/config/settings-types"
 
 import { type BudgetMock, createBudgetMock } from "./ui-harness-budget"
+import { type ModelfilesMock, createModelfilesMock } from "./ui-harness-modelfiles"
 import {
   AppToggleRequest,
   ClaudeAutoModelsUpdateRequest,
@@ -54,6 +55,9 @@ export interface MockBackend {
   /** Called whenever a request changes the budget (the SSE `budget.changed`
    *  frame carries the status). Returns an unsubscribe. */
   onBudgetChange: BudgetMock["onChange"]
+  /** Called whenever a request changes the Modelfile folder (the SSE
+   *  `modelfiles.changed` frame carries the list). Returns an unsubscribe. */
+  onModelfilesChange: ModelfilesMock["onChange"]
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -91,6 +95,7 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
     connectors: Array<PluginDetailView>
   }
   const budget = createBudgetMock(fixture.budget)
+  const modelfiles = createModelfilesMock(fixture.modelfiles)
   const pluginListeners = new Set<() => void>()
   const pluginsChanged = (): void => {
     for (const l of pluginListeners) l()
@@ -247,6 +252,10 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
     // --- budget: limits, activity and the on/off + unit switches ---
     const budgetReply = await budget.handle(req)
     if (budgetReply) return budgetReply
+
+    // --- the Modelfile folder: list, and turning a file off or on ---
+    const modelfilesReply = await modelfiles.handle(req)
+    if (modelfilesReply) return modelfilesReply
 
     // --- reads ---
     if (path === "/settings/api/diagnostics") return json(fixture.diagnostics)
@@ -544,5 +553,6 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
       return () => pluginListeners.delete(listener)
     },
     onBudgetChange: budget.onChange,
+    onModelfilesChange: modelfiles.onChange,
   }
 }

@@ -9,6 +9,7 @@ import { ShieldCheckGlyph } from "../budget/glyphs";
 import { rulesHashForModel, rulesNamingModel } from "../budget/modelRules";
 
 import { AutoModelControls } from "./AutoModelControls";
+import { Modelfiles } from "./Modelfiles";
 import { modelTypeLabel } from "./model-type-label";
 import { useModelRules } from "./useModelRules";
 import { useModels } from "./useModels";
@@ -160,6 +161,8 @@ export function Models(): JSX.Element {
           onChange={setAutoModels}
         />
       )}
+
+      <Modelfiles />
 
       <div className="models__toolbar">
         <span className="models__freshness">
