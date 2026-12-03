@@ -15,15 +15,18 @@ import { ANTHROPIC_API_VERSION } from "./anthropic-types"
  */
 const learnedWindows = new Map<string, number>()
 
-/** A model's context window in tokens: Copilot's stated window, else its
- *  prompt limit, else one learned from a provider. */
+/**
+ * The context a model can take, in tokens: the lower of Copilot's stated
+ * context window and its prompt limit (Copilot rejects a longer prompt even
+ * when the window is larger), else one learned from a provider.
+ */
 export function contextWindowOf(model: Model): number | undefined {
-  const { limits } = model.capabilities
-  return (
-    limits.max_context_window_tokens
-    ?? limits.max_prompt_tokens
-    ?? learnedWindows.get(model.id)
-  )
+  const { max_context_window_tokens: window, max_prompt_tokens: prompt } =
+    model.capabilities.limits
+  if (window !== undefined && prompt !== undefined) {
+    return Math.min(window, prompt)
+  }
+  return window ?? prompt ?? learnedWindows.get(model.id)
 }
 
 export type ContextChoice =

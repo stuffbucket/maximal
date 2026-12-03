@@ -105,8 +105,11 @@ levels stop there.
 ## Context window
 
 `num_ctx` asks for a context window of at least that many tokens. Maximal
-takes the window from Copilot's catalog (the model's context window, else its
-prompt limit) and serves the request with:
+takes the window from Copilot's catalog: the lower of the model's context
+window and its prompt limit, since Copilot rejects a longer prompt even when
+the listed window is larger. A model that lists a 1,000,000-token window
+often takes a shorter prompt, so `num_ctx 1m` can be refused where a slightly
+smaller `num_ctx` is served. It serves the request with:
 
 - the `FROM` model, when its window is large enough;
 - otherwise the smallest long-context variant of it in the catalog that is

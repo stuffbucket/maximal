@@ -53,7 +53,26 @@ afterEach(() => {
 })
 
 describe("contextWindowOf", () => {
-  test("prefers the stated window, then the prompt limit", () => {
+  test("takes the lower of the window and the prompt limit", () => {
+    expect(
+      contextWindowOf(
+        model("w", {
+          max_context_window_tokens: 1_000_000,
+          max_prompt_tokens: 936_000,
+        }),
+      ),
+    ).toBe(936_000)
+    expect(
+      contextWindowOf(
+        model("w", {
+          max_context_window_tokens: 200_000,
+          max_prompt_tokens: 400_000,
+        }),
+      ),
+    ).toBe(200_000)
+  })
+
+  test("uses whichever of the window and the prompt limit is stated", () => {
     expect(contextWindowOf(OPUS)).toBe(200_000)
     expect(contextWindowOf(model("p", { max_prompt_tokens: 64_000 }))).toBe(
       64_000,

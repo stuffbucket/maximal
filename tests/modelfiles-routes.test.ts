@@ -819,3 +819,45 @@ describe("a Modelfile with num_ctx", () => {
     },
   )
 })
+
+describe("num_ctx against Copilot's prompt limit", () => {
+  beforeEach(() => {
+    state.models?.data.push(
+      withLimits(catalogModel("claude-big", MESSAGES, {}), {
+        max_context_window_tokens: 1_000_000,
+        max_prompt_tokens: 936_000,
+      }),
+    )
+  })
+
+  test("answers 400 when the prompt limit is below num_ctx, though the window isn't", async () => {
+    writeModelfile("big-1m", "FROM claude-big\nPARAMETER num_ctx 1m\n")
+
+    const response = await post("/v1/messages", {
+      model: "big-1m",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(400)
+    expect(
+      ((await response.json()) as { error: { message: string } }).error.message,
+    ).toBe(
+      'Modelfile "big-1m" (big-1m.Modelfile) asks for a 1,000,000-token context window, but "claude-big" has at most 936,000 tokens.',
+    )
+    expect(sent).toHaveLength(0)
+  })
+
+  test("serves a num_ctx up to the prompt limit", async () => {
+    writeModelfile("big-936k", "FROM claude-big\nPARAMETER num_ctx 936k\n")
+
+    const response = await post("/v1/messages", {
+      model: "big-936k",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    expect(onlySent().body.model).toBe("claude-big")
+  })
+})
