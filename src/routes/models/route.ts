@@ -30,6 +30,10 @@ modelRoutes.get("/", async (c) => {
       await cacheModels()
     }
 
+    // A Modelfile's num_ctx may need a window the catalog leaves blank; find
+    // it (which can refresh the catalog) before reading the catalog below.
+    await prepareModelfileContexts()
+
     // Drop Copilot variant ids (`-high`, `-xhigh`, `-1m`, `-1m-internal`).
     // Anthropic exposes those as request-time parameters, not separate
     // ids; keeping them in the listing makes Claude Desktop's picker
@@ -44,7 +48,6 @@ modelRoutes.get("/", async (c) => {
     // Modelfile aliases join after the variant filter, so one named like a
     // variant id is judged by the full catalog, as the routes judge it. Codex
     // builds its alias entries from the base list's catalog.
-    await prepareModelfileContexts()
     const files = modelfiles()
     const aliases = aliasModels(state.models?.data ?? [], files)
     const models = [...base, ...aliases]

@@ -111,21 +111,29 @@ prompt limit) and serves the request with:
 - the `FROM` model, when its window is large enough;
 - otherwise the smallest long-context variant of it in the catalog that is
   large enough (`<FROM>-1m`, `<FROM>-1m-internal`, which the model lists
-  hide).
+  hide), counting only chat variants that serve the route; on a tie,
+  `-1m-internal`.
 
-When a window it needs isn't in the catalog, Maximal fetches Copilot's model
-list again (at most once a minute). If a Claude model's window is still
-missing and an Anthropic API key is configured, it asks Anthropic's Models
-API (`max_input_tokens`); an id it gets no answer for isn't asked about again
-for ten minutes.
+When a window it needs isn't in the catalog (the `FROM` model's, which is
+always looked for, or a variant's when nothing known is large enough), Maximal
+fetches Copilot's model list again (at most once a minute). If a Claude
+model's window is still missing and an Anthropic API key is configured, it
+asks Anthropic's Models API (`max_input_tokens`), which gives the model's own
+window: Copilot may serve less under that id. An id it gets no answer for
+isn't asked about again for ten minutes. When the `FROM` model's window stays
+unknown but a variant's known window is large enough, the variant serves the
+request.
+
+`/v1/messages/count_tokens` counts against the `FROM` model even when a
+variant serves the requests.
 
 A request Maximal can't serve that way gets a `400` that says why:
 
 - `Modelfile "<name>" (<file name>) asks for a 2,000,000-token context window,
   but "<from>" has at most 1,000,000 tokens.`
 - `Modelfile "<name>" (<file name>) asks for a 1,000,000-token context window,
-  but neither Copilot nor the model's provider says how large "<from>"'s
-  context window is.`
+  but neither Copilot nor the model's provider says how large the context
+  window of "<model id>" is.` (naming each model whose window is missing)
 
 A smaller `num_ctx` than the model's window is what the model lists show, so a
 client that compacts by the listed window compacts sooner. Maximal doesn't

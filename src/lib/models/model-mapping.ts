@@ -91,6 +91,13 @@ function tokens(count: number): string {
   return count.toLocaleString("en-US")
 }
 
+/** `"a"`, `"a" or "b"`, `"a", "b" or "c"`. */
+function quoted(ids: ReadonlyArray<string>): string {
+  const names = ids.map((id) => `"${id}"`)
+  const last = names.pop() ?? ""
+  return names.length > 0 ? `${names.join(", ")} or ${last}` : last
+}
+
 /** Why a Modelfile can't run, for the client's 400. */
 function modelfileErrorMessage(
   result: Extract<ModelMappingResult, { status: "invalid-target" }>,
@@ -102,7 +109,7 @@ function modelfileErrorMessage(
     return `${named} asks for a ${tokens(context.wanted)}-token context window, but "${resolvedModel}" has at most ${tokens(context.largest ?? 0)} tokens.`
   }
   if (context && result.reason === "context-unknown") {
-    return `${named} asks for a ${tokens(context.wanted)}-token context window, but neither Copilot nor the model's provider says how large "${resolvedModel}"'s context window is.`
+    return `${named} asks for a ${tokens(context.wanted)}-token context window, but neither Copilot nor the model's provider says how large the context window of ${quoted(context.unknownIds ?? [resolvedModel])} is.`
   }
   return `${named} targets unavailable model "${resolvedModel}".`
 }
@@ -178,7 +185,7 @@ function unusableReason(
       return `num_ctx ${context?.wanted} is larger than the ${context?.largest}-token context window ${from} has`
     }
     case "context-unknown": {
-      return `num_ctx ${context?.wanted} can't be checked: neither Copilot nor the model's provider says how large ${from}'s context window is`
+      return `num_ctx ${context?.wanted} can't be checked: neither Copilot nor the model's provider says how large the context window of ${quoted(context?.unknownIds ?? [modelfile.from])} is`
     }
     default: {
       return undefined
@@ -223,11 +230,17 @@ function warnUnusableModelfile({
  * The model that serves a Modelfile's `num_ctx`: `model` itself, a
  * long-context variant of it, or the reason neither will do.
  */
-function servingModel(
-  model: Model,
-  modelfile: Modelfile | undefined,
-  models: ReadonlyArray<Model>,
-):
+function servingModel({
+  model,
+  modelfile,
+  models,
+  endpoint,
+}: {
+  model: Model
+  modelfile: Modelfile | undefined
+  models: ReadonlyArray<Model>
+  endpoint: string | null
+}):
   | { model: Model }
   | {
       reason: "context-too-small" | "context-unknown"
@@ -235,7 +248,7 @@ function servingModel(
     } {
   const wanted = modelfile?.contextWindow
   if (wanted === undefined) return { model }
-  const choice = chooseContextModel(model, wanted, models)
+  const choice = chooseContextModel(model, wanted, { models, endpoint })
   switch (choice.status) {
     case "ok": {
       return { model: choice.model }
@@ -314,7 +327,7 @@ export function resolveModelMapping({
       ...attached,
     }
   }
-  const serving = servingModel(model, modelfile, models)
+  const serving = servingModel({ model, modelfile, models, endpoint })
   if ("reason" in serving) {
     if (modelfile) {
       warnUnusableModelfile({

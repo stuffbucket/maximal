@@ -6,6 +6,7 @@ import type { Model } from "~/services/copilot/get-models"
 import {
   __setContextLookupForTests,
   chooseContextModel,
+  contextLookupIds,
   contextWindowOf,
   lookUpContextWindows,
 } from "~/lib/models/modelfile-context"
@@ -44,6 +45,7 @@ const OPUS_HIGH = model("claude-opus-4.7-high", {
   max_context_window_tokens: 2_000_000,
 })
 const BLANK = model("mystery", {})
+const BLANK_1M_OF_OPUS = model("claude-opus-4.7-1m", {})
 const BLANK_1M = model("mystery-1m", {})
 
 afterEach(() => {
@@ -61,42 +63,45 @@ describe("contextWindowOf", () => {
 })
 
 describe("chooseContextModel", () => {
-  const catalog = [OPUS, OPUS_HIGH, OPUS_1M_INTERNAL, OPUS_1M]
+  // The plain variant comes first: the -internal one still wins the tie.
+  const catalog = [OPUS, OPUS_HIGH, OPUS_1M, OPUS_1M_INTERNAL]
 
   test("keeps FROM when its window is large enough", () => {
-    expect(chooseContextModel(OPUS, 200_000, catalog)).toEqual({
+    expect(chooseContextModel(OPUS, 200_000, { models: catalog })).toEqual({
       status: "ok",
       model: OPUS,
     })
-    expect(chooseContextModel(OPUS, 4096, catalog)).toEqual({
+    expect(chooseContextModel(OPUS, 4096, { models: catalog })).toEqual({
       status: "ok",
       model: OPUS,
     })
   })
 
-  test("moves to the first long-context variant large enough", () => {
-    expect(chooseContextModel(OPUS, 1_000_000, catalog)).toEqual({
+  test("moves to a long-context variant large enough, -internal on a tie", () => {
+    expect(chooseContextModel(OPUS, 1_000_000, { models: catalog })).toEqual({
       status: "ok",
       model: OPUS_1M_INTERNAL,
     })
   })
 
   test("ignores effort variants, whatever their window", () => {
-    expect(chooseContextModel(OPUS, 1_500_000, catalog)).toEqual({
+    expect(chooseContextModel(OPUS, 1_500_000, { models: catalog })).toEqual({
       status: "too-small",
       largest: 1_000_000,
     })
   })
 
   test("is too small when no candidate fits and every window is known", () => {
-    expect(chooseContextModel(OPUS, 300_000, [OPUS])).toEqual({
+    expect(chooseContextModel(OPUS, 300_000, { models: [OPUS] })).toEqual({
       status: "too-small",
       largest: 200_000,
     })
   })
 
   test("is unknown when nothing known fits and a window is missing", () => {
-    expect(chooseContextModel(BLANK, 1000, [BLANK, BLANK_1M])).toEqual({
+    expect(
+      chooseContextModel(BLANK, 1000, { models: [BLANK, BLANK_1M] }),
+    ).toEqual({
       status: "unknown",
       unknownIds: ["mystery", "mystery-1m"],
     })
@@ -104,14 +109,75 @@ describe("chooseContextModel", () => {
 
   test("a known window that fits wins over an unknown one", () => {
     const fits = model("mystery-2m", { max_context_window_tokens: 2_000_000 })
-    expect(chooseContextModel(BLANK, 1_000_000, [BLANK, fits])).toEqual({
+    expect(
+      chooseContextModel(BLANK, 1_000_000, { models: [BLANK, fits] }),
+    ).toEqual({
       status: "ok",
       model: fits,
     })
   })
 })
 
+describe("chooseContextModel's candidates", () => {
+  test("skips a variant that isn't a chat model or lacks the endpoint", () => {
+    const embed = {
+      ...OPUS_1M,
+      capabilities: { ...OPUS_1M.capabilities, type: "embeddings" },
+    }
+    const chatOnly = {
+      ...OPUS_1M_INTERNAL,
+      supported_endpoints: ["/chat/completions"],
+    }
+    expect(
+      chooseContextModel(OPUS, 1_000_000, {
+        models: [OPUS, embed, chatOnly],
+        endpoint: "/v1/messages",
+      }),
+    ).toEqual({ status: "too-small", largest: 200_000 })
+  })
+})
+
+describe("contextLookupIds", () => {
+  const BLANK_FROM = model("claude-blank", {})
+  const KNOWN_1M = model("claude-blank-1m", {
+    max_context_window_tokens: 1_000_000,
+  })
+
+  test("asks about FROM when its window is blank, though a variant fits", () => {
+    expect(
+      contextLookupIds(BLANK_FROM, 200_000, [BLANK_FROM, KNOWN_1M]),
+    ).toEqual(["claude-blank"])
+  })
+
+  test("asks about nothing when FROM's window is known", () => {
+    expect(contextLookupIds(OPUS, 1_000_000, [OPUS, OPUS_1M])).toEqual([])
+  })
+
+  test("asks about every blank candidate when nothing known fits", () => {
+    expect(contextLookupIds(OPUS, 1_000_000, [OPUS, BLANK_1M_OF_OPUS])).toEqual(
+      ["claude-opus-4.7-1m"],
+    )
+  })
+})
+
 describe("lookUpContextWindows", () => {
+  test("asks the provider once for an id many requests want at once", async () => {
+    const { promise, resolve } = Promise.withResolvers<number | undefined>()
+    const anthropicWindow = mock(() => promise)
+    __setContextLookupForTests({
+      refreshCatalog: () => Promise.resolve(),
+      anthropicWindow,
+    })
+
+    const first = lookUpContextWindows(() => ["mystery"])
+    const second = lookUpContextWindows(() => ["mystery"])
+    await Bun.sleep(0)
+    resolve(1_000_000)
+    await Promise.all([first, second])
+
+    expect(anthropicWindow).toHaveBeenCalledTimes(1)
+  })
+
   test("does nothing when no window is missing", async () => {
     const refreshCatalog = mock(() => Promise.resolve())
     const anthropicWindow = mock(() => Promise.resolve(1_000_000))

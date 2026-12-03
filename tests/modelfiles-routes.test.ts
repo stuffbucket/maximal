@@ -755,6 +755,43 @@ describe("a Modelfile with num_ctx", () => {
     expect(onlySent().body.model).toBe("gpt-blank")
   })
 
+  test("prefers FROM over a known variant once a provider gives FROM's window", async () => {
+    state.models?.data.push(
+      withLimits(catalogModel("claude-blank-1m", MESSAGES, {}), {
+        max_context_window_tokens: 1_000_000,
+      }),
+    )
+    anthropicWindow.mockImplementation(() => Promise.resolve(300_000))
+    writeModelfile("blank-200k", "FROM claude-blank\nPARAMETER num_ctx 200k\n")
+
+    await post("/v1/messages", {
+      model: "blank-200k",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(anthropicWindow).toHaveBeenCalledWith("claude-blank")
+    expect(onlySent().body.model).toBe("claude-blank")
+  })
+
+  test("count_tokens asks Anthropic about FROM, not the variant num_ctx picked", async () => {
+    process.env.ANTHROPIC_API_KEY = "test-key"
+    writeModelfile("ctx-1m", "FROM claude-ctx\nPARAMETER num_ctx 1m\n")
+
+    const response = await post("/v1/messages/count_tokens", {
+      model: "ctx-1m",
+      max_tokens: 64,
+      messages: hello,
+    })
+
+    expect(response.status).toBe(200)
+    const request = onlySent()
+    expect(request.url).toBe(
+      "https://api.anthropic.com/v1/messages/count_tokens",
+    )
+    expect(request.body.model).toBe("claude-ctx")
+  })
+
   const routes: Array<[string, Record<string, unknown>]> = [
     ["/v1/messages/count_tokens", { max_tokens: 64, messages: hello }],
     ["/v1/responses", { input: "hello" }],
@@ -772,7 +809,7 @@ describe("a Modelfile with num_ctx", () => {
       expect(await response.json()).toEqual({
         error: {
           message:
-            'Modelfile "blank-1m" (blank-1m.Modelfile) asks for a 1,000,000-token context window, but neither Copilot nor the model\'s provider says how large "gpt-blank"\'s context window is.',
+            'Modelfile "blank-1m" (blank-1m.Modelfile) asks for a 1,000,000-token context window, but neither Copilot nor the model\'s provider says how large the context window of "gpt-blank" is.',
           type: "invalid_request_error",
         },
       })

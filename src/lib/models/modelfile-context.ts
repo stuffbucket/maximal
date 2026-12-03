@@ -37,36 +37,67 @@ function escapeRegExp(text: string): string {
   return text.replaceAll(/[\\^$.*+?()[\]{}|]/g, String.raw`\$&`)
 }
 
+function isChat(model: Model): boolean {
+  const type = (model as { capabilities?: { type?: string } }).capabilities
+    ?.type
+  return !type || type === "chat"
+}
+
 /**
- * The models that run `from` with another context window: Copilot's
- * long-context variant ids (`<from>-1m`, `<from>-1m-internal`).
+ * The chat models that run `from` with another context window: Copilot's
+ * long-context variant ids (`<from>-1m`, `<from>-1m-internal`), the
+ * `-internal` one first as variant picking prefers it, and only those that
+ * serve `endpoint` when one is given.
  */
 function contextVariants(
   from: Model,
   models: ReadonlyArray<Model>,
+  endpoint: string | null,
 ): Array<Model> {
   const variant = new RegExp(
     `^${escapeRegExp(from.id)}-\\d+[km](?:-internal)?$`,
     "i",
   )
-  return models.filter((candidate) => variant.test(candidate.id))
+  return models
+    .filter(
+      (candidate) =>
+        variant.test(candidate.id)
+        && isChat(candidate)
+        && (!endpoint || candidate.supported_endpoints?.includes(endpoint)),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.id.endsWith("-internal")) - Number(a.id.endsWith("-internal")),
+    )
+}
+
+/** `from` and its long-context variants, `from` first. */
+function contextCandidates(
+  from: Model,
+  models: ReadonlyArray<Model>,
+  endpoint: string | null,
+): Array<Model> {
+  return [from, ...contextVariants(from, models, endpoint)]
 }
 
 /**
  * The model that serves `from` with a context window of at least `wanted`
  * tokens: `from` itself when it is large enough, otherwise the smallest
- * long-context variant that is.
+ * long-context variant that is (on a tie, the first: `from`, then
+ * `-internal`). Only variants that serve `endpoint` are considered.
  */
 export function chooseContextModel(
   from: Model,
   wanted: number,
-  models: ReadonlyArray<Model>,
+  {
+    models,
+    endpoint = null,
+  }: { models: ReadonlyArray<Model>; endpoint?: string | null },
 ): ContextChoice {
-  const candidates = [from, ...contextVariants(from, models)]
   let best: { model: Model; window: number } | undefined
   let largest = 0
   const unknownIds: Array<string> = []
-  for (const model of candidates) {
+  for (const model of contextCandidates(from, models, endpoint)) {
     const window = contextWindowOf(model)
     if (window === undefined) {
       unknownIds.push(model.id)
@@ -80,6 +111,21 @@ export function chooseContextModel(
   if (best) return { status: "ok", model: best.model }
   if (unknownIds.length > 0) return { status: "unknown", unknownIds }
   return { status: "too-small", largest }
+}
+
+/**
+ * The ids worth asking a provider about before choosing: `from` when its
+ * window is unknown (it is preferred whenever it fits, even if a variant is
+ * known to), and every unknown candidate when nothing known fits.
+ */
+export function contextLookupIds(
+  from: Model,
+  wanted: number,
+  models: ReadonlyArray<Model>,
+): Array<string> {
+  const choice = chooseContextModel(from, wanted, { models })
+  if (choice.status === "unknown") return choice.unknownIds
+  return contextWindowOf(from) === undefined ? [from.id] : []
 }
 
 export interface ContextLookup {
@@ -153,10 +199,10 @@ async function refreshCatalogOnce(): Promise<void> {
   return refreshing
 }
 
-async function askProviders(id: string): Promise<void> {
-  const missed = missedAt.get(id)
+const asking = new Map<string, Promise<void>>()
+
+async function askProvidersNow(id: string): Promise<void> {
   const at = lookup.now()
-  if (missed !== undefined && at - missed < MISS_RETRY_MS) return
   const window = await lookup.anthropicWindow(id)
   if (window === undefined) {
     missedAt.set(id, at)
@@ -164,6 +210,17 @@ async function askProviders(id: string): Promise<void> {
   }
   missedAt.delete(id)
   learnedWindows.set(id, window)
+}
+
+/** Ask once for `id`, however many requests want it at the same time. */
+async function askProviders(id: string): Promise<void> {
+  const pending = asking.get(id)
+  if (pending) return pending
+  const missed = missedAt.get(id)
+  if (missed !== undefined && lookup.now() - missed < MISS_RETRY_MS) return
+  const ask = askProvidersNow(id).finally(() => asking.delete(id))
+  asking.set(id, ask)
+  return ask
 }
 
 /**
@@ -177,7 +234,7 @@ export async function lookUpContextWindows(
 ): Promise<void> {
   if (unknownIds().length === 0) return
   await refreshCatalogOnce()
-  for (const id of unknownIds()) await askProviders(id)
+  await Promise.all(unknownIds().map((id) => askProviders(id)))
 }
 
 /** Test seam: swap the provider lookups and forget everything learned;
@@ -188,6 +245,7 @@ export function __setContextLookupForTests(
   lookup = replacement ? { ...defaultLookup, ...replacement } : defaultLookup
   learnedWindows.clear()
   missedAt.clear()
+  asking.clear()
   lastRefreshAt = undefined
   refreshing = undefined
 }
