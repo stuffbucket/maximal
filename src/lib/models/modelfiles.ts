@@ -181,17 +181,23 @@ function listFiles(dir: string): Array<string> {
   }
 }
 
-/** Reads and parses `file`; null when it vanished or can't be read. */
+/** Reads and parses `file`; null when it vanished or can't be read. The
+ *  mtime and the text come from one open handle, so they describe the same
+ *  file even if it is replaced meanwhile. */
 function loadEntry(file: string, previous?: CacheEntry): CacheEntry | null {
+  let fd: number | undefined
   try {
-    const { mtimeMs } = fs.statSync(file)
+    fd = fs.openSync(file, "r")
+    const { mtimeMs } = fs.fstatSync(fd)
     if (previous?.mtimeMs === mtimeMs) return previous
     return {
       mtimeMs,
-      result: parseModelfile(file, fs.readFileSync(file, "utf8")),
+      result: parseModelfile(file, fs.readFileSync(fd, "utf8")),
     }
   } catch {
     return null
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
   }
 }
 
