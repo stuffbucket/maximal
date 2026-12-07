@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 
 import { t } from "../../../i18n";
 import { isNativeShell } from "../../../proxy/browser-auth";
@@ -8,26 +8,13 @@ import { Button } from "../../components/Button";
 import { Callout } from "../../components/Callout";
 import { EmptyState } from "../../components/EmptyState";
 import { ProblemCallout } from "../../components/ProblemCallout";
-import type { Problem } from "../../problems";
+import { CheckGlyph, ChevronGlyph, NoticeGlyph } from "../connectors/glyphs";
 
-import { modelfileTone } from "./modelfiles-state";
+import { ModelfileDetailsDialog } from "./ModelfileDetail";
+import { modelfileDotClass, modelfileStateLabel, modelfileWarnings } from "./modelfiles-state";
 import { useModelfiles } from "./useModelfiles";
 
 const COPIED_FLASH_MS = 1200;
-
-const STATE_KEY: Record<ModelfileEntry["state"], string> = {
-  active: "modelfiles-state-active",
-  invalid: "modelfiles-state-invalid",
-  conflict: "modelfiles-state-conflict",
-  unavailable: "modelfiles-state-unavailable",
-  disabled: "modelfiles-state-disabled",
-};
-
-const POLICY_KEY: Record<NonNullable<ModelfileEntry["policy"]>, string> = {
-  drop: "modelfiles-policy-drop",
-  warn: "modelfiles-policy-warn",
-  error: "modelfiles-policy-error",
-};
 
 /**
  * Where the files go, and the way to get there: in the app, a button that
@@ -75,91 +62,120 @@ function FolderAction({ folder, inApp }: { folder: string; inApp: boolean }): JS
   );
 }
 
-function ModelfileRow({
-  entry,
-  pending,
-  failure,
-  onToggle,
+/**
+ * The folder as a table, the same as Connectors: name, FROM, status. The name
+ * is the row's button (Tab stop, Enter opens); a click anywhere on the row
+ * opens it too. Status is a tick when it's active, else a tone dot and a word.
+ * An active file whose model can't take some of its settings gets a notice
+ * mark; the detail says which.
+ */
+function ModelfileList({
+  files,
+  onOpen,
+  rowRefs,
 }: {
-  entry: ModelfileEntry;
-  pending: boolean;
-  failure: Problem | undefined;
-  onToggle: () => void;
+  files: ReadonlyArray<ModelfileEntry>;
+  onOpen: (name: string) => void;
+  rowRefs: MutableRefObject<Map<string, HTMLButtonElement>>;
 }): JSX.Element {
-  const turnOn = entry.disabled;
-  const label =
-    pending ? t(turnOn ? "modelfiles-enabling" : "modelfiles-disabling")
-    : t(turnOn ? "modelfiles-enable" : "modelfiles-disable");
-  const warnings = entry.state === "active" ? (entry.warnings ?? []) : [];
-
   return (
-    <li className="modelfile-row" data-state={entry.state} aria-busy={pending || undefined}>
-      <div className="modelfile-row__main">
-        <div className="modelfile-row__head">
-          <span className="modelfile-row__name">{entry.name}</span>
-          <span className="modelfile-row__status">
-            <span className={`modelfile-dot modelfile-dot--${modelfileTone(entry.state)}`} aria-hidden="true" />
-            {t(STATE_KEY[entry.state])}
-          </span>
-        </div>
-        {entry.state !== "active" && entry.reason && (
-          <p className="modelfile-row__reason">{entry.reason}</p>
-        )}
-        {(entry.from !== undefined || entry.policy !== undefined) && (
-          <dl className="modelfile-row__facts">
-            {entry.from !== undefined && (
-              <div>
-                <dt>{t("modelfiles-from")}</dt>
-                <dd>
-                  <code className="mono">{entry.from}</code>
-                </dd>
-              </div>
-            )}
-            {entry.policy !== undefined && (
-              <div>
-                <dt>{t("modelfiles-policy")}</dt>
-                <dd>{t(POLICY_KEY[entry.policy])}</dd>
-              </div>
-            )}
-          </dl>
-        )}
-        {warnings.length > 0 && (
-          <div className="modelfile-row__warnings">
-            <p className="modelfile-row__warnings-title">{t("modelfiles-warnings")}</p>
-            <ul>
-              {warnings.map((warning) => (
-                <li key={warning}>{warning}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {/* The row's own button is the retry, so the banner adds none. */}
-        {failure && <ProblemCallout problem={failure} />}
-      </div>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="modelfile-row__toggle"
-        disabled={pending}
-        aria-label={
-          pending ? undefined : t(turnOn ? "modelfiles-enable-aria" : "modelfiles-disable-aria", { name: entry.name })
-        }
-        onClick={onToggle}
-      >
-        {label}
-      </Button>
-    </li>
+    <table className="table connector-table modelfile-table">
+      <caption className="sr-only">{t("modelfiles-list-caption")}</caption>
+      <thead>
+        <tr>
+          <th scope="col">{t("modelfiles-col-name")}</th>
+          <th scope="col">{t("modelfiles-from")}</th>
+          <th scope="col">{t("connectors-col-status")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {files.map((entry) => {
+          const label = modelfileStateLabel(entry.state);
+          const notice = modelfileWarnings(entry).length > 0 && t("modelfiles-switched-off-mark");
+          return (
+            // The row's button is the keyboard path; the row click is a
+            // larger target for the pointer.
+            // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+            <tr
+              key={entry.file}
+              className="connector-row"
+              data-modelfile={entry.name}
+              data-state={entry.state}
+              onClick={() => onOpen(entry.name)}
+            >
+              <td>
+                <button
+                  type="button"
+                  className="connector-row__open"
+                  aria-haspopup="dialog"
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(entry.name, el);
+                    else rowRefs.current.delete(entry.name);
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onOpen(entry.name);
+                  }}
+                >
+                  <span className="connector-row__name mono">{entry.name}</span>
+                  {notice && (
+                    <span className="connector-notice__mark" role="img" aria-label={notice} title={notice}>
+                      <NoticeGlyph />
+                    </span>
+                  )}
+                </button>
+              </td>
+              <td className="connector-row__type mono">{entry.from ?? ""}</td>
+              <td>
+                <span className="connector-row__status">
+                  {entry.state === "active" ? (
+                    <span className="connector-row__ok" role="img" aria-label={label} title={label}>
+                      <CheckGlyph />
+                    </span>
+                  ) : (
+                    <>
+                      <span className={modelfileDotClass(entry.state)} aria-hidden="true" />
+                      <span>{label}</span>
+                    </>
+                  )}
+                  <span className="connector-row__chevron" aria-hidden="true">
+                    <ChevronGlyph />
+                  </span>
+                </span>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
 /**
  * Settings → Models → Modelfiles: every file in the Modelfile folder with its
- * status (docs/modelfiles.md → Status), and a way to turn each one off or on
- * again. Files are written in an editor; this section only reads and moves
- * them. `inApp` defaults to whether this is the app's own window.
+ * status (docs/modelfiles.md → Status). Opening one shows it in a detail
+ * dialog with its on/off switch. Files are written in an editor; this section
+ * only reads them and moves them in or out of `models/disabled/`. `inApp`
+ * defaults to whether this is the app's own window.
  */
 export function Modelfiles({ inApp = isNativeShell() }: { inApp?: boolean }): JSX.Element {
   const { list, isLoading, problem, pending, failures, reload, setEnabled } = useModelfiles();
+  const [openName, setOpenName] = useState<string | null>(null);
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
+  const open = list?.files.find((entry) => entry.name === openName) ?? null;
+
+  // A change in the folder can remove the file whose dialog is open.
+  useEffect(() => {
+    if (openName === null || isLoading || problem !== null || !list) return;
+    if (list.files.some((entry) => entry.name === openName)) return;
+    setOpenName(null);
+  }, [isLoading, list, openName, problem]);
+
+  const show = (name: string): void => {
+    // Focus the row first, so the native dialog hands focus back to it.
+    rowRefs.current.get(name)?.focus();
+    setOpenName(name);
+  };
 
   return (
     <section className="subsection modelfiles" aria-labelledby="modelfiles-title">
@@ -187,19 +203,17 @@ export function Modelfiles({ inApp = isNativeShell() }: { inApp?: boolean }): JS
       {list && list.files.length > 0 && (
         <>
           <FolderAction folder={list.folder} inApp={inApp} />
-          <ul className="modelfile-list">
-            {list.files.map((entry) => (
-              <ModelfileRow
-                key={entry.file}
-                entry={entry}
-                pending={pending.has(entry.name)}
-                failure={failures.get(entry.name)}
-                onToggle={() => void setEnabled(entry, entry.disabled)}
-              />
-            ))}
-          </ul>
+          <ModelfileList files={list.files} onOpen={show} rowRefs={rowRefs} />
         </>
       )}
+
+      <ModelfileDetailsDialog
+        entry={open}
+        pending={open !== null && pending.has(open.name)}
+        failure={open === null ? undefined : failures.get(open.name)}
+        onToggle={(entry) => void setEnabled(entry, entry.disabled)}
+        onDismiss={() => setOpenName(null)}
+      />
     </section>
   );
 }

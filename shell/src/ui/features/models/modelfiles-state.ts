@@ -21,6 +21,36 @@ export function modelfileTone(state: ModelfileEntry["state"]): ModelfileTone {
   return TONE[state];
 }
 
+/** The status dot, in the Connectors list's classes: off is the bare muted dot. */
+export function modelfileDotClass(state: ModelfileEntry["state"]): string {
+  const tone = modelfileTone(state);
+  return tone === "off" ? "connector-dot" : `connector-dot connector-dot--${tone}`;
+}
+
+const STATE_KEY: Record<ModelfileEntry["state"], string> = {
+  active: "modelfiles-state-active",
+  invalid: "modelfiles-state-invalid",
+  conflict: "modelfiles-state-conflict",
+  unavailable: "modelfiles-state-unavailable",
+  disabled: "modelfiles-state-disabled",
+};
+
+export function modelfileStateLabel(state: ModelfileEntry["state"]): string {
+  return t(STATE_KEY[state]);
+}
+
+export const POLICY_KEY: Record<NonNullable<ModelfileEntry["policy"]>, string> = {
+  drop: "modelfiles-policy-drop",
+  warn: "modelfiles-policy-warn",
+  error: "modelfiles-policy-error",
+};
+
+/** The settings switched off for an active file's model; only an active file
+ *  is applied, so only its warnings say anything. */
+export function modelfileWarnings(entry: ModelfileEntry): ReadonlyArray<string> {
+  return entry.state === "active" ? (entry.warnings ?? []) : [];
+}
+
 /**
  * The folder with `entry` (a PUT's reply) in place of the file it was before
  * the change (`previousFile`): a move in or out of `models/disabled/` changes

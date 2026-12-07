@@ -6,9 +6,10 @@ import { Modelfiles } from "../../../../shell/src/ui/features/models/Modelfiles"
 import type { MockApiParameters } from "../mock/fetch-mock";
 
 /**
- * Settings → Models → Modelfiles against the mock sidecar: every file in the
- * folder with its status, and Enable or Disable on each. `inApp` picks the
- * folder action: Show in Finder in the app, Copy in a browser.
+ * Settings → Models → Modelfiles against the mock sidecar: the folder as a
+ * table like Connectors (name, FROM, status), and each file in the same
+ * detail dialog with its on/off switch. `inApp` picks the folder action:
+ * Show in Finder in the app, Copy in a browser.
  */
 const meta = {
   title: "Settings/Modelfiles",
@@ -21,20 +22,23 @@ type Story = StoryObj<typeof meta>;
 
 const state = (mockApi: MockApiParameters, play?: Story["play"]): Story => ({ parameters: { mockApi }, play });
 const rowOf = async (canvasElement: HTMLElement, name: string): Promise<HTMLElement> => {
-  const label = await within(canvasElement).findByText(name, { selector: ".modelfile-row__name" });
-  const row = label.closest("li");
+  await within(canvasElement).findByRole("button", { name: new RegExp(`^${name}`) });
+  const row = canvasElement.querySelector(`tr[data-modelfile="${name}"]`);
   if (!(row instanceof HTMLElement)) throw new Error(`No row for ${name}`);
   return row;
 };
+/** Opens `name`'s detail dialog (rendered in the top layer, inside the canvas). */
+const openDetail = async (canvasElement: HTMLElement, name: string): Promise<HTMLElement> => {
+  await userEvent.click(within(await rowOf(canvasElement, name)).getByRole("button", { name: new RegExp(`^${name}`) }));
+  return await within(canvasElement).findByRole("dialog", { name });
+};
 const mixed = createModelfilesMock(modelfilesMixedSeed);
 
-/** Active, invalid (with its reason), conflict, unavailable, and one disabled. */
+/** Active, invalid, conflict, unavailable, and one disabled, each with its status. */
 export const Files = state({ scenario: "signed-in" }, async ({ canvasElement }) => {
   for (const entry of mixed.list().files) {
-    const row = await rowOf(canvasElement, entry.name);
-    await expect(row).toHaveAttribute("data-state", entry.state);
+    await expect(await rowOf(canvasElement, entry.name)).toHaveAttribute("data-state", entry.state);
   }
-  await expect(within(await rowOf(canvasElement, "old-experiment")).getByRole("button", { name: "Enable old-experiment" })).toBeVisible();
 });
 
 /** In a browser, which can't open a folder: the path with Copy. */
@@ -43,10 +47,28 @@ export const InBrowser: Story = {
   args: { inApp: false },
 };
 
-/** An active file whose model can't take some of its settings. */
-export const ActiveWithWarnings = state({
-  scenario: "signed-in",
-  overrides: { "/settings/api/modelfiles": { status: 200, body: mixed.list("deep-think") } },
+/** A file opened: its names (ALIAS included), FROM, policy, path and text. */
+export const Detail = state({ scenario: "signed-in" }, async ({ canvasElement }) => {
+  const dialog = within(await openDetail(canvasElement, "fast-review"));
+  await expect(dialog.getByText("fast-review, review, gpt-5.6-luna-review")).toBeVisible();
+  await expect(dialog.getByText("Dropped quietly")).toBeVisible();
+  await expect(dialog.getByRole("checkbox", { name: "On" })).toBeChecked();
+});
+
+/** An active file whose model can't take some of its settings: a mark in the
+ *  list, and the settings listed in the detail. */
+export const ActiveWithWarnings = state({ scenario: "signed-in" }, async ({ canvasElement }) => {
+  const row = await rowOf(canvasElement, "deep-think");
+  await expect(within(row).getByRole("img", { name: "Some settings are switched off for this model" })).toBeVisible();
+  const dialog = within(await openDetail(canvasElement, "deep-think"));
+  await expect(dialog.getByRole("heading", { name: "Settings switched off for this model" })).toBeVisible();
+  await expect(dialog.getByText(/top_k is switched off/)).toBeVisible();
+});
+
+/** A file that isn't served: the detail says why. */
+export const DetailUnavailable = state({ scenario: "signed-in" }, async ({ canvasElement }) => {
+  const dialog = within(await openDetail(canvasElement, "retired-sonnet"));
+  await expect(dialog.getByText(/isn't in the model catalog/)).toBeVisible();
 });
 
 /** First run: the folder is empty; the empty state says where it is and opens it. */
@@ -63,13 +85,13 @@ export const LoadError = state({
   },
 });
 
-/** Disable is under way: the button says so and waits. */
+/** Switching off is under way: the dialog says it's saving. */
 export const TogglePending = state(
   { scenario: "signed-in", overrides: { "/settings/api/modelfiles/fast-review": "hang" } },
   async ({ canvasElement }) => {
-    const row = await rowOf(canvasElement, "fast-review");
-    await userEvent.click(within(row).getByRole("button", { name: "Disable fast-review" }));
-    await expect(await within(row).findByRole("button", { name: "Disabling…" })).toBeDisabled();
+    const dialog = within(await openDetail(canvasElement, "fast-review"));
+    await userEvent.click(dialog.getByRole("checkbox", { name: "On" }));
+    await expect(await dialog.findByText("Saving…")).toBeVisible();
   },
 );
 
@@ -82,7 +104,7 @@ export const ToggleError = state(
         status: 409,
         body: {
           error: {
-            message: "old-experiment.Modelfile is already in the models folder; rename or remove one of them first.",
+            message: "\"old-experiment\" can't be enabled: /Users/you/.local/share/maximal/models/old-experiment.Modelfile is already there. Rename or remove one of them.",
             type: "invalid_request_error",
           },
         },
@@ -90,16 +112,19 @@ export const ToggleError = state(
     },
   },
   async ({ canvasElement }) => {
-    const row = await rowOf(canvasElement, "old-experiment");
-    await userEvent.click(within(row).getByRole("button", { name: "Enable old-experiment" }));
-    await expect(await within(row).findByText("Couldn't enable old-experiment")).toBeVisible();
-    await expect(within(row).getByText(/already in the models folder/)).toBeVisible();
-    await expect(row).toHaveAttribute("data-state", "disabled");
+    const dialog = within(await openDetail(canvasElement, "old-experiment"));
+    await userEvent.click(dialog.getByRole("checkbox", { name: "Off" }));
+    await expect(await dialog.findByText("Couldn't enable old-experiment")).toBeVisible();
+    await expect(dialog.getByText(/is already there/)).toBeVisible();
+    await expect(await rowOf(canvasElement, "old-experiment")).toHaveAttribute("data-state", "disabled");
   },
 );
 
-/** Disable moves the file and the list follows from `modelfiles.changed`. */
+/** Switching a file off moves it; the list and the open dialog follow from
+ *  `modelfiles.changed`. */
 export const ToggleLive = state({ scenario: "signed-in" }, async ({ canvasElement }) => {
-  await userEvent.click(within(await rowOf(canvasElement, "fast-review")).getByRole("button", { name: "Disable fast-review" }));
+  const dialog = within(await openDetail(canvasElement, "fast-review"));
+  await userEvent.click(dialog.getByRole("checkbox", { name: "On" }));
   await waitFor(async () => expect(await rowOf(canvasElement, "fast-review")).toHaveAttribute("data-state", "disabled"));
+  await expect(await dialog.findByRole("checkbox", { name: "Off" })).not.toBeChecked();
 });

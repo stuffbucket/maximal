@@ -22,6 +22,7 @@ export interface ModelfileSeedFile {
   warnings?: Array<string>
   policy?: ModelfileEntry["policy"]
   from?: string
+  aliases?: Array<string>
   disabled?: boolean
 }
 
@@ -38,9 +39,10 @@ export const modelfilesMixedSeed: ModelfileSeed = {
   files: [
     {
       name: "fast-review",
-      text: 'FROM gpt-5.6-luna\nPARAMETER reasoning_effort low\nPARAMETER on_unsupported drop\nSYSTEM """Review the diff. Be brief."""\n',
+      text: 'FROM gpt-5.6-luna\nALIAS review\nALIAS gpt-5.6-luna-review\nPARAMETER reasoning_effort low\nPARAMETER on_unsupported drop\nSYSTEM """Review the diff. Be brief."""\n',
       state: "active",
       from: "gpt-5.6-luna",
+      aliases: ["review", "gpt-5.6-luna-review"],
       policy: "drop",
     },
     {
@@ -134,6 +136,7 @@ export function createModelfilesMock(seed: ModelfileSeed): ModelfilesMock {
       file: `${where}/${file.name}.Modelfile`,
       disabled: file.disabled === true,
       text: file.text,
+      aliases: file.aliases ?? [],
       ...(file.from === undefined ? {} : { from: file.from }),
       ...(file.policy === undefined ? {} : { policy: file.policy }),
     }

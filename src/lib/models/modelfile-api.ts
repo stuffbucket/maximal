@@ -62,6 +62,12 @@ function globMatcher(glob: string): (name: string) => boolean {
   return (name) => pattern.test(name)
 }
 
+/** The names a file's `ALIAS` lines claim, whether or not it parses. */
+function aliasesOf(file: string, text: string): Array<string> {
+  const result = parseModelfile(file, text)
+  return (result.ok ? result.modelfile.aliases : result.aliases) ?? []
+}
+
 function disabledEntry(name: string, file: string): ModelfileEntry {
   const text = readText(file)
   const result = parseModelfile(file, text)
@@ -70,6 +76,7 @@ function disabledEntry(name: string, file: string): ModelfileEntry {
     file,
     disabled: true,
     text,
+    aliases: (result.ok ? result.modelfile.aliases : result.aliases) ?? [],
     state: "disabled",
     ...(result.ok ?
       {
@@ -90,17 +97,21 @@ export function listModelfiles(glob = "*"): ModelfilesListResponse {
   const matches = globMatcher(glob)
   const enabled: Array<ModelfileEntry> = currentModelfileStatuses()
     .filter((status) => matches(status.name))
-    .map((status) => ({
-      name: status.name,
-      file: status.file,
-      disabled: false,
-      text: readText(status.file),
-      state: status.state,
-      ...(status.reason === undefined ? {} : { reason: status.reason }),
-      ...(status.warnings ? { warnings: status.warnings } : {}),
-      ...(status.policy ? { policy: status.policy } : {}),
-      ...(status.from === undefined ? {} : { from: status.from }),
-    }))
+    .map((status) => {
+      const text = readText(status.file)
+      return {
+        name: status.name,
+        file: status.file,
+        disabled: false,
+        text,
+        aliases: aliasesOf(status.file, text),
+        state: status.state,
+        ...(status.reason === undefined ? {} : { reason: status.reason }),
+        ...(status.warnings ? { warnings: status.warnings } : {}),
+        ...(status.policy ? { policy: status.policy } : {}),
+        ...(status.from === undefined ? {} : { from: status.from }),
+      }
+    })
   const disabled = filesIn(disabledFolder())
     .filter(({ name }) => matches(name))
     .map(({ name, file }) => disabledEntry(name, file))

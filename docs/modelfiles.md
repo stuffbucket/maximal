@@ -314,22 +314,26 @@ a file that doesn't parse or clashes with another is.
 
 ## Managing Modelfiles
 
-Settings → Models has a Modelfiles section listing every file in the folder,
-disabled ones last: its name, its status, why it isn't active, its `FROM`,
-its `on_unsupported`, and the settings an active file can't apply as written.
-Enable and Disable move a file out of or into `models/disabled/`; when
-Maximal refuses, its message shows under the file. The list follows the
-folder as it changes. The folder's path sits above the list with a button
-that shows it in the file manager (in a browser, a Copy button instead).
-Files are written in an editor; the section has none.
+Settings → Models has a Modelfiles section, laid out like Connectors: a table
+of every file in the folder (disabled ones last) with its name, `FROM` and
+status, and a mark on an active file whose model can't take some of its
+settings. Opening a file shows it in a dialog: an on/off switch, its status
+and why it isn't active, the settings switched off for its model, its names
+(file name and `ALIAS` lines), `FROM`, `on_unsupported` and path, and the
+file as written. The switch moves the file out of or into
+`models/disabled/`; when Maximal refuses, its message shows in the dialog.
+The table and an open dialog follow the folder as it changes. The folder's
+path sits above the table with a button that shows it in the file manager
+(in a browser, a Copy button instead). Files are written in an editor; the
+section has none.
 
 Write files with any editor, drop them into the folder, or use Maximal's
 Settings API (the same API the Settings screen uses):
 
 - `GET /settings/api/modelfiles?name=<glob>` lists every Modelfile whose
   name matches (`*` and `?`; default `*`): its text, its status, reason,
-  warnings, `on_unsupported` and `FROM`, and whether it is disabled, plus
-  the folder.
+  warnings, `on_unsupported`, `FROM` and `ALIAS` names, and whether it is
+  disabled, plus the folder.
 - `PUT /settings/api/modelfiles/<name>` with `{ "text": "..." }` creates or
   overwrites the file. The text must parse: if it doesn't, the `400` names
   the line and nothing is written. With `{ "enabled": false }` it moves the

@@ -126,6 +126,24 @@ describe("GET /settings/api/modelfiles", () => {
     )
   })
 
+  test("lists each file's ALIAS names, even when it doesn't parse or is disabled", async () => {
+    write("named", "FROM gpt-test\nALIAS quick\nALIAS gpt-test-quick\n")
+    write("broken", "FROM gpt-test\nALIAS fix-me\nBANANA x\n")
+    write("off", "FROM gpt-test\nALIAS later\n", disabled)
+    write("plain", "FROM gpt-test\n")
+
+    const aliases = Object.fromEntries(
+      (await list()).files.map((file) => [file.name, file.aliases]),
+    )
+
+    expect(aliases).toEqual({
+      named: ["quick", "gpt-test-quick"],
+      broken: ["fix-me"],
+      off: ["later"],
+      plain: [],
+    })
+  })
+
   test("filters by a name glob", async () => {
     write("opus-a", "FROM gpt-test\n")
     write("opus-b", "FROM gpt-test\n")
@@ -304,10 +322,16 @@ describe("watching the folder", () => {
         changes += 1
       })
 
-      fs.writeFileSync(path.join(dir, "fresh.Modelfile"), "FROM gpt-test\n")
-      const deadline = Date.now() + 3000
-      while (changes === 0 && Date.now() < deadline) {
-        await Bun.sleep(50)
+      // The watch starts asynchronously (FSEvents on macOS), so a write in
+      // its first moments can come before it is listening. Write again until
+      // it reports one; every write is a real hand edit it must pick up.
+      const deadline = Date.now() + 5000
+      for (let n = 0; changes === 0 && Date.now() < deadline; n += 1) {
+        fs.writeFileSync(
+          path.join(dir, "fresh.Modelfile"),
+          `FROM gpt-test\nPARAMETER seed ${n}\n`,
+        )
+        await Bun.sleep(400)
       }
 
       expect(changes).toBeGreaterThan(0)

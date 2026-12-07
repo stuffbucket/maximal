@@ -221,6 +221,8 @@ export const ModelfileEntry = z.object({
   policy: z.enum(["drop", "warn", "error"]).optional(),
   /** Its `FROM`, when it parses. */
   from: z.string().optional(),
+  /** The extra names its `ALIAS` lines claim, in file order. */
+  aliases: z.array(z.string()),
 })
 export type ModelfileEntry = z.infer<typeof ModelfileEntry>
 
