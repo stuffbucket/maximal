@@ -5,6 +5,7 @@ import fs from "node:fs"
 
 import type { BudgetConfig } from "~/lib/budget/schema"
 
+import { readSecret } from "~/lib/auth/secrets"
 import {
   ConfigValidationError,
   detectUnknownKeys,
@@ -488,6 +489,21 @@ export function isMessagesApiEnabled(): boolean {
 export function getAnthropicApiKey(): string | undefined {
   const config = getConfig()
   return config.anthropicApiKey ?? process.env.ANTHROPIC_API_KEY ?? undefined
+}
+
+/** The Anthropic key set in Maximal: `anthropicApiKey` in its config, else
+ *  its secrets file (`<app dir>/secrets/anthropic`). Never an
+ *  ANTHROPIC_API_KEY inherited from the environment Maximal started in. */
+export function getConfiguredAnthropicApiKey(): string | undefined {
+  return (
+    getConfig().anthropicApiKey
+    || readSecret({
+      envVar: "ANTHROPIC_API_KEY",
+      fileName: "anthropic",
+      env: {},
+    }).value
+    || undefined
+  )
 }
 
 export function isResponsesApiWebSearchEnabled(): boolean {

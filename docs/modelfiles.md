@@ -227,9 +227,13 @@ smaller `num_ctx` is served. It serves the request with:
 When a window it needs isn't in the catalog (the `FROM` model's, which is
 always looked for, or a variant's when nothing known is large enough), Maximal
 fetches Copilot's model list again (at most once a minute). If a Claude
-model's window is still missing and an Anthropic API key is configured, it
-asks Anthropic's Models API (`max_input_tokens`), which gives the model's own
-window: Copilot may serve less under that id. An id it gets no answer for
+model's window is still missing and an Anthropic key is set in Maximal
+(`anthropicApiKey` in its config, or its `secrets/anthropic` file), it asks
+Anthropic's Models API (`max_input_tokens`) with that key, which gives the
+model's own window: Copilot may serve less under that id. Only a key set in
+Maximal is used: an `ANTHROPIC_API_KEY` inherited from the environment
+Maximal started in never is, and without a key set in Maximal nothing is
+sent. An id it gets no answer for
 isn't asked about again for ten minutes. When the `FROM` model's window stays
 unknown but a variant's known window is large enough, the variant serves the
 request.

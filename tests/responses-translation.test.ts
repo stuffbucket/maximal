@@ -185,6 +185,19 @@ describe("translateAnthropicMessagesToResponsesPayload", () => {
   })
 })
 
+describe("translateAnthropicMessagesToResponsesPayload's output limit", () => {
+  it.each([
+    [100, 12_800],
+    [20_000, 20_000],
+  ])("sends max_tokens %d as max_output_tokens %d", (maxTokens, sent) => {
+    const result = translateAnthropicMessagesToResponsesPayload({
+      ...samplePayload,
+      max_tokens: maxTokens,
+    })
+    expect(result.max_output_tokens).toBe(sent)
+  })
+})
+
 describe("translateResponsesResultToAnthropic", () => {
   it("handles reasoning and function call items", () => {
     const responsesResult: ResponsesResult = {
