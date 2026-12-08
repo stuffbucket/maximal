@@ -252,8 +252,22 @@ function releaseWhenSettled(
   })
 }
 
-/** The result of one of Maximal's own tools on the aggregate endpoint, or
- *  undefined when the call is for a connector's tool. */
+/**
+ * Maximal's own tools as this session lists them: on `/mcp/maximal`, and
+ * first on the aggregate `/mcp`. They belong to no connector, so no
+ * connector's App Permission applies to them; the caller-wide one does: a
+ * key Maximal can't attribute (the unidentified caller, always Block) gets
+ * none of them, like every other tool.
+ */
+function ownToolsFor(session: Session): Array<Tool> {
+  if (session.pluginId !== undefined && session.pluginId !== MAXIMAL_MCP_ID)
+    return []
+  if (session.caller.accessId === PLUGIN_UNIDENTIFIED_ACCESS_ID) return []
+  return maximalOwnTools()
+}
+
+/** The result of one of Maximal's own tools (on `/mcp/maximal` or the
+ *  aggregate endpoint), or undefined when the call is for a connector's tool. */
 function maximalToolResult(
   session: Session,
   request: CallToolRequest,
@@ -270,6 +284,9 @@ function maximalToolResult(
           isError: true,
         }
       : undefined
+  }
+  if (session.caller.accessId === PLUGIN_UNIDENTIFIED_ACCESS_ID) {
+    return accessBlocked(MAXIMAL_API_TOOL.name, session.caller)
   }
   const section = request.params.arguments?.section
   const text = maximalApiReference(
@@ -396,6 +413,9 @@ export class McpSessions {
     // App Permission changes (Settings) re-list tools; `closeAll` drops this
     // and the next request brings it back, like the gateway subscription.
     this.#unsubscribeAccess ??= subscribePluginAccessChanges((pluginId) => {
+      // No plugin can be `maximal` (a reserved id); never let an event for
+      // it reach /mcp/maximal's sessions.
+      if (pluginId === MAXIMAL_MCP_ID) return
       for (const session of [
         ...this.#forPlugin(pluginId),
         ...this.#aggregateSessions(),
@@ -587,9 +607,10 @@ export class McpSessions {
 
   async #listTools(session: Session): Promise<{ tools: Array<Tool> }> {
     if (session.id === undefined) return { tools: [] }
-    if (session.pluginId === MAXIMAL_MCP_ID) {
-      return { tools: maximalOwnTools() }
-    }
+    // Maximal's own tools don't come from the gateway, so a gateway race
+    // below can't take them away.
+    const own = ownToolsFor(session)
+    if (session.pluginId === MAXIMAL_MCP_ID) return { tools: own }
     let call: AffinedGenerationCall | undefined
     try {
       call = await this.#affinity.acquire(session.id)
@@ -600,9 +621,7 @@ export class McpSessions {
         : [session.pluginId]
       const listed = [
         // Maximal's own tools come first on the aggregate endpoint.
-        ...(session.pluginId === undefined ?
-          (maximalOwnTools() as Array<Tool>)
-        : []),
+        ...own,
         ...pluginIds.flatMap((pluginId) =>
           this.#listedToolsFor(generation, session, pluginId),
         ),
@@ -614,9 +633,9 @@ export class McpSessions {
       )
       return { tools: listed }
     } catch (error) {
-      // A lifecycle/cutover race is a temporarily empty catalog, not a server
-      // crash or an escaping PluginGatewayError.
-      if (isPluginGatewayError(error)) return { tools: [] }
+      // A lifecycle/cutover race is a temporarily empty connector catalog,
+      // not a server crash or an escaping PluginGatewayError.
+      if (isPluginGatewayError(error)) return { tools: own }
       throw error
     } finally {
       call?.release()
@@ -842,6 +861,9 @@ export class McpSessions {
     // `status` never change the MCP-visible list on their own (a config
     // change reloads the plugin, which arrives as `lifecycle`).
     if (event.type !== "tools" && event.type !== "lifecycle") return
+    // `maximal` is reserved: an event for it is no plugin's, and must not
+    // close /mcp/maximal's sessions (they belong to no plugin).
+    if (event.pluginId === MAXIMAL_MCP_ID) return
     const direct = this.#forPlugin(event.pluginId)
     if (gateway.get(event.pluginId)?.enabled !== true) {
       for (const session of direct) void this.close(session)

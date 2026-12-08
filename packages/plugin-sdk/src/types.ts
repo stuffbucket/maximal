@@ -9,6 +9,10 @@
 /** Stable plugin id: also the MCP server name and the storage directory. */
 export const PLUGIN_ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/
 
+/** Ids that match `PLUGIN_ID_PATTERN` but no plugin may take: `maximal` is
+ *  the app's own MCP endpoint (`/mcp/maximal`) and server name. */
+export const RESERVED_PLUGIN_IDS: ReadonlySet<string> = new Set(["maximal"])
+
 /** Tool name, unique within one plugin (MCP tool-name compatible). */
 export const TOOL_NAME_PATTERN = /^[\w-]{1,64}$/
 

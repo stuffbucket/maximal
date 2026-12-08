@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+import type { AppConfig } from "~/lib/config/config"
 import type { PluginClientEntry } from "~/lib/plugins/clients/sync"
 
 import {
@@ -22,6 +23,7 @@ import {
   createClaudeDesktopPluginClient,
   isLegacyMaximalDesktopEntry,
 } from "~/lib/plugins/clients/claude-desktop"
+import { desiredEntriesFor } from "~/lib/plugins/clients/sync"
 
 const COMMAND = "/Applications/Maximal.app/Contents/MacOS/maximal"
 const DESIRED: Array<PluginClientEntry> = [
@@ -94,6 +96,42 @@ describe("Claude Desktop plugin client", () => {
     ])
     expect(isConfigLibraryApplied(home, values)).toBe(true)
     expect(fs.statSync(profileFile).mode & 0o777).toBe(0o600)
+  })
+
+  test("writes the aggregate entry with no connector when the app has its identity key, and nothing without one", () => {
+    const desktop = client()
+    const withKey: AppConfig = {
+      auth: {
+        apiKeyEntries: [
+          {
+            id: "k-desktop",
+            label: "claude-desktop",
+            key: "desktop-identity-key",
+            enabled: true,
+            created_at: "2026-01-01T00:00:00Z",
+          },
+        ],
+      },
+    }
+    // No connector is on: only Maximal's own maximal_api comes with it.
+    expect(
+      desktop.apply(desiredEntriesFor(desktop, withKey, new Set()), []),
+    ).toEqual({ written: ["maximal"], removed: [] })
+    expect(managedServers()).toEqual([
+      {
+        name: "maximal",
+        transport: "http",
+        url: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/),
+        headers: { Authorization: "Bearer desktop-identity-key" },
+      },
+    ])
+
+    // Without Desktop's own key there is nothing to write, and the entry goes.
+    expect(
+      desktop.apply(desiredEntriesFor(desktop, {}, new Set()), []),
+    ).toEqual({ written: [], removed: ["maximal"] })
+    expect(managedServers()).toBeUndefined()
+    expect(isConfigLibraryApplied(home, values)).toBe(true)
   })
 
   test("is idempotent and rotates only Maximal's managed entry", () => {

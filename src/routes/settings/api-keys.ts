@@ -132,6 +132,9 @@ apiKeysRoutes.patch("/enforce", async (c) => {
     ...config,
     auth: { ...config.auth, enforce: body.enforce },
   })
+  // Maximal's own MCP entry is registered without a key only while keys
+  // aren't enforced, so client entries follow the switch.
+  syncPluginClients()
   return c.json(buildListResponse())
 })
 

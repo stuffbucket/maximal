@@ -367,6 +367,8 @@ example when the model catalog changes) is also sent as a
 inside `models/disabled/` aren't watched; they show up in the next list.
 
 An agent connected to Maximal's `maximal` MCP server (registered for Claude
-Code and Claude Desktop while their integration is on) can call the
-`maximal_api` tool for a description of this API, with JSON Schemas, and
-then call it with its own HTTP tool.
+Code and Claude Desktop while their integration is on and, for Claude
+Desktop or while API keys are enforced, while the app has its own key) can
+call the `maximal_api` tool for a description of this API, with JSON
+Schemas, and then call it with its own HTTP tool. A caller whose API key
+Maximal doesn't recognize doesn't get the tool.
