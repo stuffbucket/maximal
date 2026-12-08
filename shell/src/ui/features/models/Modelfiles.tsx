@@ -11,7 +11,13 @@ import { ProblemCallout } from "../../components/ProblemCallout";
 import { CheckGlyph, ChevronGlyph, NoticeGlyph } from "../connectors/glyphs";
 
 import { ModelfileDetailsDialog } from "./ModelfileDetail";
-import { modelfileDotClass, modelfileStateLabel, modelfileWarnings } from "./modelfiles-state";
+import {
+  type ModelfileSelection,
+  modelfileDotClass,
+  modelfileStateLabel,
+  modelfileWarnings,
+  selectedModelfile,
+} from "./modelfiles-state";
 import { useModelfiles } from "./useModelfiles";
 
 const COPIED_FLASH_MS = 1200;
@@ -67,7 +73,8 @@ function FolderAction({ folder, inApp }: { folder: string; inApp: boolean }): JS
  * is the row's button (Tab stop, Enter opens); a click anywhere on the row
  * opens it too. Status is a tick when it's active, else a tone dot and a word.
  * An active file whose model can't take some of its settings gets a notice
- * mark; the detail says which.
+ * mark; the detail says which. Rows are keyed by path: two files can share a
+ * name, one in `models/` and one in `models/disabled/`.
  */
 function ModelfileList({
   files,
@@ -75,7 +82,7 @@ function ModelfileList({
   rowRefs,
 }: {
   files: ReadonlyArray<ModelfileEntry>;
-  onOpen: (name: string) => void;
+  onOpen: (entry: ModelfileEntry) => void;
   rowRefs: MutableRefObject<Map<string, HTMLButtonElement>>;
 }): JSX.Element {
   return (
@@ -100,8 +107,9 @@ function ModelfileList({
               key={entry.file}
               className="connector-row"
               data-modelfile={entry.name}
+              data-file={entry.file}
               data-state={entry.state}
-              onClick={() => onOpen(entry.name)}
+              onClick={() => onOpen(entry)}
             >
               <td>
                 <button
@@ -109,12 +117,12 @@ function ModelfileList({
                   className="connector-row__open"
                   aria-haspopup="dialog"
                   ref={(el) => {
-                    if (el) rowRefs.current.set(entry.name, el);
-                    else rowRefs.current.delete(entry.name);
+                    if (el) rowRefs.current.set(entry.file, el);
+                    else rowRefs.current.delete(entry.file);
                   }}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onOpen(entry.name);
+                    onOpen(entry);
                   }}
                 >
                   <span className="connector-row__name mono">{entry.name}</span>
@@ -160,21 +168,30 @@ function ModelfileList({
  */
 export function Modelfiles({ inApp = isNativeShell() }: { inApp?: boolean }): JSX.Element {
   const { list, isLoading, problem, pending, failures, reload, setEnabled } = useModelfiles();
-  const [openName, setOpenName] = useState<string | null>(null);
+  const [selection, setSelection] = useState<ModelfileSelection | null>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
-  const open = list?.files.find((entry) => entry.name === openName) ?? null;
+  const open = list ? selectedModelfile(list.files, selection) : null;
 
   // A change in the folder can remove the file whose dialog is open.
   useEffect(() => {
-    if (openName === null || isLoading || problem !== null || !list) return;
-    if (list.files.some((entry) => entry.name === openName)) return;
-    setOpenName(null);
-  }, [isLoading, list, openName, problem]);
+    if (selection === null || isLoading || problem !== null || !list) return;
+    if (selectedModelfile(list.files, selection)) return;
+    setSelection(null);
+  }, [isLoading, list, problem, selection]);
 
-  const show = (name: string): void => {
+  const show = (entry: ModelfileEntry): void => {
     // Focus the row first, so the native dialog hands focus back to it.
-    rowRefs.current.get(name)?.focus();
-    setOpenName(name);
+    rowRefs.current.get(entry.file)?.focus();
+    setSelection({ name: entry.name, file: entry.file });
+  };
+
+  // The dialog follows its file to the path the PUT's reply gives.
+  const toggle = async (entry: ModelfileEntry): Promise<void> => {
+    const moved = await setEnabled(entry, entry.disabled);
+    if (moved === null || moved === entry.file) return;
+    setSelection((current) =>
+      current?.file === entry.file ? { name: entry.name, file: moved } : current,
+    );
   };
 
   return (
@@ -209,10 +226,12 @@ export function Modelfiles({ inApp = isNativeShell() }: { inApp?: boolean }): JS
 
       <ModelfileDetailsDialog
         entry={open}
-        pending={open !== null && pending.has(open.name)}
-        failure={open === null ? undefined : failures.get(open.name)}
-        onToggle={(entry) => void setEnabled(entry, entry.disabled)}
-        onDismiss={() => setOpenName(null)}
+        // A frame can move the file before the PUT answers: pending is under
+        // the path the switch was turned at.
+        pending={open !== null && (pending.has(open.file) || pending.has(selection?.file ?? ""))}
+        failure={open === null ? undefined : failures.get(open.file)}
+        onToggle={(entry) => void toggle(entry)}
+        onDismiss={() => setSelection(null)}
       />
     </section>
   );

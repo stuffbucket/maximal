@@ -196,6 +196,10 @@ active file's model can't take some of its settings), and a row opens the
 file in the same `plugin-details-dialog` shell with an on/off `Switch` in the
 head. The body is the status line and reason, the switched-off settings, an
 About `.kv` (names, FROM, policy, path) and the file's text, read-only.
+Rows, the open dialog, and a switch's pending and failed states go by the
+file's path (`tr[data-file]`), not its name: a file and its twin in
+`models/disabled/` share a name. The section listens for
+`modelfiles.changed` only while the Models tab is shown.
 
 ## Connectors
 

@@ -184,6 +184,24 @@ describe("GET /v1/models — Anthropic shape on signal", () => {
     }
   })
 
+  test("a real model row has exactly the Anthropic fields", async () => {
+    const res = await buildApp().request("/v1/models", {
+      headers: { "anthropic-version": "2023-06-01" },
+    })
+    const body = (await res.json()) as { data: Array<Entry> }
+    expect(Object.keys(body.data[0]).sort()).toEqual(
+      [
+        "capabilities",
+        "created_at",
+        "display_name",
+        "id",
+        "max_input_tokens",
+        "max_tokens",
+        "type",
+      ].sort(),
+    )
+  })
+
   test("an anthropic/* user-agent also yields the Anthropic envelope", async () => {
     const res = await buildApp().request("/v1/models", {
       headers: { "user-agent": "anthropic/typescript 0.30" },

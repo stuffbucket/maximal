@@ -333,7 +333,10 @@ and why it isn't active, the settings switched off for its model, its names
 (file name and `ALIAS` lines), `FROM`, `on_unsupported` and path, and the
 file as written. The switch moves the file out of or into
 `models/disabled/`; when Maximal refuses, its message shows in the dialog.
-The table and an open dialog follow the folder as it changes. The folder's
+A file and its twin of the same name in `models/disabled/` get a row each,
+and each row opens its own file. While the Models tab is shown, the table
+and an open dialog follow the folder as it changes; on coming back to the
+tab, the section reads the folder again. The folder's
 path sits above the table with a button that shows it in the file manager
 (in a browser, a Copy button instead). Files are written in an editor; the
 section has none.
