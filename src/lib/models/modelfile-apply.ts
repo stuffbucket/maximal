@@ -512,12 +512,18 @@ function mentions(text: string, field: string): boolean {
   return new RegExp(`(?<![a-z_])${field}(?![a-z_])`, "i").test(text)
 }
 
+/** Wording that says a field isn't taken at all, rather than that its value
+ *  is wrong ("temperature: range: 0..1"). Only such an error is learned. */
+const REFUSAL =
+  /not supported|unsupported|not allowed|unrecognized|unknown (?:parameter|field)|extra inputs/i
+
 /**
- * For a request a Modelfile serves: when the upstream answers 400 and the
- * request carries sampling settings, retry once without the ones the error
- * names (all of them when it names none). When the retry succeeds, the
- * model is remembered to refuse them, so they are switched off from then on
- * and the file's status says so. When it fails, the first answer is kept.
+ * For a request a Modelfile serves: when the upstream answers 400 naming
+ * sampling settings the file applied, retry once without them (an error
+ * that names none isn't retried). When the retry succeeds and the error
+ * said the settings aren't taken at all (not that a value is out of range),
+ * the model is remembered to refuse them, so they are switched off from then
+ * on and the file's status says so. When it fails, the first answer is kept.
  */
 export async function retryWithoutRefusedSampling(
   response: Response,
@@ -549,11 +555,15 @@ export async function retryWithoutRefusedSampling(
   const second = await resend(retry)
   if (!second.ok) return response
   const model = typeof body.model === "string" ? body.model : ""
-  recordRefusedSettings(
-    model,
-    dropped.map((field) => FIELDS[field] ?? "temperature"),
-  )
-  const note = `${model} refused ${dropped.join(", ")}; sent without ${dropped.length > 1 ? "them" : "it"}, and switched off from now on`
+  const them = dropped.length > 1 ? "them" : "it"
+  let note = `${model} rejected ${dropped.join(", ")} as sent; sent without ${them}`
+  if (REFUSAL.test(text)) {
+    recordRefusedSettings(
+      model,
+      dropped.map((field) => FIELDS[field] ?? "temperature"),
+    )
+    note = `${model} refused ${dropped.join(", ")}; sent without ${them}, and switched off from now on`
+  }
   if (context.policy === "warn") {
     context.notes.push(note)
     consola.warn(`${note}.`)

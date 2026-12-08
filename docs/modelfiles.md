@@ -148,11 +148,17 @@ takes, including the one Maximal picks for server tools.
 A sampling setting a model refuses is learned. When Copilot answers a
 Modelfile request with a `400` that names a sampling setting the file
 applied (`temperature`, `top_p`, `top_k`, `seed` or `stop`), Maximal sends
-the request once more without it. If that works, the model is remembered to
-refuse it, and it is switched off for that model until Copilot's model list
-is fetched again or Maximal restarts. If it doesn't, the first error is
-returned. A field the client sent on its own is never dropped or learned,
-and an error that names none of the file's settings isn't retried.
+the request once more without it. If that works and the error said the
+setting isn't taken at all (`not supported`, `unsupported`, `not allowed`,
+`unrecognized`, `unknown parameter`, `unknown field` or `extra inputs`), the
+model is remembered to refuse it, and it is switched off for that model
+until Copilot's model list is fetched again or Maximal restarts. An error
+about the value instead (such as a `temperature` out of the model's range)
+is retried the same way but not learned: the next request sends the setting
+again, and a `warn` file's header says `<model> rejected <setting> as sent;
+sent without it`. If the retry fails, the first error is returned. A field
+the client sent on its own is never dropped or learned, and an error that
+names none of the file's settings isn't retried.
 
 `on_unsupported` says what happens when a setting is switched off or
 `num_predict` is cut:
