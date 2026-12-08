@@ -253,16 +253,39 @@ function releaseWhenSettled(
 }
 
 /**
- * Maximal's own tools as this session lists them: on `/mcp/maximal`, and
- * first on the aggregate `/mcp`. They belong to no connector, so no
- * connector's App Permission applies to them; the caller-wide one does: a
- * key Maximal can't attribute (the unidentified caller, always Block) gets
- * none of them, like every other tool.
+ * Whether App Permissions keep Maximal's own tools from this caller. They
+ * belong to no connector, so they follow the caller as a whole: a key
+ * Maximal can't attribute (always Block) gets none, and neither does an app
+ * or connection that every enabled connector Blocks. With no connector
+ * there is nothing to Block, so they're listed; a keyless caller isn't
+ * subject to App Permissions.
  */
-function ownToolsFor(session: Session): Array<Tool> {
+function ownToolsBlocked(
+  session: Session,
+  gateway: PluginGateway | undefined,
+): boolean {
+  const accessId = session.caller.accessId
+  if (accessId === undefined) return false
+  if (accessId === PLUGIN_UNIDENTIFIED_ACCESS_ID) return true
+  const connectors = (gateway?.list() ?? []).filter(
+    (plugin) => plugin.kind === "connector" && plugin.enabled,
+  )
+  if (connectors.length === 0) return false
+  const config = getConfig()
+  return connectors.every(
+    (plugin) => pluginAccessPermission(config, plugin.id, accessId) === "block",
+  )
+}
+
+/**
+ * Maximal's own tools as this session lists them: on `/mcp/maximal`, and
+ * first on the aggregate `/mcp`; none when App Permissions block the caller
+ * (`ownToolsBlocked`).
+ */
+function ownToolsFor(session: Session, blocked: boolean): Array<Tool> {
   if (session.pluginId !== undefined && session.pluginId !== MAXIMAL_MCP_ID)
     return []
-  if (session.caller.accessId === PLUGIN_UNIDENTIFIED_ACCESS_ID) return []
+  if (blocked) return []
   return maximalOwnTools()
 }
 
@@ -271,6 +294,7 @@ function ownToolsFor(session: Session): Array<Tool> {
 function maximalToolResult(
   session: Session,
   request: CallToolRequest,
+  blocked: boolean,
 ): CallToolResult | undefined {
   const own = session.pluginId === MAXIMAL_MCP_ID
   if (session.pluginId !== undefined && !own) return undefined
@@ -285,9 +309,7 @@ function maximalToolResult(
         }
       : undefined
   }
-  if (session.caller.accessId === PLUGIN_UNIDENTIFIED_ACCESS_ID) {
-    return accessBlocked(MAXIMAL_API_TOOL.name, session.caller)
-  }
+  if (blocked) return accessBlocked(MAXIMAL_API_TOOL.name, session.caller)
   const section = request.params.arguments?.section
   const text = maximalApiReference(
     typeof section === "string" ? section : undefined,
@@ -477,8 +499,11 @@ export class McpSessions {
     session.server.setRequestHandler(
       "tools/call",
       (request, ctx) =>
-        maximalToolResult(session, request)
-        ?? this.#callTool(session, request, ctx),
+        maximalToolResult(
+          session,
+          request,
+          ownToolsBlocked(session, this.#options.getGateway()),
+        ) ?? this.#callTool(session, request, ctx),
     )
     this.#opening.add(session)
     try {
@@ -609,7 +634,10 @@ export class McpSessions {
     if (session.id === undefined) return { tools: [] }
     // Maximal's own tools don't come from the gateway, so a gateway race
     // below can't take them away.
-    const own = ownToolsFor(session)
+    const own = ownToolsFor(
+      session,
+      ownToolsBlocked(session, this.#options.getGateway()),
+    )
     if (session.pluginId === MAXIMAL_MCP_ID) return { tools: own }
     let call: AffinedGenerationCall | undefined
     try {

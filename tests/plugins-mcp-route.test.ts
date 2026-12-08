@@ -1102,7 +1102,7 @@ describe("/mcp/<pluginId>: App Permissions, who is calling", () => {
     ).toHaveLength(4)
   })
 
-  test("Maximal's own tools: a key Maximal can't attribute gets none, on /mcp and /mcp/maximal", async () => {
+  test("Maximal's own tools: a key Maximal can't attribute, or an app every connector blocks, gets none, on /mcp and /mcp/maximal", async () => {
     writeConfig({
       ...getConfig(),
       auth: {
@@ -1130,14 +1130,40 @@ describe("/mcp/<pluginId>: App Permissions, who is calling", () => {
         },
       ])
     }
-    // App Permissions are per connector: an app blocked from every connector
-    // still has Maximal's own tools, and so does a keyless caller.
-    expect(await names(await connect(null, bearer("k-cc")))).toEqual([
-      "maximal_api",
-    ])
+    // An app that every connector blocks is blocked from Maximal's own tools
+    // too: nothing listed, and calling maximal_api is refused.
+    for (const pluginId of [null, "maximal"]) {
+      const client = await connect(pluginId, bearer("k-cc"))
+      expect(await names(client)).toEqual([])
+      const refused = await client.callTool({
+        name: "maximal_api",
+        arguments: {},
+      })
+      expect(refused.isError).toBe(true)
+      expect(refused.content).toEqual([
+        {
+          type: "text",
+          text: "maximal_api is blocked for Claude Code in Maximal. Change App Permissions in Settings to use it.",
+        },
+      ])
+    }
+    // Allowed on one connector, it has them again, first on the aggregate.
+    writeConfig({
+      ...getConfig(),
+      plugins: {
+        demo: {
+          enabled: true,
+          access: { "app:codex": "allow", "app:claude-code": "allow" },
+        },
+      },
+    })
     expect(await names(await connect("maximal", bearer("k-cc")))).toEqual([
       "maximal_api",
     ])
+    expect((await names(await connect(null, bearer("k-cc"))))[0]).toBe(
+      "maximal_api",
+    )
+    // A keyless caller isn't subject to App Permissions.
     expect(await names(await connect("maximal"))).toEqual(["maximal_api"])
     expect((await names(await connect(null)))[0]).toBe("maximal_api")
   })
