@@ -174,7 +174,8 @@ A file's own name never replaces a real model. If it is any model id in the
 catalog (including Copilot's `-high`, `-xhigh` and `-1m` variant ids, which the
 lists hide), the file is in conflict, requests for that id go to the real
 model, and requests for the file's aliases get a `400` that says to rename the
-file. An `ALIAS` may be a real model id: requests for that id, in Copilot's
+file. Until Copilot's model list has loaded, a request for a file's own name
+is passed through unchanged, as the name may be a real model id. An `ALIAS` may be a real model id: requests for that id, in Copilot's
 form or the dash-date form, get the file's `FROM` and settings instead of the
 real model. If that alias is in conflict, those requests get a `400`; the real
 model isn't served in its place, and it is left out of the model lists. The

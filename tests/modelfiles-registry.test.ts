@@ -138,6 +138,66 @@ describe("createModelfileRegistry", () => {
     expect(registry.current()).toBe(second)
   })
 
+  test.skipIf(process.platform === "win32")(
+    "skips a FIFO or a folder named *.Modelfile without waiting on it",
+    () => {
+      const warn = silentWarn()
+      expect(
+        Bun.spawnSync(["mkfifo", path.join(dir, "pipe.Modelfile")]).exitCode,
+      ).toBe(0)
+      fs.mkdirSync(path.join(dir, "folder.Modelfile"))
+      const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
+      const set = registry.current()
+      expect(set.size).toBe(0)
+      expect(set.files).toEqual([])
+      expect(warn).not.toHaveBeenCalled()
+    },
+    2000,
+  )
+
+  test("rereads a file rewritten with the same mtime but a new size", () => {
+    const file = write("a.Modelfile", "FROM claude-opus-5.5\n")
+    const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
+    expect(registry.current().get("a")?.from).toBe("claude-opus-5.5")
+
+    const { mtime } = fs.statSync(file)
+    fs.writeFileSync(file, "FROM gpt-5.5-longer\n")
+    fs.utimesSync(file, mtime, mtime)
+    expect(registry.current().get("a")?.from).toBe("gpt-5.5-longer")
+  })
+
+  test("keeps rescanning when the wall clock is set back", () => {
+    let wallClock = Date.now()
+    // The preload restores the spy.
+    spyOn(Date, "now").mockImplementation(() => wallClock)
+    const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
+    expect(registry.current().size).toBe(0)
+    write("a.Modelfile", "FROM claude-opus-5.5\n")
+    wallClock -= 3_600_000
+    expect(registry.current().has("a")).toBe(true)
+  })
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "logs a file it can't read once, until it can",
+    () => {
+      const warn = silentWarn()
+      const file = write("locked.Modelfile", "FROM claude-opus-5.5\n")
+      fs.chmodSync(file, 0o000)
+      const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
+      expect(registry.current().size).toBe(0)
+      registry.refresh?.()
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain(file)
+
+      fs.chmodSync(file, 0o600)
+      expect(registry.current().has("locked")).toBe(true)
+      fs.chmodSync(file, 0o000)
+      write("other.Modelfile", "FROM gpt-5.5\n")
+      registry.refresh?.()
+      expect(warn).toHaveBeenCalledTimes(2)
+    },
+  )
+
   test("ignores files whose names aren't valid Modelfile names", () => {
     const warn = silentWarn()
     write("notes.txt", "FROM claude-opus-5.5\n")
