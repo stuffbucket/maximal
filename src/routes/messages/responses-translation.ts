@@ -19,7 +19,12 @@ import {
   type AnthropicUserContentBlock,
   type AnthropicUserMessage,
 } from "~/lib/models/anthropic-types"
-import { nearestSupportedEffort } from "~/lib/models/reasoning-effort"
+import { type ModelfileEffort } from "~/lib/models/modelfiles"
+import {
+  nearestSupportedEffort,
+  RESPONSES_EFFORTS,
+} from "~/lib/models/reasoning-effort"
+import { RESPONSES_MIN_OUTPUT_TOKENS } from "~/lib/models/responses-limits"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
 import { state } from "~/lib/runtime-state/state"
 import {
@@ -57,22 +62,16 @@ const COMPACTION_SIGNATURE_SEPARATOR = "@"
 
 export const THINKING_TEXT = "Thinking..."
 
-/** The effort levels Responses' `reasoning.effort` takes. */
-const RESPONSES_EFFORTS = [
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const
-
-/** The client's effort, else the per-model config; the nearest level the
- *  catalog lists for the model. */
-function responsesEffort(payload: AnthropicMessagesPayload) {
+/** A Modelfile's effort, else the client's, else the per-model config; the
+ *  nearest level the catalog lists for the model. */
+function responsesEffort(
+  payload: AnthropicMessagesPayload,
+  modelfileEffort: ModelfileEffort | undefined,
+) {
   const wanted =
-    payload.output_config?.effort ?? getReasoningEffortForModel(payload.model)
+    modelfileEffort
+    ?? payload.output_config?.effort
+    ?? getReasoningEffortForModel(payload.model)
   const model = state.models?.data.find(
     (candidate) => candidate.id === payload.model,
   )
@@ -83,8 +82,10 @@ function responsesEffort(payload: AnthropicMessagesPayload) {
   )
 }
 
+/** `modelfileEffort` is the effort of the Modelfile the request named, if any. */
 export const translateAnthropicMessagesToResponsesPayload = (
   payload: AnthropicMessagesPayload,
+  modelfileEffort?: ModelfileEffort,
 ): ResponsesPayload => {
   const input: Array<ResponseInputItem> = []
   const applyPhase = shouldApplyPhase(payload.model)
@@ -107,7 +108,10 @@ export const translateAnthropicMessagesToResponsesPayload = (
     instructions: translateSystemPrompt(payload.system, payload.model),
     temperature: 1, // reasoning high temperature fixed to 1
     top_p: payload.top_p ?? null,
-    max_output_tokens: Math.max(payload.max_tokens, 12800),
+    max_output_tokens: Math.max(
+      payload.max_tokens,
+      RESPONSES_MIN_OUTPUT_TOKENS,
+    ),
     tools: translatedTools,
     tool_choice: toolChoice,
     metadata: payload.metadata ? { ...payload.metadata } : null,
@@ -119,7 +123,7 @@ export const translateAnthropicMessagesToResponsesPayload = (
     store: false,
     parallel_tool_calls: true,
     reasoning: {
-      effort: responsesEffort(payload),
+      effort: responsesEffort(payload, modelfileEffort),
       summary: "detailed",
     },
     include: ["reasoning.encrypted_content"],

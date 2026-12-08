@@ -2,6 +2,8 @@ import type { Context } from "hono"
 
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
+import type { Model } from "~/services/copilot/get-models"
+
 import { admitChat, createBudgetUsageFinisher } from "~/lib/budget/runtime"
 import { getConfig } from "~/lib/config/config"
 import { awaitApproval } from "~/lib/http/approval"
@@ -10,9 +12,14 @@ import { setRequestUsage } from "~/lib/http/request-context"
 import { asRecord, readUsage } from "~/lib/http/untrusted-frame"
 import { reverseId } from "~/lib/models/anthropic-id-rewrite"
 import {
+  type ModelMappingResult,
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
+import { applyModelfileToChat } from "~/lib/models/modelfile-apply"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
+import { modelfiles } from "~/lib/models/modelfiles"
+import { modelfileResponsesEffort } from "~/lib/models/reasoning-effort"
 import {
   createHandlerLogger,
   debugJson,
@@ -51,21 +58,77 @@ function createUsageFinisher(
   )
 }
 
+function resolveChatModel(model: string): ModelMappingResult {
+  return resolveModelMapping({
+    requestedModel: model,
+    rules: getConfig().modelMappings ?? [],
+    models: state.models?.data ?? [],
+    endpoint: CHAT_COMPLETIONS_ENDPOINT,
+    modelfiles: modelfiles(),
+  })
+}
+
+/** A Modelfile's effort replaces the client's. Chat completions' standard
+ *  levels stop at `xhigh`, so `max` is sent only to a model that lists it. */
+function applyModelfileEffort(
+  payload: ChatCompletionsPayload,
+  mapping: ModelMappingResult,
+): void {
+  if (mapping.status !== "resolved") return
+  const effort = modelfileResponsesEffort(
+    mapping.modelfile,
+    mapping.model,
+    payload.reasoning_effort,
+  )
+  if (!effort) return
+  const listsMax =
+    mapping.model.capabilities.supports.reasoning_effort?.includes("max")
+    ?? false
+  payload.reasoning_effort = effort === "max" && !listsMax ? "xhigh" : effort
+}
+
+/** Applies a Modelfile's settings; the 400 when its on_unsupported is
+ *  error and one can't be applied. */
+function applyChatModelfile(
+  c: Context,
+  {
+    payload,
+    mapping,
+    selectedModel,
+  }: {
+    payload: ChatCompletionsPayload
+    mapping: ModelMappingResult
+    selectedModel: Model | undefined
+  },
+): Response | undefined {
+  if (mapping.status !== "resolved" || !mapping.modelfile || !selectedModel) {
+    return undefined
+  }
+  const refusal = applyModelfileToChat(
+    payload,
+    mapping.modelfile,
+    selectedModel,
+  )
+  return refusal ?
+      c.json(
+        { error: { message: refusal, type: "invalid_request_error" } },
+        400,
+      )
+    : undefined
+}
+
 export async function handleCompletion(c: Context) {
   await checkRateLimit(state)
 
   let payload = await c.req.json<ChatCompletionsPayload>()
   payload.model = reverseId(payload.model)
-  const mapping = resolveModelMapping({
-    requestedModel: payload.model,
-    rules: getConfig().modelMappings ?? [],
-    models: state.models?.data ?? [],
-    endpoint: CHAT_COMPLETIONS_ENDPOINT,
-  })
+  await prepareModelfileContext(payload.model)
+  const mapping = resolveChatModel(payload.model)
   if (mapping.status === "invalid-target") {
     return c.json(modelMappingErrorBody(mapping), 400)
   }
   payload.model = mapping.resolvedModel
+  applyModelfileEffort(payload, mapping)
   debugJsonTail(logger, "Request payload:", { value: payload, tailLength: 400 })
 
   const selectedModel = state.models?.data.find(
@@ -85,6 +148,9 @@ export async function handleCompletion(c: Context) {
   }
 
   if (state.manualApprove) await awaitApproval()
+
+  const refused = applyChatModelfile(c, { payload, mapping, selectedModel })
+  if (refused) return refused
 
   const advertisedMaxTokens = payload.max_tokens
   if (isNullish(payload.max_tokens)) {

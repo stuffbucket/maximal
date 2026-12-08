@@ -18,15 +18,48 @@
  *     can serve; the OpenAI list keeps every model.
  *
  * Neither mapper spreads the source model, so no Copilot-internal field can
- * reach a client.
+ * reach a client. A row a Modelfile serves also carries `modelfile`, built
+ * field by field from the file the same way.
  */
 
+import type { Modelfile } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 
 import { forwardId } from "~/lib/models/anthropic-id-rewrite"
 import { ROUTABLE_ENDPOINTS } from "~/lib/models/claude-auto-models"
 
 const EPOCH_ISO = new Date(0).toISOString()
+
+/** A catalog row to list, and the Modelfile that serves it, if one does. */
+export interface ListedModel {
+  model: Model
+  modelfile?: Modelfile
+}
+
+/** The `modelfile` field of a row a Modelfile serves. */
+export interface ModelfileMark {
+  /** The file's own name. */
+  name: string
+  from: string
+  aliases: Array<string>
+}
+
+function toModelfileMark(modelfile: Modelfile): ModelfileMark {
+  return {
+    name: modelfile.name,
+    from: modelfile.from,
+    aliases: [...(modelfile.aliases ?? [])],
+  }
+}
+
+/** The field to add to a row: `modelfile` for a Modelfile's row, else none. */
+function modelfileField(
+  listed: ListedModel,
+): { modelfile: ModelfileMark } | Record<never, never> {
+  return listed.modelfile ?
+      { modelfile: toModelfileMark(listed.modelfile) }
+    : {}
+}
 
 // ── OpenAI shape ───────────────────────────────────────────────────────────
 
@@ -39,6 +72,7 @@ export interface OpenAiModel {
   description?: string
   max_input_tokens: number
   max_tokens: number
+  modelfile?: ModelfileMark
 }
 
 export interface OpenAiModelList {
@@ -65,20 +99,22 @@ function toDiscoveryMetadata(model: Model): DiscoveryMetadata {
   }
 }
 
-export function toOpenAiModel(model: Model): OpenAiModel {
+export function toOpenAiModel(listed: ListedModel): OpenAiModel {
+  const { model } = listed
   return {
     id: forwardId(model.id),
     object: "model",
     created: 0,
     owned_by: model.vendor,
     ...toDiscoveryMetadata(model),
+    ...modelfileField(listed),
   }
 }
 
-export function openAiModelList(models: Array<Model>): OpenAiModelList {
+export function openAiModelList(models: Array<ListedModel>): OpenAiModelList {
   return {
     object: "list",
-    data: models.map((model) => toOpenAiModel(model)),
+    data: models.map((listed) => toOpenAiModel(listed)),
     has_more: false,
   }
 }
@@ -103,6 +139,7 @@ export interface AnthropicModel {
     structured_outputs: CapabilitySupport
     thinking: CapabilitySupport
   }
+  modelfile?: ModelfileMark
 }
 
 export interface AnthropicModelList {
@@ -112,7 +149,8 @@ export interface AnthropicModelList {
   last_id: string | null
 }
 
-export function toAnthropicModel(model: Model): AnthropicModel {
+export function toAnthropicModel(listed: ListedModel): AnthropicModel {
+  const { model } = listed
   const { supports } = model.capabilities
   const thinkingSupported =
     supports.adaptive_thinking === true
@@ -130,6 +168,7 @@ export function toAnthropicModel(model: Model): AnthropicModel {
       structured_outputs: { supported: supports.structured_outputs === true },
       thinking: { supported: thinkingSupported },
     },
+    ...modelfileField(listed),
   }
 }
 
@@ -142,10 +181,12 @@ function servesMessages(model: Model): boolean {
 }
 
 /** The Anthropic listing holds only models `/v1/messages` can serve. */
-export function anthropicModelList(models: Array<Model>): AnthropicModelList {
+export function anthropicModelList(
+  models: Array<ListedModel>,
+): AnthropicModelList {
   const data = models
-    .filter((model) => servesMessages(model))
-    .map((model) => toAnthropicModel(model))
+    .filter((listed) => servesMessages(listed.model))
+    .map((listed) => toAnthropicModel(listed))
   return {
     data,
     first_id: data[0]?.id ?? null,

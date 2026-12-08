@@ -186,6 +186,17 @@ naming the entity and a quiet `title` tooltip. A destructive one reads
 red (`btn--ghost-destructive`) and always confirms in a `ConfirmDialog`
 (`tone="danger"`) before acting.
 
+## Modelfiles
+
+Settings → Models → Modelfiles (`shell/src/ui/features/models/`) uses the
+Connectors pattern below, in the Connectors classes rather than copies of
+them: a `.connector-table` of name (mono), FROM and status (tick when active,
+else a `.connector-dot` and a word; a notice mark beside the name when an
+active file's model can't take some of its settings), and a row opens the
+file in the same `plugin-details-dialog` shell with an on/off `Switch` in the
+head. The body is the status line and reason, the switched-off settings, an
+About `.kv` (names, FROM, policy, path) and the file's text, read-only.
+
 ## Connectors
 
 Settings → Integrations → Connectors (`shell/src/ui/features/connectors/`).

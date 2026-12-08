@@ -1877,6 +1877,84 @@ html[data-os="macos"] .topbar {
   color: var(--text-strong);
 }
 
+/* ---- Modelfiles ----
+   A typographic subsection between the alias settings and the catalog: the
+   folder's path with the one way to get there, then the files as a table in
+   the Connectors list's classes (.connector-table, .connector-row,
+   .connector-dot). A row opens the file in the connector detail dialog's
+   shell; only what a Modelfile adds is styled here. */
+.modelfiles {
+  padding-block-end: var(--space-5);
+  border-block-end: var(--border-width-hairline) solid var(--border-subtle);
+}
+
+.modelfiles__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.modelfiles__intro {
+  margin: 0;
+  max-width: 65ch;
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--text-muted);
+}
+
+.modelfiles__folder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.modelfiles__folder-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.modelfiles__path {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-base-color);
+  background: var(--surface-control);
+  border: var(--border-width-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-input);
+  overflow-wrap: anywhere;
+}
+
+.modelfile-table .connector-row__type {
+  font-size: var(--text-sm);
+}
+
+/* The settings its model can't take, in the detail dialog. */
+.modelfile-warnings {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--text-base-color);
+  overflow-wrap: anywhere;
+}
+
+/* The file as written: read-only, wrapped, scrolled with the dialog body. */
+.modelfile-text {
+  margin: 0;
+  padding: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--text-base-color);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-control);
+  border: var(--border-width-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-input);
+}
+
 
 .connection-list__add {
   display: flex;
@@ -2896,7 +2974,8 @@ html[data-os="macos"] .topbar {
   background: var(--status-success);
 }
 
-.connector-dot--needs-setup {
+.connector-dot--needs-setup,
+.connector-dot--warning {
   background: var(--status-warning);
 }
 

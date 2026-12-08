@@ -16,6 +16,9 @@ import {
   ANTHROPIC_API_VERSION,
 } from "~/lib/models/anthropic-types"
 import { modelMappingErrorBody } from "~/lib/models/model-mapping"
+import { applyModelfilePrompt } from "~/lib/models/modelfile-apply"
+import { prepareModelfileContext } from "~/lib/models/modelfile-prepare"
+import { modelfiles } from "~/lib/models/modelfiles"
 import { getTokenCount } from "~/lib/models/tokenizer"
 import { state } from "~/lib/runtime-state/state"
 
@@ -96,17 +99,28 @@ export async function handleCountTokens(c: Context) {
     // Desktop's normalizer) back to Copilot's original dot-form before any
     // model lookup happens.
     anthropicPayload.model = reverseId(anthropicPayload.model)
+    await prepareModelfileContext(anthropicPayload.model)
     const config = getConfig()
     const mapping = resolveAnthropicModelAlias({
       requestedModel: anthropicPayload.model,
       rules: config.modelMappings ?? [],
       config: anthropicMessagesConfig(config),
       models: state.models?.data ?? [],
+      modelfiles: modelfiles(),
     })
     if (mapping.status === "invalid-target") {
       return c.json(modelMappingErrorBody(mapping), 400)
     }
-    anthropicPayload.model = mapping.resolvedModel
+    // A Modelfile counts against its FROM model: a long-context variant its
+    // num_ctx picked has the same tokenizer, but no Anthropic model id.
+    anthropicPayload.model =
+      mapping.status === "resolved" && mapping.modelfile ?
+        reverseId(mapping.modelfile.from)
+      : mapping.resolvedModel
+    // Its SYSTEM and example turns are part of what the model reads.
+    if (mapping.status === "resolved" && mapping.modelfile) {
+      applyModelfilePrompt(anthropicPayload, mapping.modelfile)
+    }
 
     // Try Anthropic's real endpoint first (Claude models only)
     const anthropicResult = await countTokensViaAnthropic(c, anthropicPayload)

@@ -78,6 +78,16 @@ eventsRoutes.get("/", (c) =>
       },
     )
 
+    const unsubscribeModelfiles = settingsEventBus.subscribe(
+      "modelfiles.changed",
+      (modelfiles) => {
+        void stream.writeSSE({
+          event: "modelfiles.changed",
+          data: JSON.stringify(modelfiles),
+        })
+      },
+    )
+
     // Held until the stream ends; also released if a snapshot write throws
     // (client gone), so a failed connect doesn't leak the subscriptions.
     const heartbeat = setInterval(() => {
@@ -91,6 +101,7 @@ eventsRoutes.get("/", (c) =>
       unsubscribePlugins()
       unsubscribeBudget()
       unsubscribePresence()
+      unsubscribeModelfiles()
     }
 
     try {

@@ -132,10 +132,14 @@ describe("syncPluginClient", () => {
     expect(client.calls).toHaveLength(1)
     const [{ desired, legacy }] = client.calls
     expect(legacy).toEqual([])
-    expect(desired).toHaveLength(1)
-    expect(desired[0].id).toBe("alpha")
+    // Maximal's own endpoint always comes first, with the app's key.
+    expect(desired).toHaveLength(2)
+    expect(desired[0].id).toBe("maximal")
     expect(desired[0].apiKey).toBe("claude-code-key-1")
-    expect(desired[0].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/alpha$/)
+    expect(desired[0].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/maximal$/)
+    expect(desired[1].id).toBe("alpha")
+    expect(desired[1].apiKey).toBe("claude-code-key-1")
+    expect(desired[1].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp\/alpha$/)
   })
 
   test("projects App Permissions: only Block removes the connector from the client", () => {
@@ -163,6 +167,7 @@ describe("syncPluginClient", () => {
     syncPluginClient(client)
 
     expect(client.calls[0].desired.map((entry) => entry.id)).toEqual([
+      "maximal",
       "alpha",
       "epsilon",
     ])
@@ -195,8 +200,9 @@ describe("syncPluginClient", () => {
     const provisioned = entries.find((entry) => entry.id !== "k-default")
     expect(provisioned).toMatchObject({ label: "claude-code", enabled: true })
     const [{ desired }] = client.calls
-    expect(desired).toHaveLength(1)
+    expect(desired.map((entry) => entry.id)).toEqual(["maximal", "alpha"])
     expect(desired[0].apiKey).toBe(provisioned?.key)
+    expect(desired[1].apiKey).toBe(provisioned?.key)
     expect(desired[0].apiKey).not.toBe("default-key-12345")
     // The key the entry presents resolves to the app, not a connection.
     expect(pluginAccessIdForApiKey(provisioned as ApiKeyEntry)).toBe(
@@ -233,6 +239,19 @@ describe("syncPluginClient", () => {
       },
     })
     syncPluginClient(fakeClient())
+    expect(getConfig().auth?.apiKeyEntries ?? []).toEqual([])
+  })
+
+  test("wants Maximal's own endpoint with no connector on, minting no key for it", () => {
+    writeConfig({})
+    const client = fakeClient()
+
+    syncPluginClient(client)
+
+    const desired = client.calls[0]?.desired ?? []
+    expect(desired.map((entry) => entry.id)).toEqual(["maximal"])
+    expect(desired[0]?.url).toMatch(/\/mcp\/maximal$/)
+    expect(desired[0]?.apiKey).toBeUndefined()
     expect(getConfig().auth?.apiKeyEntries ?? []).toEqual([])
   })
 

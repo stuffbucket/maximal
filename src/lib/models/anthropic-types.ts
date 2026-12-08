@@ -28,7 +28,9 @@ export interface AnthropicMessagesPayload {
   }
   service_tier?: "auto" | "standard_only"
   output_config?: {
-    effort?: "low" | "medium" | "high" | "xhigh" | "max"
+    // `none` and `minimal` aren't Anthropic levels, but clients send them;
+    // native Messages raises them to `low`.
+    effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
   }
   context_management?: {
     edits?: Array<Record<string, unknown> & { type?: string }>

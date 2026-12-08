@@ -6,6 +6,7 @@ import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
 } from "~/lib/models/anthropic-types"
+import type { ModelfileEffort } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 
 import { handleWithWebToolsAgent } from "~/routes/messages/web-tools/flow"
@@ -122,7 +123,11 @@ const post = {
 function app(
   body: AnthropicMessagesPayload,
   deps: Partial<WebToolsUpstreamDeps>,
-  opts: { executor?: FakeExecutor; nativeMessages?: boolean } = {},
+  opts: {
+    executor?: FakeExecutor
+    nativeMessages?: boolean
+    modelfileEffort?: ModelfileEffort
+  } = {},
 ): Hono {
   const { executor = new FakeExecutor(), nativeMessages = true } = opts
   const hono = new Hono()
@@ -134,6 +139,7 @@ function app(
         logger: consola.create({ level: 0 }),
         requestId: "req-native",
         sessionId: "session-native",
+        modelfileEffort: opts.modelfileEffort,
       },
       policy,
       selectedModel: claudeModel,
@@ -297,6 +303,18 @@ describe("native Messages transport, non-streaming", () => {
     await app(next, second.deps).request("/", post)
 
     expect(cachePrefix(second.calls[0])).toBe(cachePrefix(first.calls[0]))
+  })
+
+  test("sends a Modelfile's effort, at a level the model lists", async () => {
+    const body = {
+      ...payload(false),
+      output_config: { effort: "low" as const },
+    }
+    const { deps, calls } = fakeDeps([finalResponse])
+
+    await app(body, deps, { modelfileEffort: "xhigh" }).request("/", post)
+
+    expect(calls[0].payload.output_config).toEqual({ effort: "high" })
   })
 
   test("drops echoed server-tool blocks from the history it sends", async () => {

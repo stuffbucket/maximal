@@ -12,9 +12,14 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
+import type { Modelfile } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 
 import pinned from "~/apps/codex/data/codex-catalog.json" with { type: "json" }
+import {
+  codexAliasEntries,
+  codexModelCatalog,
+} from "~/apps/codex/models-catalog"
 import { getConfig, writeConfig } from "~/lib/config/config"
 import { setModels } from "~/lib/runtime-state/state"
 import { modelRoutes } from "~/routes/models/route"
@@ -270,5 +275,67 @@ describe("GET /v1/models?client_version= (Codex)", () => {
     const plain = entry(models, "plain-model")
     expect(plain.supported_reasoning_levels).toEqual([])
     expect(plain.default_reasoning_level).toBeUndefined()
+  })
+})
+
+function alias(
+  name: string,
+  from: string,
+  reasoningEffort?: Modelfile["reasoningEffort"],
+): Modelfile {
+  return {
+    name,
+    from,
+    file: `${name}.Modelfile`,
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+  }
+}
+
+describe("codexAliasEntries", () => {
+  test("clones the FROM entry under the alias slug without touching it", () => {
+    const catalog = codexModelCatalog([TERRA])
+    const before = structuredClone(catalog)
+    const [entry] = codexAliasEntries(
+      catalog,
+      new Map([["terra-high", alias("terra-high", "gpt-5.6-terra", "high")]]),
+    )
+    expect(entry.slug).toBe("terra-high")
+    expect(entry.display_name).toBe("terra-high")
+    expect(entry.base_instructions).toBe(catalog[0].base_instructions)
+    expect(entry.default_reasoning_level).toBe("high")
+    expect(entry.auto_review_model_override).toBe("gpt-5.6-terra")
+    expect(catalog).toEqual(before)
+    expect(entry.supported_reasoning_levels).not.toBe(
+      catalog[0].supported_reasoning_levels,
+    )
+  })
+
+  test("keeps the FROM default when the Modelfile sets no effort", () => {
+    const catalog = codexModelCatalog([TERRA])
+    const [entry] = codexAliasEntries(
+      catalog,
+      new Map([["terra-plain", alias("terra-plain", "gpt-5.6-terra")]]),
+    )
+    expect(entry.default_reasoning_level).toBe(
+      catalog[0].default_reasoning_level,
+    )
+  })
+
+  test("skips a FROM that isn't in the catalog", () => {
+    expect(
+      codexAliasEntries(
+        codexModelCatalog([TERRA]),
+        new Map([["x", alias("x", "missing")]]),
+      ),
+    ).toEqual([])
+  })
+
+  test("leaves a model with no reasoning levels without a default", () => {
+    const catalog = codexModelCatalog([model({ id: "plain-model" })])
+    const [entry] = codexAliasEntries(
+      catalog,
+      new Map([["p", alias("p", "plain-model", "high")]]),
+    )
+    expect(entry.default_reasoning_level).toBeUndefined()
   })
 })

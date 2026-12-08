@@ -17,6 +17,12 @@ export class EventBus<Events extends object> {
     }
   }
 
+  /** Whether anyone listens for `name`, so a producer can skip building an
+   *  event nobody receives. */
+  hasSubscribers(name: keyof Events): boolean {
+    return (this.handlers.get(name)?.size ?? 0) > 0
+  }
+
   subscribe<Name extends keyof Events>(
     name: Name,
     handler: EventBusHandler<Events[Name]>,

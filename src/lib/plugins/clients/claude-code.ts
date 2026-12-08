@@ -27,6 +27,7 @@ import {
   HELPER_LABEL,
 } from "~/apps/claude-code/config"
 import { claudeCodeRoutingIntended } from "~/apps/claude-code/reconcile"
+import { MAXIMAL_MCP_ID } from "~/lib/api-reference/maximal-api"
 import { atomicWriteJson } from "~/lib/platform/atomic-json"
 import { parseJsonText } from "~/lib/platform/json-text"
 
@@ -54,9 +55,10 @@ export function claudeUserConfigPath(): string {
     : path.join(os.homedir(), ".claude.json")
 }
 
-/** The name of Maximal's entry for plugin `id`. */
+/** The name of Maximal's entry for plugin `id`; Maximal's own endpoint is
+ *  plain `maximal`. */
 export function entryName(id: string): string {
-  return `${ENTRY_PREFIX}${id}`
+  return id === MAXIMAL_MCP_ID ? MAXIMAL_MCP_ID : `${ENTRY_PREFIX}${id}`
 }
 
 type Servers = Record<string, unknown>
@@ -88,6 +90,7 @@ function pointsAtMaximal(value: unknown, id: string): boolean {
 
 /** Whether `name` → `value` is an entry Maximal wrote (`maximal-<id>`). */
 export function isMaximalEntry(name: string, value: unknown): boolean {
+  if (name === MAXIMAL_MCP_ID) return pointsAtMaximal(value, MAXIMAL_MCP_ID)
   if (!name.startsWith(ENTRY_PREFIX)) return false
   return pointsAtMaximal(value, name.slice(ENTRY_PREFIX.length))
 }

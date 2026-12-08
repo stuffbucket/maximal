@@ -202,6 +202,51 @@ export const ModelsListResponse = z.object({
 })
 export type ModelsListResponse = z.infer<typeof ModelsListResponse>
 
+/** One Modelfile, as GET/PUT `/settings/api/modelfiles` show it. */
+export const ModelfileEntry = z.object({
+  /** The name its file name gives it. */
+  name: z.string(),
+  /** Its path on disk. */
+  file: z.string(),
+  /** In `models/disabled/`: ignored until enabled. */
+  disabled: z.boolean(),
+  /** The file's text. */
+  text: z.string(),
+  state: z.enum(["active", "invalid", "conflict", "unavailable", "disabled"]),
+  /** Why it isn't active. */
+  reason: z.string().optional(),
+  /** For an active file: what can't be applied as written to its model. */
+  warnings: z.array(z.string()).optional(),
+  /** Its `on_unsupported`, when it parses. */
+  policy: z.enum(["drop", "warn", "error"]).optional(),
+  /** Its `FROM`, when it parses. */
+  from: z.string().optional(),
+  /** The extra names its `ALIAS` lines claim, in file order. */
+  aliases: z.array(z.string()),
+})
+export type ModelfileEntry = z.infer<typeof ModelfileEntry>
+
+/** GET `/settings/api/modelfiles` and the `modelfiles.changed` event. */
+export const ModelfilesListResponse = z.object({
+  /** The folder Modelfiles are read from. */
+  folder: z.string(),
+  files: z.array(ModelfileEntry),
+})
+export type ModelfilesListResponse = z.infer<typeof ModelfilesListResponse>
+
+/** PUT `/settings/api/modelfiles/:name`: `text` creates or overwrites the
+ *  file (it must parse); `enabled` moves it in or out of `models/disabled/`. */
+export const ModelfileUpdateRequest = z
+  .object({
+    text: z.string().optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict()
+  .refine((body) => body.text !== undefined || body.enabled !== undefined, {
+    message: "Send text, enabled, or both",
+  })
+export type ModelfileUpdateRequest = z.infer<typeof ModelfileUpdateRequest>
+
 /** Structured error envelope. Mirrors what Hono routes already emit
  *  via forwardError, so the shell can render either source uniformly. */
 export const ApiErrorBody = z.object({

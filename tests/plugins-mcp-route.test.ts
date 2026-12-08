@@ -341,6 +341,67 @@ describe("/mcp/<pluginId>", () => {
 })
 
 describe("/mcp: aggregate connector server", () => {
+  test("lists maximal_api first, and it describes the REST API", async () => {
+    const client = await connect(null)
+    const tools = (await client.listTools()).tools
+    expect(tools[0]?.name).toBe("maximal_api")
+    expect(tools[0]?.annotations?.readOnlyHint).toBe(true)
+
+    const overview = await client.callTool({
+      name: "maximal_api",
+      arguments: {},
+    })
+    // A description is a successful call, not a failed one.
+    expect(overview.isError).toBeFalsy()
+    const listed = JSON.parse(
+      (overview.content as Array<{ text: string }>)[0]?.text ?? "{}",
+    ) as { sections: Array<{ name: string }>; baseUrl: string }
+    expect(listed.sections.map((section) => section.name)).toEqual([
+      "modelfiles",
+    ])
+    expect(listed.baseUrl).toStartWith("http://127.0.0.1:")
+
+    const section = await client.callTool({
+      name: "maximal_api",
+      arguments: { section: "modelfiles" },
+    })
+    const described = JSON.parse(
+      (section.content as Array<{ text: string }>)[0]?.text ?? "{}",
+    ) as {
+      endpoints: Array<{ method: string; path: string; response: unknown }>
+    }
+    expect(
+      described.endpoints.map(
+        (endpoint) => `${endpoint.method} ${endpoint.path}`,
+      ),
+    ).toEqual([
+      "GET /settings/api/modelfiles",
+      "PUT /settings/api/modelfiles/{name}",
+    ])
+    expect(described.endpoints[0]?.response).toMatchObject({ type: "object" })
+  })
+
+  test("/mcp/maximal lists only Maximal's own tools and refuses others", async () => {
+    const client = await connect("maximal")
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual([
+      "maximal_api",
+    ])
+    const other = await client.callTool({ name: "demo__echo", arguments: {} })
+    expect(other.isError).toBe(true)
+
+    const own = await client.callTool({ name: "maximal_api", arguments: {} })
+    expect(own.isError).toBeFalsy()
+    expect((own.content as Array<{ text: string }>)[0]?.text ?? "").toContain(
+      '"modelfiles"',
+    )
+  })
+
+  test("isn't listed on a single connector's endpoint", async () => {
+    const client = await connect("demo")
+    const tools = (await client.listTools()).tools.map((tool) => tool.name)
+    expect(tools).not.toContain("maximal_api")
+  })
+
   test("namespaces every connector's tools behind one Maximal server", async () => {
     const client = await connect(null)
     expect(client.getServerVersion()?.name).toBe("maximal")
@@ -717,8 +778,12 @@ function configure(
   })
 }
 
+/** The connector tools a client sees; Maximal's own `maximal_api`, which
+ *  the aggregate endpoint always lists first, is pinned separately. */
 const names = async (client: Client) =>
-  (await client.listTools()).tools.map((tool) => tool.name)
+  (await client.listTools()).tools
+    .map((tool) => tool.name)
+    .filter((name) => name !== "maximal_api")
 
 describe("/mcp/<pluginId>: App Permissions", () => {
   test("legacy clients: a listed app is allowed, an unlisted app is blocked, connections and keyless callers keep access", async () => {
