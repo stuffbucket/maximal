@@ -1,8 +1,8 @@
 /**
  * The Modelfile folder for the UI harness and Storybook: seeds, and a mock of
- * `/settings/api/modelfiles` (GET with a `name` glob, PUT with `enabled` or
- * `text`) that keeps its own state and reports every change, as the real
- * route does with `modelfiles.changed`.
+ * `/settings/api/modelfiles` (GET with a `name` glob, PUT with `enabled`)
+ * that keeps its own state and reports every change, as the real route does
+ * with `modelfiles.changed`.
  *
  * Browser-safe, like ui-harness-api.ts: web-standard Request/Response only.
  */
@@ -198,8 +198,7 @@ export function createModelfilesMock(seed: ModelfileSeed): ModelfilesMock {
     const file = files.find((candidate) => candidate.name === name)
     if (!file) return refusal(`No Modelfile named "${name}".`, 404)
     const before = JSON.stringify(list())
-    if (body.data.text !== undefined) file.text = body.data.text
-    if (body.data.enabled !== undefined) file.disabled = !body.data.enabled
+    file.disabled = !body.data.enabled
     // Like the real route: an event only when the folder actually changed.
     if (JSON.stringify(list()) !== before) emit()
     return json(entryOf(file))

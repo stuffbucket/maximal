@@ -338,25 +338,26 @@ path sits above the table with a button that shows it in the file manager
 (in a browser, a Copy button instead). Files are written in an editor; the
 section has none.
 
-Write files with any editor, drop them into the folder, or use Maximal's
-Settings API (the same API the Settings screen uses):
+Write files with any editor and drop them into the folder. Maximal's
+Settings API (the same API the Settings screen uses) reads the folder and
+turns files off and on; it never writes a Modelfile:
 
 - `GET /settings/api/modelfiles?name=<glob>` lists every Modelfile whose
   name matches (`*` and `?`; default `*`): its text, its status, reason,
   warnings, `on_unsupported`, `FROM` and `ALIAS` names, and whether it is
   disabled, plus the folder.
-- `PUT /settings/api/modelfiles/<name>` with `{ "text": "..." }` creates or
-  overwrites the file. The text must parse: if it doesn't, the `400` names
-  the line and nothing is written. With `{ "enabled": false }` it moves the
+- `PUT /settings/api/modelfiles/<name>` with `{ "enabled": false }` moves the
   file into `models/disabled/`, and `true` moves it back (`404` when there is
-  no such file). Both can be sent together. The reply is the file's new
-  entry. Names are compared ignoring case, and a PUT never replaces another
-  file: a name that differs from an existing one only in case, or a move
-  onto a file of the same name already in the other folder, gets a `409`
-  and nothing changes.
+  no file with exactly that name). The reply is the file's new entry. It
+  never replaces another file: a move onto a file of the same name (ignoring
+  case) already in the other folder, or one that appears there while it
+  moves, gets a `409` and nothing changes. So `{ "enabled": true }` for a file
+  in `models/` that also has a same-name copy in `models/disabled/` answers
+  `409` (two files share the name), not `200`. A `models/disabled` that
+  exists but isn't a folder also gets a `409`.
 
 Both take the same API key as the rest of the Settings API when Maximal
-enforces keys. Every change made through the API, every file added, changed
+enforces keys. Every move made through the API, every file added, changed
 or removed in `models/` itself, and every change to a file's status (for
 example when the model catalog changes) is also sent as a
 `modelfiles.changed` event on `/settings/api/events`. Files edited by hand

@@ -14,14 +14,16 @@
 import { describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
-import type { AuthStatus } from "~/lib/config/settings-types"
-
 import {
   createAuthMiddleware,
   extractRequestApiKey,
   SSE_EVENTS_PATH,
 } from "~/lib/auth/request-auth"
 import { settingsEventBus } from "~/lib/config/settings-events"
+import {
+  type AuthStatus,
+  ModelfilesListResponse,
+} from "~/lib/config/settings-types"
 import { eventsRoutes } from "~/routes/settings/events"
 
 function mount(): Hono {
@@ -159,6 +161,27 @@ describe("GET /settings/api/events (SSE)", () => {
     const frame = await readUntil(reader, "octocat-sse-probe")
     expect(frame).toContain("octocat-sse-probe")
     expect(frame).toContain('"state":"authenticated"')
+    controller.abort()
+    await reader.cancel().catch(() => undefined)
+  })
+})
+
+describe("GET /settings/api/events forwards modelfiles.changed", () => {
+  test("as a named frame whose data is the Modelfile list", async () => {
+    const app = mount()
+    const controller = new AbortController()
+    const res = await app.request(SSE_EVENTS_PATH, {
+      signal: controller.signal,
+    })
+    const reader = bodyReader(res)
+    await readUntil(reader, "event: auth.changed")
+    const list = { folder: "/probe/modelfiles-sse", files: [] }
+    settingsEventBus.publish("modelfiles.changed", list)
+
+    const text = await readUntil(reader, "/probe/modelfiles-sse")
+    const frame = text.slice(text.lastIndexOf("event: modelfiles.changed"))
+    const data = /^data: (.*)$/m.exec(frame)?.[1] ?? ""
+    expect(ModelfilesListResponse.parse(JSON.parse(data))).toEqual(list)
     controller.abort()
     await reader.cancel().catch(() => undefined)
   })

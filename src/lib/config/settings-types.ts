@@ -234,17 +234,11 @@ export const ModelfilesListResponse = z.object({
 })
 export type ModelfilesListResponse = z.infer<typeof ModelfilesListResponse>
 
-/** PUT `/settings/api/modelfiles/:name`: `text` creates or overwrites the
- *  file (it must parse); `enabled` moves it in or out of `models/disabled/`. */
+/** PUT `/settings/api/modelfiles/:name`: `enabled` moves the file out of
+ *  `models/disabled/` (true) or into it (false). */
 export const ModelfileUpdateRequest = z
-  .object({
-    text: z.string().optional(),
-    enabled: z.boolean().optional(),
-  })
+  .object({ enabled: z.boolean() })
   .strict()
-  .refine((body) => body.text !== undefined || body.enabled !== undefined, {
-    message: "Send text, enabled, or both",
-  })
 export type ModelfileUpdateRequest = z.infer<typeof ModelfileUpdateRequest>
 
 /** Structured error envelope. Mirrors what Hono routes already emit

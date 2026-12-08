@@ -198,6 +198,24 @@ describe("createModelfileRegistry", () => {
     },
   )
 
+  test("a listener that throws is logged, and the others still hear", () => {
+    const warn = silentWarn()
+    const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
+    registry.current()
+    let heard = 0
+    registry.subscribe?.(() => {
+      throw new Error("listener broke")
+    })
+    registry.subscribe?.(() => {
+      heard += 1
+    })
+    write("a.Modelfile", "FROM claude-opus-5.5\n")
+
+    expect(registry.current().has("a")).toBe(true)
+    expect(heard).toBe(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
   test("ignores files whose names aren't valid Modelfile names", () => {
     const warn = silentWarn()
     write("notes.txt", "FROM claude-opus-5.5\n")
