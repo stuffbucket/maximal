@@ -49,6 +49,13 @@ export interface SendRequestInit extends Omit<RequestInit, "headers"> {
    * change which credential the host selects.
    */
   githubToken?: string
+  /**
+   * Use this Anthropic key for a direct-Anthropic request instead of the
+   * usual config-then-environment one. For a lookup that may only use the
+   * key configured in Maximal. Like `githubToken`, it supplies a value; the
+   * host still selects which credential is attached.
+   */
+  anthropicApiKey?: string
 }
 
 /**
@@ -83,14 +90,14 @@ function isSameOrigin(url: string, baseUrl: string): boolean {
 function attachHostAuth(
   url: string,
   headers: Headers,
-  githubTokenOverride?: string,
+  overrides: Pick<SendRequestInit, "githubToken" | "anthropicApiKey"> = {},
 ): void {
   if (isSameOrigin(url, copilotBaseUrl(state))) {
     headers.set("authorization", `Bearer ${state.copilotToken}`)
     return
   }
   if (isSameOrigin(url, getGitHubApiBaseUrl())) {
-    const token = githubTokenOverride ?? state.githubToken
+    const token = overrides.githubToken ?? state.githubToken
     // opencode's GitHub OAuth app expects a Bearer token; the standard
     // (VS Code) identity expects the legacy `token <x>` scheme.
     headers.set(
@@ -102,7 +109,7 @@ function attachHostAuth(
   if (isSameOrigin(url, ANTHROPIC_API_BASE_URL)) {
     // Direct Anthropic API (count_tokens). Key from config/env/file; callers
     // gate on its presence but never read it.
-    const key = getAnthropicApiKey()
+    const key = overrides.anthropicApiKey ?? getAnthropicApiKey()
     if (key) headers.set("x-api-key", key)
     return
   }
@@ -135,6 +142,7 @@ function dispatch(
     signal,
     headers: _headers,
     githubToken: _token,
+    anthropicApiKey: _anthropicKey,
     ...rest
   } = init
   return fetch(url, {
@@ -193,7 +201,7 @@ export async function sendRequest(
   init: SendRequestInit = {},
 ): Promise<Response> {
   const merged = new Headers(init.headers)
-  attachHostAuth(url, merged, init.githubToken)
+  attachHostAuth(url, merged, init)
   const startedAt = performance.now()
   try {
     return await dispatch(url, merged, init)

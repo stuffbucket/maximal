@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import consola from "consola"
+import fs from "node:fs"
+import path from "node:path"
 
 import type { Model } from "~/services/copilot/get-models"
 
+import { getConfig, writeConfig } from "~/lib/config/config"
 import {
   __setContextLookupForTests,
   chooseContextModel,
@@ -10,6 +13,7 @@ import {
   contextWindowOf,
   lookUpContextWindows,
 } from "~/lib/models/modelfile-context"
+import { PATHS } from "~/lib/platform/paths"
 
 function model(
   id: string,
@@ -48,8 +52,19 @@ const BLANK = model("mystery", {})
 const BLANK_1M_OF_OPUS = model("claude-opus-4.7-1m", {})
 const BLANK_1M = model("mystery-1m", {})
 
+const originalFetch = globalThis.fetch
+const originalConfig = getConfig()
+const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY
+
 afterEach(() => {
   __setContextLookupForTests(undefined)
+  globalThis.fetch = originalFetch
+  writeConfig(originalConfig)
+  if (originalAnthropicApiKey === undefined) {
+    delete process.env.ANTHROPIC_API_KEY
+  } else {
+    process.env.ANTHROPIC_API_KEY = originalAnthropicApiKey
+  }
 })
 
 describe("contextWindowOf", () => {
@@ -138,6 +153,31 @@ describe("chooseContextModel", () => {
 })
 
 describe("chooseContextModel's candidates", () => {
+  test("picks the smallest variant that fits, whatever order they're in", () => {
+    const opus2m = model("claude-opus-4.7-2m", {
+      max_context_window_tokens: 2_000_000,
+    })
+    for (const models of [
+      [OPUS, opus2m, OPUS_1M],
+      [OPUS, OPUS_1M, opus2m],
+    ]) {
+      expect(chooseContextModel(OPUS, 500_000, { models })).toEqual({
+        status: "ok",
+        model: OPUS_1M,
+      })
+    }
+  })
+
+  test("skips a variant that isn't a chat model when no endpoint is given", () => {
+    const embed = {
+      ...OPUS_1M,
+      capabilities: { ...OPUS_1M.capabilities, type: "embeddings" },
+    }
+    expect(
+      chooseContextModel(OPUS, 1_000_000, { models: [OPUS, embed] }),
+    ).toEqual({ status: "too-small", largest: 200_000 })
+  })
+
   test("skips a variant that isn't a chat model or lacks the endpoint", () => {
     const embed = {
       ...OPUS_1M,
@@ -239,7 +279,7 @@ describe("lookUpContextWindows", () => {
   })
 
   test("refreshes the catalog at most once a minute", async () => {
-    let now = 0
+    let now = 1_000_000
     const refreshCatalog = mock(() => Promise.resolve())
     __setContextLookupForTests({
       refreshCatalog,
@@ -248,16 +288,16 @@ describe("lookUpContextWindows", () => {
     })
 
     await lookUpContextWindows(() => ["mystery"])
-    now = 59_999
+    now = 1_059_999
     await lookUpContextWindows(() => ["mystery"])
     expect(refreshCatalog).toHaveBeenCalledTimes(1)
-    now = 60_000
+    now = 1_060_000
     await lookUpContextWindows(() => ["mystery"])
     expect(refreshCatalog).toHaveBeenCalledTimes(2)
   })
 
   test("doesn't ask a provider again for ten minutes after it had no answer", async () => {
-    let now = 0
+    let now = 1_000_000
     const anthropicWindow = mock(() => Promise.resolve(undefined))
     __setContextLookupForTests({
       refreshCatalog: () => Promise.resolve(),
@@ -266,12 +306,38 @@ describe("lookUpContextWindows", () => {
     })
 
     await lookUpContextWindows(() => ["mystery"])
-    now = 9 * 60_000
+    now = 1_000_000 + 9 * 60_000
     await lookUpContextWindows(() => ["mystery"])
     expect(anthropicWindow).toHaveBeenCalledTimes(1)
-    now = 10 * 60_000
+    now = 1_000_000 + 10 * 60_000
     await lookUpContextWindows(() => ["mystery"])
     expect(anthropicWindow).toHaveBeenCalledTimes(2)
+  })
+
+  test("a lookup during a catalog refresh waits for that refresh", async () => {
+    const { promise, resolve } = Promise.withResolvers<undefined>()
+    let unknown = ["mystery"]
+    const refreshCatalog = mock(() =>
+      promise.then(() => {
+        unknown = []
+      }),
+    )
+    const anthropicWindow = mock(() => Promise.resolve(1_000_000))
+    __setContextLookupForTests({
+      refreshCatalog,
+      anthropicWindow,
+      now: () => 1_000_000,
+    })
+
+    const first = lookUpContextWindows(() => unknown)
+    const second = lookUpContextWindows(() => unknown)
+    await Bun.sleep(0)
+    expect(anthropicWindow).not.toHaveBeenCalled()
+    resolve(undefined)
+    await Promise.all([first, second])
+
+    expect(refreshCatalog).toHaveBeenCalledTimes(1)
+    expect(anthropicWindow).not.toHaveBeenCalled()
   })
 
   test("a failed catalog refresh still lets the provider be asked", async () => {
@@ -288,5 +354,146 @@ describe("lookUpContextWindows", () => {
 
     expect(warn).toHaveBeenCalledTimes(1)
     expect(anthropicWindow).toHaveBeenCalledWith("mystery")
+  })
+})
+
+function stubFetch(
+  answer: () => Promise<Response>,
+): Array<{ url: string; headers: Headers }> {
+  const calls: Array<{ url: string; headers: Headers }> = []
+  globalThis.fetch = Object.assign(
+    (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: input instanceof Request ? input.url : input.toString(),
+        headers: new Headers(init?.headers),
+      })
+      return answer()
+    },
+    { preconnect: originalFetch.preconnect },
+  )
+  return calls
+}
+
+function json(body: unknown, status = 200): Promise<Response> {
+  return Promise.resolve(Response.json(body, { status }))
+}
+
+/** Uses the real Anthropic lookup; only the catalog refresh and clock are
+ *  stubbed. */
+function useRealLookup(now: () => number = () => 1_000_000): void {
+  __setContextLookupForTests({ refreshCatalog: () => Promise.resolve(), now })
+}
+
+function configureKey(key: string | undefined): void {
+  writeConfig({ ...originalConfig, anthropicApiKey: key })
+}
+
+async function lookUp(id: string): Promise<void> {
+  await lookUpContextWindows(() => [id])
+}
+
+describe("anthropicWindow", () => {
+  const OPUS_BLANK = model("claude-opus-4.7", {})
+
+  test("doesn't ask about a model that isn't Claude", async () => {
+    configureKey("configured-key")
+    const calls = stubFetch(() => json({ max_input_tokens: 1_000_000 }))
+    useRealLookup()
+
+    await lookUp("mystery")
+
+    expect(calls).toEqual([])
+  })
+
+  test("doesn't ask without a key", async () => {
+    configureKey(undefined)
+    delete process.env.ANTHROPIC_API_KEY
+    const calls = stubFetch(() => json({ max_input_tokens: 1_000_000 }))
+    useRealLookup()
+
+    await lookUp("claude-opus-4.7")
+
+    expect(calls).toEqual([])
+    expect(contextWindowOf(OPUS_BLANK)).toBeUndefined()
+  })
+
+  test("doesn't ask with only ANTHROPIC_API_KEY in the environment", async () => {
+    configureKey(undefined)
+    process.env.ANTHROPIC_API_KEY = "env-key"
+    const calls = stubFetch(() => json({ max_input_tokens: 1_000_000 }))
+    useRealLookup()
+
+    await lookUp("claude-opus-4.7")
+
+    expect(calls).toEqual([])
+    expect(contextWindowOf(OPUS_BLANK)).toBeUndefined()
+  })
+
+  test("asks with the key saved in Maximal's secrets file, not the environment's", async () => {
+    configureKey(undefined)
+    process.env.ANTHROPIC_API_KEY = "env-key"
+    const dir = path.join(PATHS.APP_DIR, "secrets")
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const file = path.join(dir, "anthropic")
+    fs.writeFileSync(file, "file-key\n", { mode: 0o600 })
+    try {
+      const calls = stubFetch(() => json({ max_input_tokens: 1_000_000 }))
+      useRealLookup()
+
+      await lookUp("claude-opus-4.7")
+
+      expect(calls[0]?.headers.get("x-api-key")).toBe("file-key")
+    } finally {
+      fs.rmSync(file, { force: true })
+    }
+  })
+
+  test("asks Anthropic once with the configured key and learns the window", async () => {
+    configureKey("configured-key")
+    process.env.ANTHROPIC_API_KEY = "env-key"
+    const calls = stubFetch(() => json({ max_input_tokens: 1_000_000 }))
+    useRealLookup()
+
+    await lookUp("claude-opus-4.7")
+
+    expect(calls.map(({ url }) => url)).toEqual([
+      "https://api.anthropic.com/v1/models/claude-opus-4-7",
+    ])
+    expect(calls[0]?.headers.get("x-api-key")).toBe("configured-key")
+    expect(calls[0]?.headers.get("anthropic-version")).toBeString()
+    expect(contextWindowOf(OPUS_BLANK)).toBe(1_000_000)
+  })
+
+  test.each([
+    ["a 404", () => json({ error: "not found" }, 404)],
+    ["a window of 0", () => json({ max_input_tokens: 0 })],
+    ["a window that isn't a number", () => json({ max_input_tokens: "1m" })],
+    ["no window", () => json({ id: "claude-opus-4-7" })],
+  ])(
+    "learns nothing from %s and doesn't ask again for ten minutes",
+    async (_label, answer) => {
+      configureKey("configured-key")
+      const calls = stubFetch(answer)
+      let now = 1_000_000
+      useRealLookup(() => now)
+
+      await lookUp("claude-opus-4.7")
+      expect(contextWindowOf(OPUS_BLANK)).toBeUndefined()
+      now += 9 * 60_000
+      await lookUp("claude-opus-4.7")
+
+      expect(calls).toHaveLength(1)
+    },
+  )
+
+  test("a request that fails still resolves, learning nothing", async () => {
+    configureKey("configured-key")
+    const calls = stubFetch(() => Promise.reject(new Error("offline")))
+    useRealLookup()
+
+    await lookUp("claude-opus-4.7")
+
+    expect(calls).toHaveLength(1)
+    expect(contextWindowOf(OPUS_BLANK)).toBeUndefined()
   })
 })

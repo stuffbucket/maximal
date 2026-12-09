@@ -2,7 +2,7 @@ import consola from "consola"
 
 import type { Model } from "~/services/copilot/get-models"
 
-import { getAnthropicApiKey } from "~/lib/config/config"
+import { getConfiguredAnthropicApiKey } from "~/lib/config/config"
 import { GITHUB_API_TIMEOUT_MS } from "~/lib/http/http-timeouts"
 import { sendRequest } from "~/lib/http/send-request"
 import { cacheModels } from "~/lib/platform/utils"
@@ -156,10 +156,11 @@ interface AnthropicModelInfo {
   max_input_tokens?: unknown
 }
 
+/** Asks only with the key configured in Maximal, never ANTHROPIC_API_KEY
+ *  from the environment: without one, nothing is sent. */
 async function anthropicWindow(copilotId: string): Promise<number | undefined> {
-  if (!copilotId.startsWith("claude-") || !getAnthropicApiKey()) {
-    return undefined
-  }
+  const key = getConfiguredAnthropicApiKey()
+  if (!copilotId.startsWith("claude-") || !key) return undefined
   // Copilot uses dotted versions (claude-opus-5.5); Anthropic uses dashes.
   const id = copilotId.replaceAll(".", "-")
   try {
@@ -167,6 +168,7 @@ async function anthropicWindow(copilotId: string): Promise<number | undefined> {
       `https://api.anthropic.com/v1/models/${encodeURIComponent(id)}`,
       {
         headers: { "anthropic-version": ANTHROPIC_API_VERSION },
+        anthropicApiKey: key,
         timeoutMs: GITHUB_API_TIMEOUT_MS,
       },
     )

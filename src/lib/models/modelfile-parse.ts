@@ -106,10 +106,13 @@ interface Instruction {
 
 const TRIPLE = '"""'
 
-/** Splits `text` into instructions, joining `"""` values that span lines. */
+/** Splits `text` into instructions, joining `"""` values that span lines.
+ *  On failure, `before` holds the instructions read before the bad one. */
 function instructionsOf(
   lines: ReadonlyArray<string>,
-): Array<Instruction> | { line: number; message: string } {
+):
+  | Array<Instruction>
+  | { line: number; message: string; before: Array<Instruction> } {
   const out: Array<Instruction> = []
   for (let index = 0; index < lines.length; index += 1) {
     const raw = (lines[index] ?? "").trim()
@@ -132,7 +135,9 @@ function instructionsOf(
           break
         }
       }
-      if (!closed) return { line, message: `${word}'s """ is never closed` }
+      if (!closed) {
+        return { line, message: `${word}'s """ is never closed`, before: out }
+      }
       rest = parts.join("\n")
     }
     const closes = rest.lastIndexOf(TRIPLE)
@@ -141,7 +146,11 @@ function instructionsOf(
       && rest.indexOf(TRIPLE) !== closes
       && rest.slice(closes + TRIPLE.length).trim() !== ""
     ) {
-      return { line, message: `${word} has text after its closing """` }
+      return {
+        line,
+        message: `${word} has text after its closing """`,
+        before: out,
+      }
     }
     out.push({ line, word, rest })
   }
@@ -442,13 +451,13 @@ function applyInstruction(
   }
 }
 
-/** Every name an `ALIAS` instruction gives that is a valid name. */
-function aliasesIn(lines: ReadonlyArray<string>): Array<string> {
+/** Every name an `ALIAS` instruction gives that is a valid name. Reads
+ *  instructions, not raw lines, so text inside a `"""` value claims nothing. */
+function aliasesIn(instructions: ReadonlyArray<Instruction>): Array<string> {
   const aliases: Array<string> = []
-  for (const raw of lines) {
-    const [word, rest] = splitFirst(raw.trim())
+  for (const { word, rest } of instructions) {
     const alias = unquote(rest)
-    if (word.toUpperCase() !== "ALIAS" || !ALIAS_NAME.test(alias)) continue
+    if (word !== "ALIAS" || !ALIAS_NAME.test(alias)) continue
     if (!aliases.includes(alias)) aliases.push(alias)
   }
   return aliases
@@ -457,9 +466,9 @@ function aliasesIn(lines: ReadonlyArray<string>): Array<string> {
 function fail(
   line: number | null,
   message: string,
-  lines: ReadonlyArray<string>,
+  instructions: ReadonlyArray<Instruction>,
 ): ParseResult {
-  const aliases = aliasesIn(lines)
+  const aliases = aliasesIn(instructions)
   return aliases.length > 0 ?
       { ok: false, line, message, aliases }
     : { ok: false, line, message }
@@ -509,7 +518,7 @@ export function parseModelfile(file: string, text: string): ParseResult {
 
   const instructions = instructionsOf(lines)
   if (!Array.isArray(instructions)) {
-    return fail(instructions.line, instructions.message, lines)
+    return fail(instructions.line, instructions.message, instructions.before)
   }
   const draft: Draft = {
     name,
@@ -522,8 +531,10 @@ export function parseModelfile(file: string, text: string): ParseResult {
   }
   for (const instruction of instructions) {
     const message = applyInstruction(draft, instruction)
-    if (message !== null) return fail(instruction.line, message, lines)
+    if (message !== null) return fail(instruction.line, message, instructions)
   }
-  if (draft.from === undefined) return fail(null, "FROM is required", lines)
+  if (draft.from === undefined) {
+    return fail(null, "FROM is required", instructions)
+  }
   return { ok: true, modelfile: modelfileOf(draft, draft.from, file) }
 }
