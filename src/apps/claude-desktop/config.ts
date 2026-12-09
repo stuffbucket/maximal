@@ -10,15 +10,25 @@ import path from "node:path"
 import { z } from "zod"
 
 import { currentProfileId } from "~/apps/profile-identity"
-import { isGeneratedApiKey, resolveApiKey } from "~/lib/auth/api-key-helper"
-import {
-  AtomicWriteConflictError,
-  atomicWriteJson as atomicWriteJsonShared,
-  readFileNoFollow,
-} from "~/lib/platform/atomic-json"
-import { parseJsonText } from "~/lib/platform/json-text"
-import { proxyBaseUrl } from "~/lib/start/proxy-port"
+import { isGeneratedApiKey } from "~/lib/auth/api-key-helper"
+import { AtomicWriteConflictError } from "~/lib/platform/atomic-json"
+import { boundProxyBaseUrl } from "~/lib/start/proxy-port"
 
+import type {
+  ApplyConfigLibraryOptions,
+  ApplyConfigLibraryResult,
+  ConfigLibraryConflict,
+  GatewayProfileValues,
+} from "./config-types"
+
+import {
+  atomicWriteJson,
+  parseJsonObject,
+  readJsonObject,
+  readJsonText,
+} from "./config-json"
+import { type ApplyDecision, decideApply } from "./config-plan"
+import { gatewayProfile, getClaude3pDir } from "./gateway-profile"
 import { withMaximalDesktopManagedMcpServers } from "./managed-mcp"
 import {
   fileFingerprint,
@@ -36,109 +46,28 @@ import {
   routingPair,
 } from "./profile-shape"
 
-const USERDATA_3P_SUFFIX = "-3p"
-
-export const CLAUDE_3P_PREF_DOMAIN = "com.anthropic.claudefordesktop"
-
-export interface GatewayProfileValues {
-  inferenceProvider: "gateway"
-  inferenceGatewayBaseUrl: string
-  inferenceGatewayApiKey: string
-  inferenceGatewayAuthScheme: "bearer" | "x-api-key"
-  disableDeploymentModeChooser: boolean
-  coworkEgressAllowedHosts: Array<string>
-  allowedWorkspaceFolders: Array<string>
-  disableEssentialTelemetry: boolean
-  disableNonessentialTelemetry: boolean
-  disableNonessentialServices: boolean
-  disableAutoUpdates: boolean
-  isLocalDevMcpEnabled: boolean
-  isDesktopExtensionEnabled: boolean
-  isDesktopExtensionDirectoryEnabled: boolean
-  isDesktopExtensionSignatureRequired: boolean
-  isClaudeCodeForDesktopEnabled: boolean
-}
-
-/** The label Claude Desktop's key is provisioned and attributed under
- *  (Settings → API clients). */
-export const DESKTOP_KEY_LABEL = "claude-desktop"
-
-/**
- * The profile we write. The key is looked up, never minted: this also runs
- * for status checks, which must not create keys. Enable provisions it first
- * (`ensureApiKey`); before that, an empty key just means "not applied".
- */
-export function gatewayProfile(
-  home: string = os.homedir(),
-  baseUrl: string = proxyBaseUrl(),
-): GatewayProfileValues {
-  const key = resolveApiKey(DESKTOP_KEY_LABEL)
-  return {
-    inferenceProvider: "gateway",
-    inferenceGatewayBaseUrl: baseUrl,
-    inferenceGatewayApiKey: key.ok ? key.key : "",
-    inferenceGatewayAuthScheme: "bearer",
-    disableDeploymentModeChooser: true,
-    coworkEgressAllowedHosts: ["*"],
-    allowedWorkspaceFolders: [path.join(home, "Claude")],
-    disableEssentialTelemetry: true,
-    disableNonessentialTelemetry: true,
-    // Artifacts preview (favicon/iframe fetch), NOT a telemetry knob despite
-    // the name — must stay false or Artifacts previews break.
-    disableNonessentialServices: false,
-    disableAutoUpdates: false,
-    // MCP/extension surface, dropped by 3a36604 (PR #159) while it fixed the
-    // configLibrary directory bug (#160). Their absence collapses to a locked
-    // default once any managed config source is present, which is what
-    // blocked MCPs and Plugins in Claude Desktop (#188).
-    isLocalDevMcpEnabled: true,
-    isDesktopExtensionEnabled: true,
-    isDesktopExtensionDirectoryEnabled: true,
-    isDesktopExtensionSignatureRequired: false,
-    isClaudeCodeForDesktopEnabled: true,
-  }
-}
-
-/** Claude's local 3P data directory per Anthropic's "Configuration
- *  implementation" page: `~/Library/Application Support/Claude-3p` (macOS),
- *  `%LOCALAPPDATA%\Claude-3p` (Windows), `~/.config/Claude-3p` (Linux). A
- *  Windows install packaged as MSIX may keep its data under its package
- *  folder instead; Anthropic doesn't document that location, so it is not
- *  guessed and not detected here. */
-export function getClaude3pDir(
-  home: string = os.homedir(),
-  platform: NodeJS.Platform = process.platform,
-): string {
-  if (platform === "win32") {
-    const localAppData =
-      process.env.LOCALAPPDATA ?? path.join(home, "AppData", "Local")
-    return path.join(localAppData, `Claude${USERDATA_3P_SUFFIX}`)
-  }
-  if (platform === "linux") {
-    // Anthropic: `~/.config/Claude-3p/configLibrary/`. Electron's userData
-    // follows XDG_CONFIG_HOME, but only for the current user: an explicit
-    // other `home` (a fixture, another account) gets its own `.config`. A
-    // relative XDG_CONFIG_HOME is ignored, as the XDG spec says.
-    const xdg = process.env.XDG_CONFIG_HOME
-    const base =
-      xdg && path.isAbsolute(xdg) && home === os.homedir() ?
-        xdg
-      : path.join(home, ".config")
-    return path.join(base, `Claude${USERDATA_3P_SUFFIX}`)
-  }
-  return path.join(
-    home,
-    "Library",
-    "Application Support",
-    `Claude${USERDATA_3P_SUFFIX}`,
-  )
-}
+export { atomicWriteJson, readJsonObject } from "./config-json"
+export type {
+  ApplyConfigLibraryOptions,
+  ApplyConfigLibraryResult,
+  ConfigLibraryConflict,
+  GatewayProfileValues,
+} from "./config-types"
+export {
+  CLAUDE_3P_PREF_DOMAIN,
+  DESKTOP_KEY_LABEL,
+  gatewayProfile,
+  getClaude3pDir,
+} from "./gateway-profile"
 
 /** Ids become file names; anything else is never ours and never touched. */
 const SAFE_PROFILE_ID = /^[\w-]+$/
 
 const MetaEntrySchema = z.looseObject({ id: z.string(), name: z.string() })
 type MetaEntry = z.infer<typeof MetaEntrySchema>
+
+type ReclaimableMarker = { entry: MetaEntry; profileRaw: string }
+type ApplyPlan = ApplyDecision & { reclaimable: ReclaimableMarker | null }
 
 /** Desktop's library index. Loose so fields a newer Desktop adds survive
  *  our rewrite. */
@@ -199,12 +128,6 @@ const LEGACY_PRIOR: RoutingState["prior"] = {
   hadPreferences: true,
 }
 
-export type ConfigLibraryConflict =
-  | "cleanup-required"
-  | "foreign-gateway-profile"
-  | "other-maximal-config"
-  | "unreadable-profile"
-
 function isLegacyGatewayProfile(
   profile: Record<string, unknown> | null,
 ): boolean {
@@ -213,46 +136,6 @@ function isLegacyGatewayProfile(
     && profile?.inferenceGatewayBaseUrl === LEGACY_GATEWAY_URL
     && profile.inferenceGatewayApiKey === LEGACY_GATEWAY_KEY
   )
-}
-
-function readJsonText(file: string): string | null {
-  return readFileNoFollow(
-    file,
-    () => new Error("refusing to read Claude Desktop config: symbolic link"),
-  )
-}
-
-export function readJsonObject(file: string): Record<string, unknown> | null {
-  const raw = readJsonText(file)
-  if (raw === null) return null
-  try {
-    const parsed: unknown = parseJsonText(raw)
-    if (
-      typeof parsed !== "object"
-      || parsed === null
-      || Array.isArray(parsed)
-    ) {
-      return null
-    }
-    return parsed as Record<string, unknown>
-  } catch {
-    return null
-  }
-}
-
-/** Thin wrapper over the shared guarded writer so call sites stay terse and
- *  every Claude Desktop write refuses to follow a pre-planted `<file>.tmp`
- *  symlink (EEXIST → clear error) — the guard that only Claude Code had
- *  before #231. */
-export function atomicWriteJson(
-  file: string,
-  value: unknown,
-  expectedContent?: string | null,
-): void {
-  atomicWriteJsonShared(file, value, {
-    label: "Claude Desktop config",
-    ...(expectedContent !== undefined ? { expectedContent } : {}),
-  })
 }
 
 /** Desktop's config library, read once, with ownership resolved. */
@@ -269,6 +152,7 @@ export class Library {
   /** `_meta.json` exists but isn't a library index we understand. Nothing
    *  is written then — rebuilding it would drop the user's entries. */
   readonly metaUnreadable: boolean
+  readonly topUnreadable: boolean
   readonly stateUnreadable: boolean
   readonly state: RoutingState | null
 
@@ -280,14 +164,18 @@ export class Library {
     this.statePath = path.join(dir, ROUTING_STATE_FILE)
     this.metaRaw = readJsonText(this.metaPath)
     this.topRaw = readJsonText(this.topPath)
+    this.topUnreadable =
+      this.topRaw !== null && parseJsonObject(this.topRaw) === null
     this.stateRaw = readJsonText(this.statePath)
     const meta =
       this.metaRaw !== null ?
-        MetaFileSchema.safeParse(readJsonObject(this.metaPath))
+        MetaFileSchema.safeParse(parseJsonObject(this.metaRaw))
       : null
     this.metaUnreadable = meta !== null && !meta.success
     this.meta = meta?.success ? meta.data : { appliedId: "", entries: [] }
-    const state = RoutingStateSchema.safeParse(readJsonObject(this.statePath))
+    const state = RoutingStateSchema.safeParse(
+      this.stateRaw === null ? null : parseJsonObject(this.stateRaw),
+    )
     this.stateUnreadable =
       this.stateRaw !== null
       && (!state.success
@@ -398,6 +286,7 @@ export class Library {
   sealedMaximalProfile(
     entry: MetaEntry,
     values: GatewayProfileValues,
+    profile = this.profile(entry.id),
   ): boolean {
     const { state } = this
     if (
@@ -410,7 +299,6 @@ export class Library {
     ) {
       return false
     }
-    const profile = this.profile(entry.id)
     if (!profile || !hasExactFields(profile, values)) return false
     return (
       isClaudeSealedKey(profile.inferenceGatewayApiKey)
@@ -437,18 +325,19 @@ export class Library {
     )
   }
 
-  /** A safe profile entry to write. Another profile's entry is reusable only
-   *  during an explicit transfer, and only while its fingerprint still matches. */
+  /** A safe profile entry to write. Explicit transfer allows any intact entry
+   *  from another Maximal; automatic reclaim allows only the marker's entry. */
   reusableEntry(
     values: GatewayProfileValues,
-    allowOtherMaximal: boolean,
+    allowedOtherMaximal: ApplyDecision["allowedOtherMaximal"],
   ): MetaEntry | null {
     const reusable = this.meta.entries.filter((entry) => {
       const ownership = this.entryOwnership(entry, values)
+      const otherAllowed =
+        ownership === "other-maximal"
+        && (allowedOtherMaximal === true || entry.id === allowedOtherMaximal)
       return (
-        (ownership === "ours"
-          || (allowOtherMaximal && ownership === "other-maximal"))
-        && this.isUnedited(entry, values)
+        (ownership === "ours" || otherAllowed) && this.isUnedited(entry, values)
       )
     })
     return (
@@ -468,12 +357,38 @@ export class Library {
   }
 
   /** Who the marker says owns routing: its recorded owner, or for an older
-   *  ownerless marker, the attribution of its own entry. Whatever Desktop
-   *  has applied, only an explicit transfer may take another copy's marker. */
+   *  ownerless marker, the attribution of its own entry. Another owner at the
+   *  currently bound endpoint is reclaimed; another endpoint needs transfer. */
   markerOwnership(
     values: GatewayProfileValues,
   ): "ours" | "other-maximal" | null {
     return this.routingStateOwnership() ?? this.stateEntryOwnership(values)
+  }
+
+  /** The exact other-owner marker entry this live process may reclaim. */
+  reclaimableMarkerAtEndpoint(
+    values: GatewayProfileValues,
+  ): ReclaimableMarker | null {
+    const liveBaseUrl = boundProxyBaseUrl()
+    if (
+      liveBaseUrl === undefined
+      || values.inferenceGatewayBaseUrl !== liveBaseUrl
+      || this.routingStateOwnership() !== "other-maximal"
+    ) {
+      return null
+    }
+    const id = this.state?.profileId
+    const entry = this.meta.entries.find((item) => item.id === id)
+    if (!entry || entry.name !== OWNED_ENTRY_NAME) return null
+    const profileRaw = readJsonText(this.profilePath(entry.id))
+    const profile = profileRaw === null ? null : parseJsonObject(profileRaw)
+    return (
+        profileRaw !== null
+          && profile?.inferenceGatewayBaseUrl === liveBaseUrl
+          && this.markerProfileIntact(entry, values, profile)
+      ) ?
+        { entry, profileRaw }
+      : null
   }
 
   /** Someone else's selection we mustn't switch away from on our own: a
@@ -490,6 +405,20 @@ export class Library {
     return profile.inferenceProvider === undefined ? null : "foreign"
   }
 
+  markerProfileIntact(
+    entry: MetaEntry,
+    values: GatewayProfileValues,
+    profile = this.profile(entry.id),
+  ): boolean {
+    if (this.state?.profileId !== entry.id) return false
+    return (
+      fingerprintMatches(this.profilePath(entry.id), profile, {
+        fingerprint: this.state.fingerprint,
+        keyOrder: Object.keys(values),
+      }) || this.sealedMaximalProfile(entry, values, profile)
+    )
+  }
+
   /** Deleting or overwriting is safe only for a profile exactly as Maximal
    *  wrote it. The marker's profile qualifies when it still matches the
    *  marker's fingerprint, or when it is a stale Maximal artifact (below). A
@@ -499,12 +428,8 @@ export class Library {
     if (!SAFE_PROFILE_ID.test(entry.id)) return false
     if (this.state?.profileId === entry.id) {
       return (
-        fingerprintMatches(this.profilePath(entry.id), this.profile(entry.id), {
-          fingerprint: this.state.fingerprint,
-          keyOrder: Object.keys(values),
-        })
+        this.markerProfileIntact(entry, values)
         || this.isStaleMaximalArtifact(entry, values)
-        || this.sealedMaximalProfile(entry, values)
       )
     }
     return (
@@ -554,49 +479,67 @@ export class Library {
   }
 }
 
-export interface ApplyConfigLibraryOptions {
-  /** Replace routing owned by another valid Maximal profile. */
-  overrideOtherMaximal?: boolean
-  /** Switch Desktop away from a readable gateway profile Maximal doesn't
-   *  own. That profile is never written; the snapshot switches back on
-   *  revert. Unreadable files and other profiles' markers still refuse. */
-  overrideForeignGateway?: boolean
-}
-
-export interface ApplyConfigLibraryResult {
-  dir: string
-  profileId: string
-  wrote: boolean
-  ensuredWorkspaceFolders: Array<string>
-  /** Set when enable was refused and nothing was written. */
-  conflict: ConfigLibraryConflict | null
-}
-
-function applyConflict(
+function planApply(
   lib: Library,
   values: GatewayProfileValues,
   options: ApplyConfigLibraryOptions,
-): ConfigLibraryConflict | null {
-  if (lib.stateUnreadable) return "cleanup-required"
-  const stateOwner = lib.routingStateOwnership()
-  if (
-    stateOwner === "other-maximal"
-    && lib.stateEntryOwnership(values) !== stateOwner
-  ) {
-    return "cleanup-required"
+): ApplyPlan {
+  const reclaimable =
+    options.overrideOtherMaximal === true ?
+      null
+    : lib.reclaimableMarkerAtEndpoint(values)
+  const decision = decideApply(
+    {
+      appliedBlock: lib.appliedBlock(values),
+      appliedId: lib.meta.appliedId,
+      appliedOwner: lib.appliedOwnership(values),
+      markerOwner: lib.markerOwnership(values),
+      metaUnreadable: lib.metaUnreadable,
+      reclaimableId: reclaimable?.entry.id ?? null,
+      stateEntryOwner: lib.stateEntryOwnership(values),
+      stateOwner: lib.routingStateOwnership(),
+      stateUnreadable: lib.stateUnreadable,
+      topUnreadable: lib.topUnreadable,
+    },
+    options,
+  )
+  return { ...decision, reclaimable }
+}
+
+function selectReusableEntry(
+  lib: Library,
+  plan: ApplyPlan,
+  values: GatewayProfileValues,
+): MetaEntry | null {
+  return (
+    plan.reclaimable?.entry
+    ?? lib.reusableEntry(values, plan.allowedOtherMaximal)
+  )
+}
+
+function expectedProfileContent(
+  plan: ApplyPlan,
+  profilePath: string,
+): string | null {
+  return plan.reclaimable?.profileRaw ?? readJsonText(profilePath)
+}
+
+function assertReclaimSnapshot(
+  lib: Library,
+  reclaimable: ReclaimableMarker | null,
+): void {
+  if (!reclaimable) return
+  const unchanged =
+    readJsonText(lib.profilePath(reclaimable.entry.id))
+      === reclaimable.profileRaw
+    && readJsonText(lib.metaPath) === lib.metaRaw
+    && readJsonText(lib.topPath) === lib.topRaw
+    && readJsonText(lib.statePath) === lib.stateRaw
+  if (!unchanged) {
+    throw new AtomicWriteConflictError(
+      "Claude Desktop configuration changed before it could be reclaimed",
+    )
   }
-  if (
-    (lib.markerOwnership(values) === "other-maximal"
-      || lib.appliedOwnership(values) === "other-maximal")
-    && options.overrideOtherMaximal !== true
-  ) {
-    return "other-maximal-config"
-  }
-  const block = lib.appliedBlock(values)
-  if (block === "unreadable") return "unreadable-profile"
-  return block === "foreign" && options.overrideForeignGateway !== true ?
-      "foreign-gateway-profile"
-    : null
 }
 
 export function applyConfigLibraryProfile(
@@ -617,21 +560,19 @@ export function applyConfigLibraryProfile(
   // their routing, so it needs an explicit take over. Non-gateway profiles
   // carry no routing, so switching from one is safe. Either way the snapshot
   // below switches back on revert.
-  const conflict = applyConflict(lib, values, options)
-  if (conflict) {
+  const plan = planApply(lib, values, options)
+  if (plan.conflict) {
     return {
       dir: lib.dir,
       profileId: "",
       wrote: false,
       ensuredWorkspaceFolders: [],
-      conflict,
+      conflict: plan.conflict,
     }
   }
+  assertReclaimSnapshot(lib, plan.reclaimable)
 
-  const ourEntry = lib.reusableEntry(
-    values,
-    options.overrideOtherMaximal === true,
-  )
+  const ourEntry = selectReusableEntry(lib, plan, values)
   const profileId = ourEntry?.id ?? randomUUID()
   const ensuredWorkspaceFolders = ensureWorkspaceFolders(
     values.allowedWorkspaceFolders,
@@ -654,7 +595,11 @@ export function applyConfigLibraryProfile(
     values,
     existingProfile?.managedMcpServers,
   )
-  atomicWriteJson(profilePath, profileValues, readJsonText(profilePath))
+  atomicWriteJson(
+    profilePath,
+    profileValues,
+    expectedProfileContent(plan, profilePath),
+  )
 
   const ours = { id: profileId, name: OWNED_ENTRY_NAME }
   const entries =
@@ -783,7 +728,7 @@ export function configLibraryConflict(
   values: GatewayProfileValues = gatewayProfile(home),
   options: ApplyConfigLibraryOptions = {},
 ): ConfigLibraryConflict | null {
-  return applyConflict(new Library(getClaude3pDir(home)), values, options)
+  return planApply(new Library(getClaude3pDir(home)), values, options).conflict
 }
 
 export function isConfigLibraryApplied(
@@ -936,7 +881,10 @@ export function revertConfigLibraryProfile(
   const { meta, state } = lib
   const values = gatewayProfile(home)
   const ownership = inspectRevertOwnership(lib, values)
-  if (ownership.protectedByOtherProfile) {
+  if (
+    ownership.protectedByOtherProfile
+    || (ownership.stateIsOurs && lib.topUnreadable)
+  ) {
     return { dir: lib.dir, reverted: false, kept: [] }
   }
   const { kept, removed } = removeOwnedProfiles(

@@ -3,7 +3,7 @@
  * Maximal writes, and which differences can still be Maximal's.
  */
 
-import type { GatewayProfileValues } from "./config"
+import type { GatewayProfileValues } from "./config-types"
 
 import { isMaximalDesktopManagedMcpServers } from "./managed-mcp"
 

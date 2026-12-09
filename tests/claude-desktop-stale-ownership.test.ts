@@ -300,24 +300,19 @@ describe("Desktop reformatted a profile without changing it", () => {
     expect(applyConfigLibraryProfile(home).wrote).toBe(false)
   })
 
-  test("a live other profile's marker still needs the explicit transfer", () => {
+  test("a live other owner at this endpoint is reclaimed automatically", () => {
     const { profileId } = applyConfigLibraryProfile(home)
     setMarkerOwner(path.join(home, "other-maximal"))
     desktopReformat(profilePath(profileId))
-    const before = snapshotTree()
 
-    expect(configLibraryConflict(home)).toBe("other-maximal-config")
+    expect(configLibraryConflict(home)).toBeNull()
     expect(applyConfigLibraryProfile(home)).toMatchObject({
-      wrote: false,
-      conflict: "other-maximal-config",
+      wrote: true,
+      conflict: null,
+      profileId,
     })
-    expect(revertConfigLibraryProfile(home)).toMatchObject({ reverted: false })
-    expect(snapshotTree()).toEqual(before)
-
-    expect(
-      applyConfigLibraryProfile(home, gatewayProfile(home), OVERRIDE),
-    ).toMatchObject({ wrote: true, conflict: null, profileId })
     expect(isConfigLibraryApplied(home)).toBe(true)
+    expect(readJson(statePath()).ownerProfileId).toBe(currentProfileId())
   })
 })
 
