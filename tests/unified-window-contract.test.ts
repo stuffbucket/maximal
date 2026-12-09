@@ -131,20 +131,29 @@ describe("unified Settings, Dashboard, Sessions, Rules & Appearance contract", (
     )
     expect(SHELL_LIB_RS).toContain(".skip_initial_state(SETTINGS_WINDOW_LABEL)")
     expect(SHELL_LIB_RS).toContain("fn restore_main_window(")
-    expect(SHELL_LIB_RS).toContain("tauri::async_runtime::spawn_blocking")
-    expect(SHELL_LIB_RS).toContain(
-      "window_after_barrier.restore_state(main_window_state_flags())",
+    // The plugin's restore_state holds its cache across window getters while
+    // its Moved/Resized listener takes that cache on the main thread, so
+    // restoration must run on the main thread, never on a blocking worker.
+    const restoreStart = SHELL_LIB_RS.indexOf("fn restore_main_window(")
+    const restoreBody = SHELL_LIB_RS.slice(
+      restoreStart,
+      SHELL_LIB_RS.indexOf("\n}\n", restoreStart),
+    )
+    expect(restoreBody).toContain("window.run_on_main_thread(move ||")
+    expect(restoreBody).not.toContain("spawn_blocking")
+    expect(restoreBody).toContain(
+      "window.restore_state(main_window_state_flags())",
     )
     expect(SHELL_LIB_RS).toContain(
       ".min_inner_size(main_window_min_width(surface), MAIN_WINDOW_MIN_HEIGHT)",
     )
     expect(SHELL_LIB_RS).toContain(".prevent_overflow_with_margin(")
     expect(SHELL_LIB_RS).toContain(".center()")
-    expect(SHELL_LIB_RS).toContain(
-      "normalize_restored_main_window_geometry(&window_after_barrier)",
+    expect(restoreBody).toContain(
+      "normalize_restored_main_window_geometry(&window)",
     )
-    expect(SHELL_LIB_RS).toContain(
-      "apply_main_surface_constraints(&window_for_present, &surface)",
+    expect(restoreBody).toContain(
+      "apply_main_surface_constraints(&window, &surface)",
     )
     expect(SHELL_LIB_RS).toContain(".visible(false)")
     expect(SHELL_LIB_RS).toContain("TitleBarStyle::Overlay")

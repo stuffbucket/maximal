@@ -24,10 +24,12 @@
 //
 // Window lifecycle / activation policy / quit flow
 // -------------------------------------------------
-// macOS remains a menu-bar app whose Dock icon follows window visibility:
-//   * Launch                        → ActivationPolicy::Accessory  (no Dock)
-//   * Any Settings/Dashboard shown → ActivationPolicy::Regular    (Dock on)
-//   * Last one hidden              → ActivationPolicy::Accessory
+// macOS remains a menu-bar app. Its Dock icon follows the persisted Dock
+// visibility mode (`DockVisibilityState`, Settings → Appearance):
+//   * "always" (default)  → ActivationPolicy::Regular from launch  (Dock on)
+//   * "when-window-open"  → Accessory at launch, Regular while a Settings or
+//                           Dashboard window is shown, Accessory again once
+//                           the last one is hidden
 // Closing a managed window hides it on macOS/Linux. Windows follows the normal
 // desktop contract instead: X starts bounded sidecar/configurator shutdown and
 // then quits the shell. `update_activation_policy` owns Dock/taskbar presence
@@ -320,52 +322,54 @@ enum MainWindowPresentation {
     WindowsStartupMinimized,
 }
 
-/// The plugin's window-ready hook is queued before this barrier. Once that hook
-/// has installed its state tracking, restore from a blocking worker so Tauri's
-/// synchronous window getters can be serviced by the main event loop. Holding
-/// the plugin cache on the window-creation thread while its hook runs would
-/// otherwise deadlock the cache and event loop against each other.
+/// Restore and repair the hidden window's geometry on the main thread, then
+/// present it.
+///
+/// The window-state plugin's `restore_state` holds its state cache while it
+/// reads the window's size, position and maximized state, and the plugin's
+/// Moved/Resized listener locks that cache on the main thread. Off the main
+/// thread each of those reads waits for the main thread, which can already be
+/// waiting for the cache in that listener, so the two deadlock. On the main
+/// thread the reads run inline, and a window event raised during restoration
+/// sees the plugin's restore guard and skips its cache update.
+///
+/// Called off the main thread (the first-launch sign-in nudge), the closure is
+/// queued behind the listener registration the plugin's window-ready hook sent
+/// during `build()`. Called on the main thread (tray, menu), it runs inline
+/// before that registration is processed; later geometry events still update
+/// the cache restoration created.
 fn restore_main_window(
     app: &AppHandle,
     window: &WebviewWindow,
     presentation: MainWindowPresentation,
 ) {
-    let app_after_barrier = app.clone();
-    let window_after_barrier = window.clone();
+    let app = app.clone();
+    let window_for_restore = window.clone();
     let queue_result = window.run_on_main_thread(move || {
-        tauri::async_runtime::spawn_blocking(move || {
-            if let Err(error) = window_after_barrier.restore_state(main_window_state_flags()) {
-                eprintln!("[shell] could not restore main window geometry: {error}");
-            }
-            if let Err(error) = normalize_restored_main_window_geometry(&window_after_barrier) {
-                eprintln!("[shell] could not normalize main window geometry: {error}");
-            }
+        let window = window_for_restore;
+        if let Err(error) = window.restore_state(main_window_state_flags()) {
+            eprintln!("[shell] could not restore main window geometry: {error}");
+        }
+        if let Err(error) = normalize_restored_main_window_geometry(&window) {
+            eprintln!("[shell] could not normalize main window geometry: {error}");
+        }
 
-            let app_for_present = app_after_barrier.clone();
-            let window_for_present = window_after_barrier.clone();
-            if let Err(error) = window_after_barrier.run_on_main_thread(move || {
-                attach_main_window_behavior(&app_for_present, &window_for_present);
-                let surface = app_for_present.state::<MainSurfaceState>().get();
-                if let Err(error) = apply_main_surface_constraints(&window_for_present, &surface) {
-                    eprintln!("[shell] could not apply main window constraints: {error}");
+        attach_main_window_behavior(&app, &window);
+        let surface = app.state::<MainSurfaceState>().get();
+        if let Err(error) = apply_main_surface_constraints(&window, &surface) {
+            eprintln!("[shell] could not apply main window constraints: {error}");
+        }
+        match presentation {
+            MainWindowPresentation::Foreground => present_window(&app, &window),
+            #[cfg(target_os = "windows")]
+            MainWindowPresentation::WindowsStartupMinimized => {
+                // An explicit action may have presented the window first.
+                // Never minimize it again.
+                if !window.is_visible().unwrap_or(false) {
+                    show_windows_startup_window(&app, &window);
                 }
-                match presentation {
-                    MainWindowPresentation::Foreground => {
-                        present_window(&app_for_present, &window_for_present);
-                    }
-                    #[cfg(target_os = "windows")]
-                    MainWindowPresentation::WindowsStartupMinimized => {
-                        // An explicit action may have presented the window while
-                        // geometry restoration ran. Never minimize it again.
-                        if !window_for_present.is_visible().unwrap_or(false) {
-                            show_windows_startup_window(&app_for_present, &window_for_present);
-                        }
-                    }
-                }
-            }) {
-                eprintln!("[shell] could not queue main window presentation: {error}");
             }
-        });
+        }
     });
     if let Err(error) = queue_result {
         eprintln!("[shell] could not queue main window restoration: {error}");
