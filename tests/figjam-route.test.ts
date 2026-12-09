@@ -78,7 +78,7 @@ const reason = (gateway: PluginGateway | undefined) => {
 }
 
 describe("the parent and the plugin agree", () => {
-  test("on the relay key: the plugin's process-lifetime key is the one these routes read and the bridge enforces", () => {
+  test("on the relay key: the profile's key, loaded at startup, is the one these routes read and the bridge enforces", () => {
     expect(FIGJAM_RELAY_KEY_ENV).toBe(PLUGIN_RELAY_KEY_ENV)
     const env: Record<string, string | undefined> = {
       [FIGJAM_RELAY_KEY_ENV]: "inherited",

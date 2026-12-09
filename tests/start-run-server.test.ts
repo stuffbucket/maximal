@@ -510,13 +510,15 @@ describe("runServer — FigJam relay key ordering", () => {
     expect(process.env[FIGJAM_RELAY_KEY_ENV]).toBe(beforeFirstAwait)
   })
 
-  test("each Maximal start makes its own key", async () => {
+  test("a restart keeps the profile's key, so an open Figma panel reconnects", async () => {
     await runServer(baseOptions())
-    const first = process.env[FIGJAM_RELAY_KEY_ENV]
+    const first = process.env[FIGJAM_RELAY_KEY_ENV] ?? ""
+    // A new process would not inherit the old value; drop it to be sure the
+    // key comes from the profile, not the environment.
+    process.env[FIGJAM_RELAY_KEY_ENV] = "inherited"
     await runServer(baseOptions())
     expect(first).toMatch(RELAY_KEY)
-    expect(process.env[FIGJAM_RELAY_KEY_ENV]).toMatch(RELAY_KEY)
-    expect(process.env[FIGJAM_RELAY_KEY_ENV]).not.toBe(first)
+    expect(process.env[FIGJAM_RELAY_KEY_ENV]).toBe(first)
   })
 })
 
