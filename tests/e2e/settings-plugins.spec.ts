@@ -197,3 +197,52 @@ test("answering the first of two FigJam panels moves on to the next", async ({
   await expect(next).toBeVisible()
   await expect(next.getByRole("button", { name: "Not now" })).toBeFocused()
 })
+
+test("Maximal's own tools lead the list and toggle Allow / Block per app", async ({
+  page,
+  request,
+}) => {
+  await selectScenario(request, "connectors-detail-ready")
+  await openConnectors(page)
+
+  const rows = page.locator(".connector-table tbody tr")
+  await expect(rows.first()).toHaveAttribute("data-connector", "maximal")
+  const opener = page.getByRole("button", {
+    name: "Maximal’s own tools",
+    exact: true,
+  })
+  await opener.click()
+
+  const dialog = page.getByRole("dialog", { name: "Maximal’s own tools" })
+  await expect(dialog).toBeVisible()
+  await expect(page).toHaveURL(/#connectors\/maximal$/)
+  await expect(
+    dialog.getByText(/get maximal_api, a read-only guide/),
+  ).toBeVisible()
+
+  const claudeCode = dialog.getByRole("radiogroup", {
+    name: "Permission for Claude Code",
+  })
+  // Allow / Block only, Allow until chosen.
+  await expect(claudeCode.getByRole("radio")).toHaveCount(2)
+  await expect(
+    claudeCode.getByRole("radio", { name: "Allow" }),
+  ).toHaveAttribute("aria-checked", "true")
+
+  await claudeCode.getByRole("radio", { name: "Block" }).click()
+  await expect(
+    claudeCode.getByRole("radio", { name: "Block" }),
+  ).toHaveAttribute("aria-checked", "true")
+  // The server kept it: a fresh load shows Block.
+  await page.reload()
+  const reopened = page.getByRole("dialog", { name: "Maximal’s own tools" })
+  await expect(
+    reopened
+      .getByRole("radiogroup", { name: "Permission for Claude Code" })
+      .getByRole("radio", { name: "Block" }),
+  ).toHaveAttribute("aria-checked", "true")
+
+  await page.keyboard.press("Escape")
+  await expect(reopened).not.toBeVisible()
+  await expect(page).toHaveURL(/#connectors$/)
+})

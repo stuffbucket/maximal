@@ -11,9 +11,17 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { type ApiKeyEntry, getConfig, writeConfig } from "~/lib/config/config"
+import type { ClaudeDesktopManagedMcpServer } from "~/apps/claude-desktop/managed-mcp"
+
+import {
+  type ApiKeyEntry,
+  type AppConfig,
+  getConfig,
+  writeConfig,
+} from "~/lib/config/config"
 import { pluginAccessIdForApiKey } from "~/lib/plugins/access"
 import { createClaudeCodePluginClient } from "~/lib/plugins/clients/claude-code"
+import { createClaudeDesktopPluginClient } from "~/lib/plugins/clients/claude-desktop"
 import { removeLegacyClaudeDesktopEntries } from "~/lib/plugins/clients/claude-desktop-cleanup"
 import { pluginClientDriver } from "~/lib/plugins/clients/drivers"
 import {
@@ -331,6 +339,133 @@ describe("syncPluginClient", () => {
     writeConfig({ apps: { claudeCode: { mcpServers: ["alpha"] } } })
     expect(() => syncPluginClient(fakeClient({ fail: true }))).toThrow()
     expect(getConfig().apps?.claudeCode?.mcpServers).toEqual(["alpha"])
+  })
+})
+
+/** Connector `alpha`, on, with this permission for Claude Desktop. */
+function alpha(permission: "allow" | "block") {
+  return {
+    alpha: { enabled: true, access: { "app:claude-desktop": permission } },
+  }
+}
+
+describe("Maximal's own tools' App Permissions row", () => {
+  beforeEach(async () => {
+    plugins = await startTestGateway([definePlugin("alpha", noop)])
+  })
+
+  test("Maximal's own entry follows its App Permissions row: written on Allow, removed on Block, keyed as before", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "client-sync-own-row-"))
+    try {
+      const file = path.join(dir, ".claude.json")
+      const client = createClaudeCodePluginClient({
+        configPath: () => file,
+        settingsPath: () => path.join(dir, "settings.json"),
+        integrationOn: () => true,
+      })
+      const servers = () =>
+        (
+          JSON.parse(fs.readFileSync(file).toString("utf8")) as {
+            mcpServers: Record<string, Record<string, unknown>>
+          }
+        ).mcpServers
+      const own = (permission: "allow" | "block") => ({
+        maximal: { access: { "app:claude-code": permission } },
+      })
+
+      // No row yet (every existing config): Allow, with the app's key.
+      writeConfig({ auth: { apiKeyEntries: [KEY_ENTRY] } })
+      syncPluginClient(client)
+      expect(servers().maximal).toEqual({
+        type: "http",
+        url: expect.stringMatching(/\/mcp\/maximal$/),
+        headers: { Authorization: "Bearer claude-code-key-1" },
+      })
+
+      // Block removes it, even with every connector allowed for the app.
+      writeConfig({
+        auth: { apiKeyEntries: [KEY_ENTRY] },
+        plugins: {
+          ...own("block"),
+          alpha: { enabled: true, access: { "app:claude-code": "allow" } },
+        },
+      })
+      expect(syncPluginClient(client)).toBe(true)
+      expect(Object.keys(servers())).toEqual(["maximal-alpha"])
+
+      // Allow brings it back.
+      writeConfig({
+        auth: { apiKeyEntries: [KEY_ENTRY] },
+        plugins: {
+          ...own("allow"),
+          alpha: { enabled: true, access: { "app:claude-code": "block" } },
+        },
+      })
+      expect(syncPluginClient(client)).toBe(true)
+      expect(Object.keys(servers())).toEqual(["maximal"])
+
+      // The key rules still hold on Allow: keyless only while keys aren't
+      // enforced, never minting a key for it, and none at all once enforced.
+      writeConfig({ plugins: own("allow") })
+      syncPluginClient(client)
+      expect(servers().maximal.headers).toBeUndefined()
+      expect(getConfig().auth?.apiKeyEntries ?? []).toEqual([])
+      writeConfig({ auth: { enforce: true }, plugins: own("allow") })
+      syncPluginClient(client)
+      expect(servers()).toEqual({})
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("the row is per app: Blocking one app leaves another's entry", () => {
+    writeConfig({
+      auth: { apiKeyEntries: [KEY_ENTRY] },
+      plugins: { maximal: { access: { "app:claude-desktop": "block" } } },
+    })
+    const client = fakeClient()
+    syncPluginClient(client)
+    expect(client.calls[0]?.desired.map((entry) => entry.id)).toEqual([
+      "maximal",
+    ])
+  })
+
+  test("Claude Desktop gets the aggregate entry while the row Allows it or any connector does", () => {
+    let managed: ReadonlyArray<ClaudeDesktopManagedMcpServer> = []
+    const desktop = createClaudeDesktopPluginClient({
+      configPath: () => path.join(os.tmpdir(), "no-such-desktop-config.json"),
+      integrationOn: () => true,
+      writable: () => true,
+      updateManagedServers: (servers) => {
+        if (JSON.stringify(servers) === JSON.stringify(managed)) return null
+        managed = servers
+        return servers.length > 0 ? "written" : "removed"
+      },
+    })
+    const desktopKey = {
+      ...KEY_ENTRY,
+      id: "k2",
+      label: "claude-desktop",
+      key: "desktop-key-1",
+    }
+    const sync = (plugins: NonNullable<AppConfig["plugins"]>) => {
+      writeConfig({ auth: { apiKeyEntries: [desktopKey] }, plugins })
+      syncPluginClient(desktop)
+      return managed.map((server) => server.name)
+    }
+    const blockOwn = {
+      maximal: { access: { "app:claude-desktop": "block" as const } },
+    }
+
+    // No row (Allow) and no connector allowed: written, for maximal_api.
+    expect(sync(alpha("block"))).toEqual(["maximal"])
+    // The row Blocks Desktop and no connector is allowed: removed.
+    expect(sync({ ...blockOwn, ...alpha("block") })).toEqual([])
+    // A connector allowed for Desktop brings it back, with Desktop's key.
+    expect(sync({ ...blockOwn, ...alpha("allow") })).toEqual(["maximal"])
+    expect(managed[0]?.headers).toEqual({
+      Authorization: "Bearer desktop-key-1",
+    })
   })
 })
 

@@ -16,7 +16,7 @@ import {
 } from "@stuffbucket/maximal-plugin-sdk/gateway"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
-import { getConfig, writeConfig } from "~/lib/config/config"
+import { type AppConfig, getConfig, writeConfig } from "~/lib/config/config"
 import { notifyPluginAccessChanged } from "~/lib/plugins/access-events"
 import { setPluginGateway } from "~/lib/plugins/gateway"
 import { state } from "~/lib/runtime-state/state"
@@ -690,7 +690,7 @@ describe("/mcp/maximal", () => {
     await stream.body?.cancel()
   })
 
-  test("an event for the reserved id neither closes nor re-lists its sessions", async () => {
+  test("a gateway event for the reserved id neither closes nor re-lists its sessions", async () => {
     const target = plugins.gateway
     const listeners: Array<(event: PluginGatewayEvent) => void> = []
     const watched = new Proxy(target, {
@@ -719,8 +719,8 @@ describe("/mcp/maximal", () => {
 
       for (const listener of listeners) {
         listener({ type: "lifecycle", pluginId: "maximal" })
+        listener({ type: "tools", pluginId: "maximal" })
       }
-      notifyPluginAccessChanged("maximal")
       await new Promise((resolve) => setTimeout(resolve, 300))
 
       expect(changed).toBe(0)
@@ -1059,6 +1059,17 @@ describe("/mcp/<pluginId>: App Permissions", () => {
   })
 })
 
+/** Claude Code and a "CI" connection, each with its own key. */
+function configureCallers(plugins: NonNullable<AppConfig["plugins"]>): void {
+  writeConfig({
+    ...getConfig(),
+    auth: {
+      apiKeyEntries: [entry("k-cc", "Claude Code"), entry("k-ci", "CI")],
+    },
+    plugins,
+  })
+}
+
 describe("/mcp/<pluginId>: App Permissions, who is calling", () => {
   test("a key Maximal can't attribute is blocked, never exempt", async () => {
     writeConfig({
@@ -1102,19 +1113,18 @@ describe("/mcp/<pluginId>: App Permissions, who is calling", () => {
     ).toHaveLength(4)
   })
 
-  test("Maximal's own tools: a key Maximal can't attribute, or an app every connector blocks, gets none, on /mcp and /mcp/maximal", async () => {
+  test("Maximal's own tools: a key Maximal can't attribute gets none, on /mcp and /mcp/maximal", async () => {
     writeConfig({
       ...getConfig(),
-      auth: {
-        apiKeyEntries: [
-          entry("k-off", "codex", false),
-          entry("k-cc", "Claude Code"),
-        ],
+      auth: { apiKeyEntries: [entry("k-off", "codex", false)] },
+      plugins: {
+        demo: { enabled: true, access: { "app:codex": "allow" } },
+        maximal: { access: { "app:codex": "allow" } },
       },
-      plugins: { demo: { enabled: true, access: { "app:codex": "allow" } } },
     })
-    // The unidentified caller is Block for everything: nothing listed,
-    // maximal_api included, and calling it is refused like any other tool.
+    // The unidentified caller is Block for everything, whatever the row
+    // says: nothing listed, maximal_api included, and calling it is refused
+    // like any other tool.
     for (const pluginId of [null, "maximal"]) {
       const client = await connect(pluginId, bearer("k-off"))
       expect(await names(client)).toEqual([])
@@ -1130,15 +1140,47 @@ describe("/mcp/<pluginId>: App Permissions, who is calling", () => {
         },
       ])
     }
-    // An app that every connector blocks is blocked from Maximal's own tools
-    // too: nothing listed, and calling maximal_api is refused.
+  })
+
+  test("Maximal's own tools follow their own App Permissions row, whatever the connectors say", async () => {
+    const ownTools = async (
+      headers: Record<string, string>,
+    ): Promise<{ own: Array<string>; first: string | undefined }> => ({
+      own: await names(await connect("maximal", headers)),
+      first: (await names(await connect(null, headers))).at(0),
+    })
+    const listed = { own: ["maximal_api"], first: "maximal_api" }
+    const notListed = { own: [], first: undefined }
+
+    // Every connector Blocks Claude Code and the CI connection, and the row
+    // is untouched (Allow by default): both are listed maximal_api.
+    configureCallers({
+      demo: {
+        enabled: true,
+        access: { "app:claude-code": "block", "connection:k-ci": "block" },
+      },
+      other: {
+        enabled: true,
+        access: { "app:claude-code": "block", "connection:k-ci": "block" },
+      },
+    })
+    expect(await ownTools(bearer("k-cc"))).toEqual(listed)
+    expect(await ownTools(bearer("k-ci"))).toEqual(listed)
+
+    // No connector at all, and the row Blocks them: not listed, and a call is
+    // refused on both endpoints.
+    await plugins.gateway.reconcile({})
+    configureCallers({
+      maximal: {
+        access: { "app:claude-code": "block", "connection:k-ci": "block" },
+      },
+    })
+    expect(await ownTools(bearer("k-cc"))).toEqual(notListed)
+    expect(await ownTools(bearer("k-ci"))).toEqual(notListed)
     for (const pluginId of [null, "maximal"]) {
-      const client = await connect(pluginId, bearer("k-cc"))
-      expect(await names(client)).toEqual([])
-      const refused = await client.callTool({
-        name: "maximal_api",
-        arguments: {},
-      })
+      const refused = await (
+        await connect(pluginId, bearer("k-cc"))
+      ).callTool({ name: "maximal_api", arguments: {} })
       expect(refused.isError).toBe(true)
       expect(refused.content).toEqual([
         {
@@ -1147,25 +1189,27 @@ describe("/mcp/<pluginId>: App Permissions, who is calling", () => {
         },
       ])
     }
-    // Allowed on one connector, it has them again, first on the aggregate.
-    writeConfig({
-      ...getConfig(),
-      plugins: {
-        demo: {
-          enabled: true,
-          access: { "app:codex": "allow", "app:claude-code": "allow" },
-        },
-      },
+
+    // Every connector Allows Claude Code while the row Blocks it: the
+    // aggregate lists the connectors' tools without maximal_api.
+    await plugins.gateway.reconcile({
+      demo: { enabled: true },
+      other: { enabled: true },
     })
-    expect(await names(await connect("maximal", bearer("k-cc")))).toEqual([
-      "maximal_api",
-    ])
-    expect((await names(await connect(null, bearer("k-cc"))))[0]).toBe(
-      "maximal_api",
-    )
+    configureCallers({
+      demo: { enabled: true, access: { "app:claude-code": "allow" } },
+      other: { enabled: true, access: { "app:claude-code": "allow" } },
+      maximal: { access: { "app:claude-code": "block" } },
+    })
+    const aggregate = await names(await connect(null, bearer("k-cc")))
+    expect(aggregate).not.toContain("maximal_api")
+    expect(aggregate).toContain("demo__echo")
+    expect(await names(await connect("maximal", bearer("k-cc")))).toEqual([])
+    // The row is per caller: the CI connection is still Allow by default.
+    expect(await ownTools(bearer("k-ci"))).toEqual(listed)
+
     // A keyless caller isn't subject to App Permissions.
-    expect(await names(await connect("maximal"))).toEqual(["maximal_api"])
-    expect((await names(await connect(null)))[0]).toBe("maximal_api")
+    expect(await ownTools({})).toEqual(listed)
   })
 
   test("Claude Code's own prompt only covers the Claude Code app, and only tools its last list marked", async () => {
@@ -1384,5 +1428,114 @@ describe("/mcp/<pluginId>: App Permissions, Ask and live changes", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     })
     expect(response.status).toBe(404)
+  })
+})
+
+async function patchSettings(path: string, body: unknown): Promise<void> {
+  const response = await server.request(`/settings/api/${path}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  expect(response.status).toBe(200)
+}
+
+describe("tools/list_changed: every session whose list changes hears it", () => {
+  test("changing Maximal's row, a connector's App Permission or the connector set", async () => {
+    writeConfig({
+      ...getConfig(),
+      auth: {
+        apiKeyEntries: [entry("k-cc", "Claude Code"), entry("k-ci", "CI")],
+      },
+      plugins: {
+        demo: { enabled: true, access: { "app:claude-code": "allow" } },
+        other: { enabled: true, access: { "app:claude-code": "allow" } },
+        idle: { enabled: true },
+        inner: { enabled: true },
+      },
+    })
+    const endpoints = {
+      own: ["maximal", bearer("k-cc")],
+      aggregate: [null, bearer("k-cc")],
+      demo: ["demo", bearer("k-cc")],
+      ownCi: ["maximal", bearer("k-ci")],
+      aggregateCi: [null, bearer("k-ci")],
+    } as const
+    type Name = keyof typeof endpoints
+    const sessions = {} as Record<Name, Client>
+    const heard = {} as Record<Name, number>
+    for (const [name, [pluginId, headers]] of Object.entries(endpoints)) {
+      const client = await connect(pluginId, headers)
+      sessions[name as Name] = client
+      heard[name as Name] = 0
+      client.setNotificationHandler("notifications/tools/list_changed", () => {
+        heard[name as Name] += 1
+      })
+    }
+    // Let each session's standalone stream open before any change.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const lists = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          Object.entries(sessions).map(
+            async ([name, client]) =>
+              [name, (await names(client)).join(",")] as const,
+          ),
+        ),
+      ) as Record<Name, string>
+
+    /** Apply `change`, then wait until every session whose list it changed
+     *  heard about it; returns the sessions that changed. */
+    const expectHeard = async (change: () => Promise<void>) => {
+      const before = await lists()
+      for (const name of Object.keys(heard)) heard[name as Name] = 0
+      await change()
+      const after = await lists()
+      const changed = (Object.keys(before) as Array<Name>).filter(
+        (name) => before[name] !== after[name],
+      )
+      expect(changed.length).toBeGreaterThan(0)
+      await waitFor(() => changed.every((name) => heard[name] > 0))
+      return changed
+    }
+
+    // Maximal's row Blocks Claude Code: its /mcp/maximal and /mcp sessions
+    // lose maximal_api and hear it; the CI connection's lists don't change.
+    expect(
+      await expectHeard(() =>
+        patchSettings("maximal-tools", {
+          access: { "app:claude-code": "block" },
+        }),
+      ),
+    ).toEqual(["own", "aggregate"])
+    expect(heard.ownCi + heard.aggregateCi).toBe(0)
+    expect(
+      await expectHeard(() =>
+        patchSettings("maximal-tools", {
+          access: { "app:claude-code": "allow" },
+        }),
+      ),
+    ).toEqual(["own", "aggregate"])
+
+    // A connector's App Permission: its own and the aggregate session change;
+    // /mcp/maximal hears it too.
+    expect(
+      await expectHeard(() =>
+        patchSettings("plugins/demo", {
+          access: { "app:claude-code": "block" },
+        }),
+      ),
+    ).toEqual(["aggregate", "demo"])
+    await waitFor(() => heard.own > 0)
+
+    // The connector set: `other` stopping changes the aggregate catalog for
+    // both callers, and /mcp/maximal hears it too.
+    expect(
+      await expectHeard(() =>
+        patchSettings("plugins/other", { enabled: false }),
+      ),
+    ).toEqual(["aggregate", "aggregateCi"])
+    await waitFor(() => heard.own > 0 && heard.ownCi > 0)
   })
 })

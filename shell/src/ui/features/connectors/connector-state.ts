@@ -22,6 +22,10 @@ export interface ConnectorLine {
   text: string;
 }
 
+/** The id the list, the hash (`#connectors/maximal`) and the server use for
+ *  Maximal's own tools; no plugin can take it. */
+export const MAXIMAL_TOOLS_ID = "maximal";
+
 /** Plugin id encoded by the `#connectors/<id>` detail deep link. */
 export function connectorIdFromHash(hash: string): string | null {
   const prefix = "#connectors/";

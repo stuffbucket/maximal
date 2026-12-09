@@ -370,6 +370,8 @@ An agent connected to Maximal's `maximal` MCP server (registered for Claude
 Code and Claude Desktop while their integration is on and, for Claude
 Desktop or while API keys are enforced, while the app has its own key) can
 call the `maximal_api` tool for a description of this API, with JSON
-Schemas, and then call it with its own HTTP tool. It follows App
-Permissions: a caller whose API key Maximal doesn't recognize, or an app
-that every enabled connector Blocks, doesn't get the tool.
+Schemas, and then call it with its own HTTP tool. It has its own App
+Permissions row (Settings → Integrations → Connectors → Maximal's own
+tools), Allow by default: an app or connection that row Blocks, or a caller
+whose API key Maximal doesn't recognize, doesn't get the tool. See
+[`plugins.md`](plugins.md).

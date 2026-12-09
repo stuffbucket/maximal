@@ -254,39 +254,34 @@ function releaseWhenSettled(
 
 /**
  * Whether App Permissions keep Maximal's own tools from this caller. They
- * belong to no connector, so they follow the caller as a whole: a key
- * Maximal can't attribute (always Block) gets none, and neither does an app
- * or connection that every enabled connector Blocks. With no connector
- * there is nothing to Block, so they're listed; a keyless caller isn't
- * subject to App Permissions.
+ * have their own row (`plugins.maximal.access`, Allow by default), so the
+ * answer is that row's for the caller alone: a caller with no key isn't
+ * subject to App Permissions, and a key Maximal can't attribute is Block.
  */
-function ownToolsBlocked(
-  session: Session,
-  gateway: PluginGateway | undefined,
-): boolean {
-  const accessId = session.caller.accessId
-  if (accessId === undefined) return false
-  if (accessId === PLUGIN_UNIDENTIFIED_ACCESS_ID) return true
-  const connectors = (gateway?.list() ?? []).filter(
-    (plugin) => plugin.kind === "connector" && plugin.enabled,
-  )
-  if (connectors.length === 0) return false
-  const config = getConfig()
-  return connectors.every(
-    (plugin) => pluginAccessPermission(config, plugin.id, accessId) === "block",
+function ownToolsBlocked(session: Session): boolean {
+  return (
+    pluginAccessPermission(getConfig(), MAXIMAL_MCP_ID, session.caller.accessId)
+    === "block"
   )
 }
 
 /**
  * Maximal's own tools as this session lists them: on `/mcp/maximal`, and
- * first on the aggregate `/mcp`; none when App Permissions block the caller
- * (`ownToolsBlocked`).
+ * first on the aggregate `/mcp`; none when their App Permissions row blocks
+ * the caller (`ownToolsBlocked`).
  */
 function ownToolsFor(session: Session, blocked: boolean): Array<Tool> {
   if (session.pluginId !== undefined && session.pluginId !== MAXIMAL_MCP_ID)
     return []
   if (blocked) return []
   return maximalOwnTools()
+}
+
+/** Whether the session's caller is one of `accessIds`. A keyless caller is
+ *  no app or connection, and isn't subject to App Permissions. */
+function callerIn(session: Session, accessIds: ReadonlyArray<string>): boolean {
+  const { accessId } = session.caller
+  return accessId !== undefined && accessIds.includes(accessId)
 }
 
 /** The result of one of Maximal's own tools (on `/mcp/maximal` or the
@@ -429,23 +424,29 @@ export class McpSessions {
       : this.#forPlugin(pluginId).length
   }
 
-  /** Follow the gateway's events (plugin off ⇒ close its sessions; tools
-   *  changed ⇒ `list_changed`). Re-subscribes when the gateway changes. */
-  watch(gateway: PluginGateway): void {
+  /** Follow App Permission changes and the gateway's events (plugin off ⇒
+   *  close its sessions; tools changed ⇒ `list_changed`). Re-subscribes
+   *  when the gateway changes; without one (/mcp/maximal needs none) only
+   *  App Permissions are followed. */
+  watch(gateway: PluginGateway | undefined): void {
     // App Permission changes (Settings) re-list tools; `closeAll` drops this
     // and the next request brings it back, like the gateway subscription.
-    this.#unsubscribeAccess ??= subscribePluginAccessChanges((pluginId) => {
-      // No plugin can be `maximal` (a reserved id); never let an event for
-      // it reach /mcp/maximal's sessions.
-      if (pluginId === MAXIMAL_MCP_ID) return
-      for (const session of [
-        ...this.#forPlugin(pluginId),
-        ...this.#aggregateSessions(),
-      ]) {
-        this.#scheduleListChanged(session)
-      }
-    })
-    if (this.#watched?.gateway === gateway) return
+    this.#unsubscribeAccess ??= subscribePluginAccessChanges(
+      (pluginId, accessIds) => {
+        // Every session whose list follows that row: the connector's own
+        // (none for `maximal`, a reserved id), the aggregate and
+        // /mcp/maximal, for the callers whose permission changed.
+        for (const session of [
+          ...(pluginId === MAXIMAL_MCP_ID ? [] : this.#forPlugin(pluginId)),
+          ...this.#aggregateSessions(),
+          ...this.#forPlugin(MAXIMAL_MCP_ID),
+        ]) {
+          if (accessIds === undefined || callerIn(session, accessIds))
+            this.#scheduleListChanged(session)
+        }
+      },
+    )
+    if (!gateway || this.#watched?.gateway === gateway) return
     this.#watched?.unsubscribe()
     this.#watched = {
       gateway,
@@ -499,11 +500,8 @@ export class McpSessions {
     session.server.setRequestHandler(
       "tools/call",
       (request, ctx) =>
-        maximalToolResult(
-          session,
-          request,
-          ownToolsBlocked(session, this.#options.getGateway()),
-        ) ?? this.#callTool(session, request, ctx),
+        maximalToolResult(session, request, ownToolsBlocked(session))
+        ?? this.#callTool(session, request, ctx),
     )
     this.#opening.add(session)
     try {
@@ -634,10 +632,7 @@ export class McpSessions {
     if (session.id === undefined) return { tools: [] }
     // Maximal's own tools don't come from the gateway, so a gateway race
     // below can't take them away.
-    const own = ownToolsFor(
-      session,
-      ownToolsBlocked(session, this.#options.getGateway()),
-    )
+    const own = ownToolsFor(session, ownToolsBlocked(session))
     if (session.pluginId === MAXIMAL_MCP_ID) return { tools: own }
     let call: AffinedGenerationCall | undefined
     try {
@@ -899,8 +894,12 @@ export class McpSessions {
       for (const session of direct) this.#scheduleListChanged(session)
     }
     // The aggregate survives one connector stopping; its catalog just loses
-    // that connector's namespaced tools.
-    for (const session of this.#aggregateSessions()) {
+    // that connector's namespaced tools. /mcp/maximal hears a connector
+    // starting or stopping too, like every endpoint Maximal serves.
+    for (const session of [
+      ...this.#aggregateSessions(),
+      ...(event.type === "lifecycle" ? this.#forPlugin(MAXIMAL_MCP_ID) : []),
+    ]) {
       this.#scheduleListChanged(session)
     }
   }

@@ -18,6 +18,7 @@ import type {
 } from "@stuffbucket/maximal-plugin-sdk/gateway"
 
 import type {
+  MaximalToolsView,
   PluginAccessView,
   PluginClientView,
   PluginConnectorInfo,
@@ -29,6 +30,7 @@ import type {
   PluginView,
 } from "~/lib/config/settings-types"
 
+import { MAXIMAL_MCP_ID } from "~/lib/api-reference/maximal-api"
 import { type AppConfig, getConfig } from "~/lib/config/config"
 
 import {
@@ -198,7 +200,11 @@ function accessViews(
   const apps = clients.map(({ option, available }): PluginAccessView => {
     const { contribution, configurator } = option
     const { clientId, unavailableReason } = contribution
-    const standalone = standaloneIn(configurator, pluginId)
+    // Maximal's own tools are no service a client could run without it.
+    const standalone =
+      pluginId === MAXIMAL_MCP_ID ? undefined : (
+        standaloneIn(configurator, pluginId)
+      )
     return {
       id: pluginAppAccessId(clientId),
       kind: "app",
@@ -358,4 +364,16 @@ export function pluginDetailView(
       toView(snapshot, tools, { config: getConfig(), clients }),
     ),
   )
+}
+
+/** The App Permissions row of Maximal's own MCP tools (`maximal_api`). */
+export function maximalToolsView(gateway: PluginGateway): MaximalToolsView {
+  const context: ViewContext = {
+    config: getConfig(),
+    clients: clientAvailability(gateway),
+  }
+  return {
+    access: accessViews(MAXIMAL_MCP_ID, context),
+    endpoint: pluginMcpUrl(MAXIMAL_MCP_ID),
+  }
 }
