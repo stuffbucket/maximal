@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
 import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 
+import { requestContext } from "~/lib/http/request-context"
+import { __resetRefusedSettingsForTests } from "~/lib/models/modelfile-apply"
 import { state } from "~/lib/runtime-state/state"
 import { createMessages } from "~/services/copilot/create-messages"
 
@@ -48,6 +50,16 @@ function parseRequestBody(init?: RequestInit): Record<string, unknown> {
   return JSON.parse(init.body) as Record<string, unknown>
 }
 
+function rejection(message: string): Response {
+  return new Response(
+    JSON.stringify({
+      type: "error",
+      error: { type: "invalid_request_error", message },
+    }),
+    { status: 400, headers: { "content-type": "application/json" } },
+  )
+}
+
 beforeEach(() => {
   state.accountType = "individual"
   state.copilotApiUrl = undefined
@@ -57,6 +69,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  __resetRefusedSettingsForTests()
   state.accountType = originalState.accountType
   state.copilotApiUrl = originalState.copilotApiUrl
   state.copilotToken = originalState.copilotToken
@@ -119,6 +132,65 @@ describe("Messages context-management compatibility", () => {
     expect("context_management" in sentBodies[2]).toBe(false)
     expect(sentBetaHeaders).toEqual([
       "context-management-2025-06-27,advanced-tool-use-2025-11-20",
+      "advanced-tool-use-2025-11-20",
+      "advanced-tool-use-2025-11-20",
+    ])
+  })
+
+  test("a Modelfile refusal retry after the fallback resends what the fallback sent", async () => {
+    const sentBodies: Array<Record<string, unknown>> = []
+    const sentBetaHeaders: Array<string | null> = []
+    ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
+      _url: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const body = parseRequestBody(init)
+      sentBodies.push(body)
+      sentBetaHeaders.push(new Headers(init?.headers).get("anthropic-beta"))
+      if ("context_management" in body) {
+        return Promise.resolve(
+          rejection(
+            "context_management.edits.0: Extra inputs are not permitted",
+          ),
+        )
+      }
+      if ("temperature" in body) {
+        return Promise.resolve(
+          rejection("temperature: Extra inputs are not permitted"),
+        )
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify(okBody), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+    }) as unknown as typeof fetch
+
+    await requestContext.run(
+      {
+        traceId: "trace-fallback",
+        startTime: Date.now(),
+        userAgent: "test",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+        usage: {},
+        modelfile: { policy: "warn", notes: [], applied: ["temperature"] },
+      },
+      () =>
+        createMessages(
+          { ...payload("claude-fallback-then-refusal-test"), temperature: 0.5 },
+          "context-management-2025-06-27,advanced-tool-use-2025-11-20",
+          { requestId: "rid-fallback" },
+        ),
+    )
+
+    expect(sentBodies).toHaveLength(3)
+    const [, fallback, refusalRetry] = sentBodies
+    const { temperature: _temperature, ...fallbackWithoutTemperature } =
+      fallback
+    expect(refusalRetry).toEqual(fallbackWithoutTemperature)
+    expect(sentBetaHeaders.slice(1)).toEqual([
       "advanced-tool-use-2025-11-20",
       "advanced-tool-use-2025-11-20",
     ])

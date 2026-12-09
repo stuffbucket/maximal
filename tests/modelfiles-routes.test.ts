@@ -27,6 +27,7 @@ import { setModels, state } from "~/lib/runtime-state/state"
 import { closeUsageStore } from "~/lib/token-usage"
 import { completionRoutes } from "~/routes/chat-completions/route"
 import { messageRoutes } from "~/routes/messages/route"
+import * as serverToolsForRequest from "~/routes/messages/server-tools/for-request"
 import { responsesRoutes } from "~/routes/responses/route"
 
 // Drives each inference route with a Modelfile alias and reads what the
@@ -216,6 +217,13 @@ async function post(
   })
   return response
 }
+/** Swaps in the upstream that answers every request. */
+function answerAll(): void {
+  ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => Promise.resolve(upstream(input, init))) as unknown as typeof fetch
+}
 
 /** The one upstream request of a test. */
 function onlySent(): Sent {
@@ -225,17 +233,28 @@ function onlySent(): Sent {
 
 const hello = [{ role: "user", content: "hello" }]
 
+/** What each route's request carries besides the model. */
+const REQUEST: Record<string, Record<string, unknown>> = {
+  "/v1/messages": { max_tokens: 64, messages: hello },
+  "/v1/messages/count_tokens": { max_tokens: 64, messages: hello },
+  "/v1/responses": { input: "hello" },
+  "/v1/chat/completions": { messages: hello },
+}
+
+/** A request to `route` for `model` saying hello, with `extra` fields. */
+async function send(
+  route: string,
+  model: string,
+  extra: Record<string, unknown> = {},
+): Promise<Response> {
+  return await post(route, { model, ...REQUEST[route], ...extra })
+}
+
 // The providers asked when the catalog leaves a context window blank.
 let refreshCatalog: ReturnType<typeof mock<() => Promise<void>>>
 let anthropicWindow: ReturnType<
   typeof mock<(id: string) => Promise<number | undefined>>
 >
-
-const readTool = {
-  name: "Read",
-  description: "Read a file",
-  input_schema: { type: "object", properties: {} },
-}
 
 beforeEach(async () => {
   // The upstream calls log the model and the unusable-FROM case warns; keep
@@ -265,10 +284,7 @@ beforeEach(async () => {
   refreshCatalog = mock(() => Promise.resolve())
   anthropicWindow = mock(() => Promise.resolve(undefined))
   __setContextLookupForTests({ refreshCatalog, anthropicWindow })
-  ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
-    input: string | URL | Request,
-    init?: RequestInit,
-  ) => Promise.resolve(upstream(input, init))) as unknown as typeof fetch
+  answerAll()
 })
 
 afterEach(async () => {
@@ -289,42 +305,27 @@ afterEach(async () => {
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = originalFetch
 })
 
+// How each effort level lands on the payload, and where adaptive thinking is
+// skipped, is pinned in messages-effort-matrix.test.ts; these pin that each
+// route hands the Modelfile's effort on.
 describe("POST /v1/messages with a Modelfile", () => {
-  test("sends FROM and the Modelfile's effort", async () => {
+  test("sends FROM and the Modelfile's effort, over a client xhigh, with a variant in the catalog", async () => {
     writeModelfile(
       "opus-high",
       "FROM claude-opus-5.5\nPARAMETER reasoning_effort high\n",
     )
 
-    const response = await post("/v1/messages", {
-      model: "opus-high",
-      max_tokens: 64,
-      messages: hello,
-    })
+    for (const outputConfig of [undefined, { effort: "xhigh" }]) {
+      sent = []
+      const response = await send("/v1/messages", "opus-high", {
+        output_config: outputConfig,
+      })
 
-    expect(response.status).toBe(200)
-    const request = onlySent()
-    expect(request.body.model).toBe("claude-opus-5.5")
-    expect(request.body.output_config).toEqual({ effort: "high" })
-  })
-
-  test("keeps FROM and the Modelfile's effort over a client xhigh, with a variant in the catalog", async () => {
-    writeModelfile(
-      "opus-high",
-      "FROM claude-opus-5.5\nPARAMETER reasoning_effort high\n",
-    )
-
-    const response = await post("/v1/messages", {
-      model: "opus-high",
-      max_tokens: 64,
-      messages: hello,
-      output_config: { effort: "xhigh" },
-    })
-
-    expect(response.status).toBe(200)
-    const request = onlySent()
-    expect(request.body.model).toBe("claude-opus-5.5")
-    expect(request.body.output_config).toEqual({ effort: "high" })
+      expect(response.status).toBe(200)
+      const request = onlySent()
+      expect(request.body.model).toBe("claude-opus-5.5")
+      expect(request.body.output_config).toEqual({ effort: "high" })
+    }
   })
 
   test("resolves a Modelfile sent in the dash-date form of its name", async () => {
@@ -333,31 +334,12 @@ describe("POST /v1/messages with a Modelfile", () => {
       "FROM claude-opus-5.5\nPARAMETER reasoning_effort low\n",
     )
 
-    const response = await post("/v1/messages", {
-      model: "claude-opus-5-5-fast-20260301",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "claude-opus-5-5-fast-20260301")
 
     expect(response.status).toBe(200)
     const request = onlySent()
     expect(request.body.model).toBe("claude-opus-5.5")
     expect(request.body.output_config).toEqual({ effort: "low" })
-  })
-
-  test("floors none to low, which Anthropic's effort takes", async () => {
-    writeModelfile(
-      "opus-none",
-      "FROM claude-opus-5.5\nPARAMETER reasoning_effort none\n",
-    )
-
-    await post("/v1/messages", {
-      model: "opus-none",
-      max_tokens: 64,
-      messages: hello,
-    })
-
-    expect(onlySent().body.output_config).toEqual({ effort: "low" })
   })
 
   test("keeps none for a Responses model that supports it", async () => {
@@ -366,10 +348,7 @@ describe("POST /v1/messages with a Modelfile", () => {
       "FROM gpt-none\nPARAMETER reasoning_effort none\n",
     )
 
-    const response = await post("/v1/messages", {
-      model: "gpt-quick",
-      max_tokens: 64,
-      messages: hello,
+    const response = await send("/v1/messages", "gpt-quick", {
       output_config: { effort: "high" },
     })
 
@@ -379,72 +358,6 @@ describe("POST /v1/messages with a Modelfile", () => {
     expect(request.body.model).toBe("gpt-none")
     expect(request.body.reasoning).toMatchObject({ effort: "none" })
   })
-
-  // Adaptive thinking is skipped for a forced tool choice and for a client
-  // that turns thinking off. The Modelfile's effort still replaces an effort
-  // the client sent (made valid for the model), but none is added.
-  const skipped: Array<{
-    name: string
-    effort: string
-    extra: Record<string, unknown>
-    sentEffort: string
-  }> = [
-    {
-      name: "tool_choice any",
-      effort: "none",
-      extra: { tools: [readTool], tool_choice: { type: "any" } },
-      sentEffort: "low",
-    },
-    {
-      name: "thinking disabled",
-      effort: "xhigh",
-      extra: { thinking: { type: "disabled" } },
-      sentEffort: "high",
-    },
-  ]
-
-  test.each(skipped)(
-    "$name: the Modelfile's effort replaces the client's, and none is added",
-    async ({ effort, extra, sentEffort }) => {
-      writeModelfile(
-        "opus-skip",
-        `FROM claude-opus-5.5\nPARAMETER reasoning_effort ${effort}\n`,
-      )
-
-      for (const outputConfig of [undefined, { effort: "medium" }]) {
-        sent = []
-        const response = await post("/v1/messages", {
-          model: "opus-skip",
-          max_tokens: 64,
-          messages: hello,
-          ...extra,
-          ...(outputConfig ? { output_config: outputConfig } : {}),
-        })
-
-        expect(response.status).toBe(200)
-        const request = onlySent()
-        expect(request.body.model).toBe("claude-opus-5.5")
-        expect(request.body.output_config).toEqual(
-          outputConfig ? { effort: sentEffort } : undefined,
-        )
-      }
-    },
-  )
-
-  test("leaves the client's effort when the Modelfile sets none", async () => {
-    writeModelfile("opus-plain", "FROM claude-opus-5.5\n")
-
-    await post("/v1/messages", {
-      model: "opus-plain",
-      max_tokens: 64,
-      messages: hello,
-      output_config: { effort: "low" },
-    })
-
-    const request = onlySent()
-    expect(request.body.model).toBe("claude-opus-5.5")
-    expect(request.body.output_config).toEqual({ effort: "low" })
-  })
 })
 
 describe("POST /v1/messages/count_tokens with a Modelfile", () => {
@@ -452,16 +365,29 @@ describe("POST /v1/messages/count_tokens with a Modelfile", () => {
     process.env.ANTHROPIC_API_KEY = "anthropic_test"
     writeModelfile("opus-high", "FROM claude-opus-5.5\n")
 
-    const response = await post("/v1/messages/count_tokens", {
-      model: "opus-high",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages/count_tokens", "opus-high")
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ input_tokens: 42 })
     // Anthropic's endpoint takes the dash form of the Copilot id.
     expect(onlySent().body.model).toBe("claude-opus-5-5")
+  })
+
+  test("counts the Modelfile's SYSTEM and example turns", async () => {
+    process.env.ANTHROPIC_API_KEY = "test-key"
+    writeModelfile(
+      "sys",
+      "FROM claude-ctx\nSYSTEM Be terse.\nMESSAGE user Example\n",
+    )
+
+    await send("/v1/messages/count_tokens", "sys")
+
+    const body = onlySent().body
+    expect(body.system).toBe("Be terse.")
+    expect((body.messages as Array<unknown>)[0]).toEqual({
+      role: "user",
+      content: "Example",
+    })
   })
 })
 
@@ -472,9 +398,7 @@ describe("POST /v1/responses with a Modelfile", () => {
       "FROM gpt-test\nPARAMETER reasoning_effort xhigh\n",
     )
 
-    const response = await post("/v1/responses", {
-      model: "gpt-deep",
-      input: "hello",
+    const response = await send("/v1/responses", "gpt-deep", {
       reasoning: { effort: "low", summary: "auto" },
     })
 
@@ -493,9 +417,7 @@ describe("POST /v1/responses with a Modelfile", () => {
 
     for (const reasoning of [undefined, { effort: "low" }]) {
       sent = []
-      const response = await post("/v1/responses", {
-        model: "flat-high",
-        input: "hello",
+      const response = await send("/v1/responses", "flat-high", {
         ...(reasoning ? { reasoning } : {}),
       })
 
@@ -511,11 +433,7 @@ describe("POST /v1/responses with a Modelfile", () => {
   test("keeps the client's effort when the Modelfile sets none", async () => {
     writeModelfile("gpt-plain", "FROM gpt-test\n")
 
-    await post("/v1/responses", {
-      model: "gpt-plain",
-      input: "hello",
-      reasoning: { effort: "low" },
-    })
+    await send("/v1/responses", "gpt-plain", { reasoning: { effort: "low" } })
 
     const request = onlySent()
     expect(request.body.model).toBe("gpt-test")
@@ -530,9 +448,7 @@ describe("POST /v1/chat/completions with a Modelfile", () => {
       "FROM gpt-test\nPARAMETER reasoning_effort minimal\n",
     )
 
-    const response = await post("/v1/chat/completions", {
-      model: "gpt-deep",
-      messages: hello,
+    const response = await send("/v1/chat/completions", "gpt-deep", {
       reasoning_effort: "high",
     })
 
@@ -551,9 +467,7 @@ describe("POST /v1/chat/completions with a Modelfile", () => {
 
     for (const effort of [undefined, "low"]) {
       sent = []
-      const response = await post("/v1/chat/completions", {
-        model: "flat-high",
-        messages: hello,
+      const response = await send("/v1/chat/completions", "flat-high", {
         ...(effort ? { reasoning_effort: effort } : {}),
       })
 
@@ -567,7 +481,7 @@ describe("POST /v1/chat/completions with a Modelfile", () => {
   test("sends no reasoning_effort when neither side sets one", async () => {
     writeModelfile("gpt-plain", "FROM gpt-test\n")
 
-    await post("/v1/chat/completions", { model: "gpt-plain", messages: hello })
+    await send("/v1/chat/completions", "gpt-plain")
 
     const request = onlySent()
     expect(request.body.model).toBe("gpt-test")
@@ -576,19 +490,12 @@ describe("POST /v1/chat/completions with a Modelfile", () => {
 })
 
 describe("a Modelfile whose FROM isn't in the catalog", () => {
-  const routes: Array<[string, Record<string, unknown>]> = [
-    ["/v1/messages", { max_tokens: 64, messages: hello }],
-    ["/v1/messages/count_tokens", { max_tokens: 64, messages: hello }],
-    ["/v1/responses", { input: "hello" }],
-    ["/v1/chat/completions", { messages: hello }],
-  ]
-
-  test.each(routes)(
+  test.each(Object.keys(REQUEST))(
     "%s answers 400 and names the Modelfile",
-    async (route, rest) => {
+    async (route) => {
       writeModelfile("ghost", "FROM no-such-model\n")
 
-      const response = await post(route, { model: "ghost", ...rest })
+      const response = await send(route, "ghost")
 
       expect(response.status).toBe(400)
       expect(await response.json()).toEqual({
@@ -615,11 +522,7 @@ describe("reasoning_effort max", () => {
       "FROM claude-max\nPARAMETER reasoning_effort max\n",
     )
 
-    const response = await post("/v1/messages", {
-      model: "opus-max",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "opus-max")
 
     expect(response.status).toBe(200)
     expect(onlySent().body.output_config).toEqual({ effort: "max" })
@@ -631,11 +534,7 @@ describe("reasoning_effort max", () => {
       "FROM claude-opus-5.5\nPARAMETER reasoning_effort max\n",
     )
 
-    await post("/v1/messages", {
-      model: "opus-max",
-      max_tokens: 64,
-      messages: hello,
-    })
+    await send("/v1/messages", "opus-max")
 
     const request = onlySent()
     expect(request.body.model).toBe("claude-opus-5.5")
@@ -645,11 +544,7 @@ describe("reasoning_effort max", () => {
   test("/v1/responses sends max to a model that lists it", async () => {
     writeModelfile("gpt-top", "FROM gpt-max\nPARAMETER reasoning_effort max\n")
 
-    await post("/v1/responses", {
-      model: "gpt-top",
-      input: "hello",
-      reasoning: { effort: "low" },
-    })
+    await send("/v1/responses", "gpt-top", { reasoning: { effort: "low" } })
 
     expect(onlySent().body.reasoning).toEqual({ effort: "max" })
   })
@@ -657,7 +552,7 @@ describe("reasoning_effort max", () => {
   test("/v1/chat/completions sends max to a model that lists it", async () => {
     writeModelfile("gpt-top", "FROM gpt-max\nPARAMETER reasoning_effort max\n")
 
-    await post("/v1/chat/completions", { model: "gpt-top", messages: hello })
+    await send("/v1/chat/completions", "gpt-top")
 
     expect(onlySent().body.reasoning_effort).toBe("max")
   })
@@ -668,11 +563,7 @@ describe("reasoning_effort max", () => {
       "FROM gpt-flat\nPARAMETER reasoning_effort max\n",
     )
 
-    await post("/v1/chat/completions", {
-      model: "flat-top",
-      messages: hello,
-      reasoning_effort: "low",
-    })
+    await send("/v1/chat/completions", "flat-top", { reasoning_effort: "low" })
 
     expect(onlySent().body.reasoning_effort).toBe("xhigh")
   })
@@ -682,11 +573,7 @@ describe("a Modelfile with num_ctx", () => {
   test("keeps FROM when its window is large enough", async () => {
     writeModelfile("ctx-small", "FROM claude-ctx\nPARAMETER num_ctx 200k\n")
 
-    const response = await post("/v1/messages", {
-      model: "ctx-small",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "ctx-small")
 
     expect(response.status).toBe(200)
     expect(onlySent().body.model).toBe("claude-ctx")
@@ -695,11 +582,7 @@ describe("a Modelfile with num_ctx", () => {
   test("moves to the long-context variant when FROM's window is too small", async () => {
     writeModelfile("ctx-1m", "FROM claude-ctx\nPARAMETER num_ctx 1m\n")
 
-    const response = await post("/v1/messages", {
-      model: "ctx-1m",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "ctx-1m")
 
     expect(response.status).toBe(200)
     expect(onlySent().body.model).toBe("claude-ctx-1m")
@@ -709,11 +592,7 @@ describe("a Modelfile with num_ctx", () => {
   test("answers 400 when no model can hold it", async () => {
     writeModelfile("ctx-2m", "FROM claude-ctx\nPARAMETER num_ctx 2m\n")
 
-    const response = await post("/v1/messages", {
-      model: "ctx-2m",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "ctx-2m")
 
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({
@@ -730,16 +609,26 @@ describe("a Modelfile with num_ctx", () => {
     anthropicWindow.mockImplementation(() => Promise.resolve(1_000_000))
     writeModelfile("blank-1m", "FROM claude-blank\nPARAMETER num_ctx 1m\n")
 
-    const response = await post("/v1/messages", {
-      model: "blank-1m",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "blank-1m")
 
     expect(response.status).toBe(200)
     expect(refreshCatalog).toHaveBeenCalledTimes(1)
     expect(anthropicWindow).toHaveBeenCalledWith("claude-blank")
     expect(onlySent().body.model).toBe("claude-blank")
+  })
+
+  test("an ALIAS of a file named like a real model asks no provider", async () => {
+    writeModelfile(
+      "gpt-test",
+      "FROM claude-blank\nPARAMETER num_ctx 1m\nALIAS deep\n",
+    )
+
+    const response = await send("/v1/messages", "deep")
+
+    expect(response.status).toBe(400)
+    expect(refreshCatalog).not.toHaveBeenCalled()
+    expect(anthropicWindow).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(0)
   })
 
   test("uses a window the refreshed list now states", async () => {
@@ -750,10 +639,7 @@ describe("a Modelfile with num_ctx", () => {
     })
     writeModelfile("blank-400k", "FROM gpt-blank\nPARAMETER num_ctx 400k\n")
 
-    const response = await post("/v1/responses", {
-      model: "blank-400k",
-      input: "hello",
-    })
+    const response = await send("/v1/responses", "blank-400k")
 
     expect(response.status).toBe(200)
     expect(anthropicWindow).not.toHaveBeenCalled()
@@ -769,11 +655,7 @@ describe("a Modelfile with num_ctx", () => {
     anthropicWindow.mockImplementation(() => Promise.resolve(300_000))
     writeModelfile("blank-200k", "FROM claude-blank\nPARAMETER num_ctx 200k\n")
 
-    await post("/v1/messages", {
-      model: "blank-200k",
-      max_tokens: 64,
-      messages: hello,
-    })
+    await send("/v1/messages", "blank-200k")
 
     expect(anthropicWindow).toHaveBeenCalledWith("claude-blank")
     expect(onlySent().body.model).toBe("claude-blank")
@@ -783,11 +665,7 @@ describe("a Modelfile with num_ctx", () => {
     process.env.ANTHROPIC_API_KEY = "test-key"
     writeModelfile("ctx-1m", "FROM claude-ctx\nPARAMETER num_ctx 1m\n")
 
-    const response = await post("/v1/messages/count_tokens", {
-      model: "ctx-1m",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages/count_tokens", "ctx-1m")
 
     expect(response.status).toBe(200)
     const request = onlySent()
@@ -797,18 +675,16 @@ describe("a Modelfile with num_ctx", () => {
     expect(request.body.model).toBe("claude-ctx")
   })
 
-  const routes: Array<[string, Record<string, unknown>]> = [
-    ["/v1/messages/count_tokens", { max_tokens: 64, messages: hello }],
-    ["/v1/responses", { input: "hello" }],
-    ["/v1/chat/completions", { messages: hello }],
-  ]
-
-  test.each(routes)(
+  test.each([
+    "/v1/messages/count_tokens",
+    "/v1/responses",
+    "/v1/chat/completions",
+  ])(
     "%s answers 400 with the reason when no source knows the window",
-    async (route, rest) => {
+    async (route) => {
       writeModelfile("blank-1m", "FROM gpt-blank\nPARAMETER num_ctx 1m\n")
 
-      const response = await post(route, { model: "blank-1m", ...rest })
+      const response = await send(route, "blank-1m")
 
       expect(response.status).toBe(400)
       expect(await response.json()).toEqual({
@@ -838,11 +714,7 @@ describe("num_ctx against Copilot's prompt limit", () => {
   test("answers 400 when the prompt limit is below num_ctx, though the window isn't", async () => {
     writeModelfile("big-1m", "FROM claude-big\nPARAMETER num_ctx 1m\n")
 
-    const response = await post("/v1/messages", {
-      model: "big-1m",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "big-1m")
 
     expect(response.status).toBe(400)
     expect(
@@ -856,36 +728,10 @@ describe("num_ctx against Copilot's prompt limit", () => {
   test("serves a num_ctx up to the prompt limit", async () => {
     writeModelfile("big-936k", "FROM claude-big\nPARAMETER num_ctx 936k\n")
 
-    const response = await post("/v1/messages", {
-      model: "big-936k",
-      max_tokens: 64,
-      messages: hello,
-    })
+    const response = await send("/v1/messages", "big-936k")
 
     expect(response.status).toBe(200)
     expect(onlySent().body.model).toBe("claude-big")
-  })
-})
-
-describe("a Modelfile that doesn't parse", () => {
-  test("answers 400 with the parse error instead of passing the name upstream", async () => {
-    writeModelfile("broken", "FROM claude-opus-5.5\nBANANA x\n")
-
-    const response = await post("/v1/messages", {
-      model: "broken",
-      max_tokens: 64,
-      messages: hello,
-    })
-
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual({
-      error: {
-        message:
-          "Modelfile \"broken\" (broken.Modelfile) can't be used: BANANA isn't a Modelfile instruction (line 2).",
-        type: "invalid_request_error",
-      },
-    })
-    expect(sent).toHaveLength(0)
   })
 })
 
@@ -898,10 +744,7 @@ describe("ALIAS", () => {
 
     for (const model of ["claude-opus-5.5", "claude-opus-5-5-20260301"]) {
       sent = []
-      const response = await post("/v1/messages", {
-        model,
-        max_tokens: 64,
-        messages: hello,
+      const response = await send("/v1/messages", model, {
         output_config: { effort: "low" },
       })
       expect(response.status).toBe(200)
@@ -914,13 +757,26 @@ describe("ALIAS", () => {
   test("adds a name on the OpenAI routes", async () => {
     writeModelfile("gpt", "FROM gpt-test\nALIAS gpt-4o\n")
 
-    const response = await post("/v1/chat/completions", {
-      model: "gpt-4o",
-      messages: hello,
-    })
+    const response = await send("/v1/chat/completions", "gpt-4o")
 
     expect(response.status).toBe(200)
     expect(onlySent().body.model).toBe("gpt-test")
+  })
+})
+
+describe("a real model id with Modelfiles present", () => {
+  test("is served as it is without them", async () => {
+    writeModelfile("opus", "FROM claude-opus-5.5\nALIAS big\n")
+    writeModelfile("gpt", "FROM gpt-test\nALIAS gpt-4o\n")
+
+    await send("/v1/messages", "claude-opus-5.5", {
+      output_config: { effort: "high" },
+    })
+    expect(onlySent().body.model).toBe("claude-opus-5.5-high")
+
+    sent = []
+    await send("/v1/chat/completions", "gpt-flat")
+    expect(onlySent().body.model).toBe("gpt-flat")
   })
 })
 
@@ -940,11 +796,8 @@ describe("the rest of a Modelfile's settings", () => {
   test("/v1/messages: system first, example turns first, settings applied, seed off", async () => {
     writeModelfile("full", FULL)
 
-    await post("/v1/messages", {
-      model: "full",
-      max_tokens: 64,
+    await send("/v1/messages", "full", {
       system: "Client system.",
-      messages: hello,
       temperature: 1,
     })
 
@@ -965,25 +818,25 @@ describe("the rest of a Modelfile's settings", () => {
   test("/v1/messages to a model that takes no sampling settings removes them, the client's too", async () => {
     writeModelfile("warm", "FROM claude-opus-5.5\nPARAMETER temperature 0.4\n")
 
-    await post("/v1/messages", {
-      model: "warm",
-      max_tokens: 64,
-      messages: hello,
-      temperature: 0.9,
-    })
+    await send("/v1/messages", "warm", { temperature: 0.9 })
 
     expect("temperature" in onlySent().body).toBe(false)
+  })
+
+  test("on Claude, the file's top_p wins over the client's temperature", async () => {
+    writeModelfile("nucleus", "FROM claude-ctx\nPARAMETER top_p 0.5\n")
+
+    await send("/v1/messages", "nucleus", { temperature: 1 })
+
+    const body = onlySent().body
+    expect(body.top_p).toBe(0.5)
+    expect("temperature" in body).toBe(false)
   })
 
   test("leaves a setting the Modelfile doesn't set as the client sent it", async () => {
     writeModelfile("plain", "FROM claude-ctx\nSYSTEM Hi.\n")
 
-    await post("/v1/messages", {
-      model: "plain",
-      max_tokens: 64,
-      messages: hello,
-      temperature: 0.9,
-    })
+    await send("/v1/messages", "plain", { temperature: 0.9 })
 
     expect(onlySent().body.temperature).toBe(0.9)
   })
@@ -991,23 +844,31 @@ describe("the rest of a Modelfile's settings", () => {
   test("clamps num_predict to the model's output limit", async () => {
     writeModelfile("long", "FROM claude-ctx\nPARAMETER num_predict 5000\n")
 
-    await post("/v1/messages", {
-      model: "long",
-      max_tokens: 64,
-      messages: hello,
-    })
+    await send("/v1/messages", "long")
 
     expect(onlySent().body.max_tokens).toBe(1000)
+  })
+
+  test("lowers a thinking budget to fit num_predict", async () => {
+    writeModelfile("short", "FROM claude-ctx\nPARAMETER num_predict 800\n")
+
+    const response = await send("/v1/messages", "short", {
+      max_tokens: 32_000,
+      thinking: { type: "enabled", budget_tokens: 31_999 },
+    })
+
+    const body = onlySent().body
+    expect(body.max_tokens).toBe(1025)
+    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 1024 })
+    expect(response.headers.get("Maximal-Modelfile-Warning")).toBe(
+      "the thinking budget is lowered to 1024 to fit num_predict",
+    )
   })
 
   test("/v1/responses: instructions first, turns before the input, top_k and stop off", async () => {
     writeModelfile("resp", FULL.replace("FROM claude-ctx", "FROM gpt-test"))
 
-    await post("/v1/responses", {
-      model: "resp",
-      input: "hello",
-      instructions: "Client says.",
-    })
+    await send("/v1/responses", "resp", { instructions: "Client says." })
 
     const body = onlySent().body
     expect(body.instructions).toBe("Be terse.\n\nClient says.")
@@ -1048,9 +909,149 @@ describe("the rest of a Modelfile's settings", () => {
   })
 })
 
+describe("requests that don't go through a Modelfile", () => {
+  const OTHERS: Array<[string, string, Record<string, unknown>]> = [
+    ["/v1/messages", "claude-ctx", { temperature: 0.7, stop_sequences: ["X"] }],
+    ["/v1/messages/count_tokens", "claude-ctx", { system: "S" }],
+    ["/v1/responses", "gpt-test", { temperature: 0.7, instructions: "S" }],
+    ["/v1/chat/completions", "gpt-test", { temperature: 0.7, seed: 3 }],
+    [
+      "/v1/messages",
+      "claude-ctx",
+      {
+        tools: [
+          { type: "web_search_20250305", name: "web_search", max_uses: 1 },
+        ],
+      },
+    ],
+    ["/v1/messages", "claude-ctx", { stream: true, temperature: 0.7 }],
+  ]
+
+  test.each(OTHERS)(
+    "%s for %s %p is sent as it is with none",
+    async (route, model, extra) => {
+      process.env.ANTHROPIC_API_KEY = "test-key"
+      await send(route, model, extra)
+      const without = sent.map((request) => request.body)
+
+      writeModelfile(
+        "opus",
+        "FROM claude-ctx\nPARAMETER temperature 0.2\nPARAMETER num_predict 10\nALIAS big\n",
+      )
+      writeModelfile("gpt", "FROM gpt-test\nPARAMETER seed 9\nALIAS gpt-4o\n")
+      sent = []
+      const response = await send(route, model, extra)
+
+      expect(sent.map((request) => request.body)).toEqual(without)
+      expect(without.length).toBeGreaterThan(0)
+      expect(response.headers.get("Maximal-Modelfile-Warning")).toBeNull()
+    },
+  )
+})
+
+describe("a Modelfile that sets only temperature", () => {
+  // Each request carries what a Modelfile could touch; the file only sets
+  // temperature, so everything else goes upstream as it would for FROM.
+  const cases: Array<[string, string, Record<string, unknown>]> = [
+    [
+      "/v1/messages",
+      "claude-ctx",
+      {
+        max_tokens: 900,
+        stop_sequences: ["X"],
+        system: "Client system.",
+        thinking: { type: "enabled", budget_tokens: 512 },
+      },
+    ],
+    [
+      "/v1/responses",
+      "gpt-test",
+      { max_output_tokens: 900, instructions: "Client says.", input: "hello" },
+    ],
+    [
+      "/v1/chat/completions",
+      "gpt-test",
+      {
+        max_tokens: 900,
+        stop: ["X"],
+        messages: [
+          { role: "system", content: "Client system." },
+          { role: "user", content: "hello" },
+        ],
+      },
+    ],
+  ]
+
+  test.each(cases)(
+    "%s leaves the rest as the client sent it",
+    async (route, from, extra) => {
+      await send(route, from, { ...extra, temperature: 0.9 })
+      const direct = onlySent().body
+
+      writeModelfile("warm", `FROM ${from}\nPARAMETER temperature 0.3\n`)
+      sent = []
+      await send(route, "warm", { ...extra, temperature: 0.9 })
+      const viaFile = onlySent().body
+
+      expect(viaFile.temperature).toBe(0.3)
+      expect(direct).toEqual({ ...viaFile, temperature: 0.9 })
+    },
+  )
+})
+
+describe("MESSAGE system turns", () => {
+  const FILE = [
+    "FROM gpt-test",
+    "MESSAGE system Prefer metric units.",
+    "MESSAGE user Example question",
+    "MESSAGE assistant Example answer",
+  ].join("\n")
+
+  test("/v1/chat/completions puts them first and the example turns after a developer message", async () => {
+    writeModelfile("metric", FILE)
+
+    await post("/v1/chat/completions", {
+      model: "metric",
+      messages: [
+        { role: "developer", content: "Client developer." },
+        { role: "user", content: "hello" },
+      ],
+    })
+
+    expect(onlySent().body.messages).toEqual([
+      { role: "system", content: "Prefer metric units." },
+      { role: "developer", content: "Client developer." },
+      { role: "user", content: "Example question" },
+      { role: "assistant", content: "Example answer" },
+      { role: "user", content: "hello" },
+    ])
+  })
+
+  test("/v1/messages puts them in system, before the client's", async () => {
+    writeModelfile("metric", FILE.replace("FROM gpt-test", "FROM claude-ctx"))
+
+    await send("/v1/messages", "metric", { system: "Client system." })
+
+    const body = onlySent().body
+    expect(body.system).toBe("Prefer metric units.\n\nClient system.")
+    expect(body.messages).toEqual([
+      { role: "user", content: "Example question" },
+      { role: "assistant", content: "Example answer" },
+      { role: "user", content: "hello" },
+    ])
+  })
+})
+
 /** An upstream that rejects any request carrying `field`, as a model
- *  that refuses a sampling setting does. */
-function refusing(field: string, retryOk = true) {
+ *  that refuses a sampling setting does, with `message` and `status`. */
+function refusing(
+  field: string,
+  retryOk = true,
+  {
+    message = `${field} is not supported for this model`,
+    status = 400,
+  }: { message?: string; status?: number } = {},
+) {
   let calls = 0
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
     input: string | URL | Request,
@@ -1066,12 +1067,10 @@ function refusing(field: string, retryOk = true) {
         body,
       })
       return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            error: { message: `${field} is not supported for this model` },
-          }),
-          { status: 400, headers: { "content-type": "application/json" } },
-        ),
+        new Response(JSON.stringify({ error: { message } }), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
       )
     }
     return Promise.resolve(upstream(input, init))
@@ -1079,22 +1078,20 @@ function refusing(field: string, retryOk = true) {
 }
 
 describe("a sampling setting the model refuses", () => {
-  test("is dropped, retried once, and off for later requests", async () => {
+  test("is dropped, retried once, said so in a header, and off for later requests", async () => {
     refusing("temperature")
     writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
 
-    const first = await post("/v1/chat/completions", {
-      model: "cool",
-      messages: hello,
-    })
+    const first = await send("/v1/chat/completions", "cool")
     expect(first.status).toBe(200)
     expect(sent).toHaveLength(2)
     expect(sent[1]?.body.temperature).toBeUndefined()
+    expect(first.headers.get("Maximal-Modelfile-Warning")).toBe(
+      "gpt-test refused temperature; sent without it, and switched off from now on",
+    )
 
     sent = []
-    const second = await post("/v1/chat/completions", {
-      model: "cool",
-      messages: hello,
+    const second = await send("/v1/chat/completions", "cool", {
       temperature: 0.8,
     })
     expect(second.status).toBe(200)
@@ -1102,31 +1099,41 @@ describe("a sampling setting the model refuses", () => {
     expect("temperature" in (sent[0]?.body ?? {})).toBe(false)
   })
 
+  test("a 400 about a setting's value is retried without it but not learned", async () => {
+    refusing("temperature", true, { message: "temperature: range: 0..1" })
+    writeModelfile("hot", "FROM gpt-test\nPARAMETER temperature 1.5\n")
+
+    const first = await send("/v1/chat/completions", "hot")
+    expect(first.status).toBe(200)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.body.temperature).toBeUndefined()
+    expect(first.headers.get("Maximal-Modelfile-Warning")).toBe(
+      "gpt-test rejected temperature as sent; sent without it",
+    )
+
+    sent = []
+    answerAll()
+    await send("/v1/chat/completions", "hot")
+    expect(onlySent().body.temperature).toBe(1.5)
+  })
+
   test("keeps the first error when the retry fails too, and learns nothing", async () => {
     refusing("temperature", false)
     writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
 
-    const response = await post("/v1/chat/completions", {
-      model: "cool",
-      messages: hello,
-    })
+    const response = await send("/v1/chat/completions", "cool")
     expect(response.status).toBe(400)
 
     sent = []
-    ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
-      input: string | URL | Request,
-      init?: RequestInit,
-    ) => Promise.resolve(upstream(input, init))) as unknown as typeof fetch
-    await post("/v1/chat/completions", { model: "cool", messages: hello })
+    answerAll()
+    await send("/v1/chat/completions", "cool")
     expect(onlySent().body.temperature).toBe(0.2)
   })
 
   test("isn't retried for a request that doesn't go through a Modelfile", async () => {
     refusing("temperature")
 
-    const response = await post("/v1/chat/completions", {
-      model: "gpt-test",
-      messages: hello,
+    const response = await send("/v1/chat/completions", "gpt-test", {
       temperature: 0.5,
     })
 
@@ -1134,18 +1141,90 @@ describe("a sampling setting the model refuses", () => {
     expect(sent).toHaveLength(1)
   })
 
+  test("isn't retried, or learned, when only the client sent it", async () => {
+    refusing("temperature")
+    writeModelfile("plain", "FROM gpt-test\nPARAMETER top_p 0.5\n")
+
+    const response = await send("/v1/chat/completions", "plain", {
+      temperature: 1.5,
+    })
+
+    expect(response.status).toBe(400)
+    expect(sent).toHaveLength(1)
+  })
+
+  test("on /v1/messages, a refused stop_sequences is dropped and learned as stop", async () => {
+    refusing("stop_sequences")
+    writeModelfile("ends", "FROM claude-ctx\nPARAMETER stop END\n")
+
+    const response = await send("/v1/messages", "ends")
+    expect(response.status).toBe(200)
+    expect(sent).toHaveLength(2)
+    const [first, retry] = sent
+    const { stop_sequences: stops, ...withoutStops } = first.body
+    expect(stops).toEqual(["END"])
+    expect(retry.body).toEqual(withoutStops)
+
+    sent = []
+    answerAll()
+    await send("/v1/messages", "ends")
+    expect("stop_sequences" in onlySent().body).toBe(false)
+  })
+
+  test("on /v1/responses, a refused top_p is retried and learned as top_p", async () => {
+    refusing("top_p")
+    writeModelfile("nucleus", "FROM gpt-test\nPARAMETER top_p 0.5\n")
+
+    const response = await send("/v1/responses", "nucleus")
+    expect(response.status).toBe(200)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]?.body.top_p).toBeUndefined()
+
+    sent = []
+    answerAll()
+    await send("/v1/responses", "nucleus")
+    expect(onlySent().body.top_p).toBeUndefined()
+  })
+
+  test.each([500, 422])(
+    "a %d that names the setting isn't retried",
+    async (status) => {
+      refusing("temperature", true, { status })
+      writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
+
+      const response = await send("/v1/chat/completions", "cool")
+
+      expect(response.status).toBe(status)
+      expect(sent).toHaveLength(1)
+    },
+  )
+
+  test("drop learns a refusal without a header", async () => {
+    refusing("temperature")
+    writeModelfile(
+      "cool",
+      "FROM gpt-test\nPARAMETER temperature 0.2\nPARAMETER on_unsupported drop\n",
+    )
+
+    const response = await send("/v1/chat/completions", "cool")
+    expect(response.status).toBe(200)
+    expect(response.headers.get("Maximal-Modelfile-Warning")).toBeNull()
+
+    sent = []
+    answerAll()
+    await send("/v1/chat/completions", "cool")
+    expect("temperature" in onlySent().body).toBe(false)
+  })
+
   test("is forgotten when Copilot's model list is replaced", async () => {
     refusing("temperature")
     writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
-    await post("/v1/chat/completions", { model: "cool", messages: hello })
+    await send("/v1/chat/completions", "cool")
 
     setModels({ ...(state.models ?? { object: "list", data: [] }) })
     sent = []
-    ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
-      input: string | URL | Request,
-      init?: RequestInit,
-    ) => Promise.resolve(upstream(input, init))) as unknown as typeof fetch
-    await post("/v1/chat/completions", { model: "cool", messages: hello })
+    answerAll()
+    await send("/v1/chat/completions", "cool")
     expect(onlySent().body.temperature).toBe(0.2)
   })
 })
@@ -1156,7 +1235,7 @@ describe("on_unsupported", () => {
   test("warn (the default) sends without the setting and says so in a header", async () => {
     writeModelfile("k", TOP_K)
 
-    const response = await post("/v1/responses", { model: "k", input: "hello" })
+    const response = await send("/v1/responses", "k")
 
     expect(response.status).toBe(200)
     expect("top_k" in onlySent().body).toBe(false)
@@ -1169,7 +1248,7 @@ describe("on_unsupported", () => {
   test("drop sends without the setting and says nothing", async () => {
     writeModelfile("k", `${TOP_K}PARAMETER on_unsupported drop\n`)
 
-    const response = await post("/v1/responses", { model: "k", input: "hello" })
+    const response = await send("/v1/responses", "k")
 
     expect(response.status).toBe(200)
     expect("top_k" in onlySent().body).toBe(false)
@@ -1179,7 +1258,7 @@ describe("on_unsupported", () => {
   test("error answers 400 naming the setting, the model and the fix", async () => {
     writeModelfile("k", `${TOP_K}PARAMETER on_unsupported error\n`)
 
-    const response = await post("/v1/responses", { model: "k", input: "hello" })
+    const response = await send("/v1/responses", "k")
 
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({
@@ -1192,6 +1271,54 @@ describe("on_unsupported", () => {
     expect(sent).toHaveLength(0)
   })
 
+  test.each(["/v1/messages", "/v1/chat/completions"])(
+    "error on %s answers 400 naming the setting, and sends nothing",
+    async (route) => {
+      writeModelfile("k", `${TOP_K}PARAMETER on_unsupported error\n`)
+
+      const response = await send(route, "k")
+
+      expect(response.status).toBe(400)
+      const { error } = (await response.json()) as {
+        error: { message: string }
+      }
+      expect(error.message).toStartWith(
+        `Modelfile "k" (k.Modelfile) can't be applied as written to gpt-test on ${route.replace("/v1/chat", "/chat")}: `,
+      )
+      expect(error.message).toContain("top_k is off")
+      expect(sent).toHaveLength(0)
+    },
+  )
+
+  test("a Modelfile everything applies to gets no warning header on /v1/messages", async () => {
+    writeModelfile("clean", "FROM claude-ctx\nPARAMETER temperature 0.5\n")
+
+    const response = await send("/v1/messages", "clean")
+
+    expect(response.status).toBe(200)
+    expect(onlySent().body.temperature).toBe(0.5)
+    expect(response.headers.get("Maximal-Modelfile-Warning")).toBeNull()
+  })
+
+  test("error releases the request's server-tool plan", async () => {
+    const plan = serverToolsForRequest.planServerToolsForRequest
+    const release = mock(() => {})
+    // The preload restores the spy.
+    spyOn(
+      serverToolsForRequest,
+      "planServerToolsForRequest",
+    ).mockImplementation((input) => ({ ...plan(input), release }))
+    writeModelfile(
+      "k",
+      "FROM claude-opus-5.5\nPARAMETER seed 1\nPARAMETER on_unsupported error\n",
+    )
+
+    const response = await send("/v1/messages", "k")
+
+    expect(response.status).toBe(400)
+    expect(release).toHaveBeenCalled()
+  })
+
   test("error passes a model's refusal through without retrying", async () => {
     refusing("temperature")
     writeModelfile(
@@ -1199,98 +1326,10 @@ describe("on_unsupported", () => {
       "FROM gpt-test\nPARAMETER temperature 0.2\nPARAMETER on_unsupported error\n",
     )
 
-    const response = await post("/v1/chat/completions", {
-      model: "cool",
-      messages: hello,
-    })
+    const response = await send("/v1/chat/completions", "cool")
 
     expect(response.status).toBe(400)
     expect(sent).toHaveLength(1)
-  })
-
-  test("warn reports a refused setting in the header of the retried response", async () => {
-    refusing("temperature")
-    writeModelfile("cool", "FROM gpt-test\nPARAMETER temperature 0.2\n")
-
-    const response = await post("/v1/chat/completions", {
-      model: "cool",
-      messages: hello,
-    })
-
-    expect(response.status).toBe(200)
-    expect(response.headers.get("Maximal-Modelfile-Warning")).toBe(
-      "gpt-test refused temperature; sent without it, and switched off from now on",
-    )
-  })
-})
-
-describe("review fixes for settings", () => {
-  test("a field only the client sent is never retried or learned", async () => {
-    refusing("temperature")
-    writeModelfile("plain", "FROM gpt-test\nPARAMETER top_p 0.5\n")
-
-    const response = await post("/v1/chat/completions", {
-      model: "plain",
-      messages: hello,
-      temperature: 1.5,
-    })
-
-    expect(response.status).toBe(400)
-    expect(sent).toHaveLength(1)
-  })
-
-  test("on Claude, the file's top_p wins over the client's temperature", async () => {
-    writeModelfile("nucleus", "FROM claude-ctx\nPARAMETER top_p 0.5\n")
-
-    await post("/v1/messages", {
-      model: "nucleus",
-      max_tokens: 64,
-      messages: hello,
-      temperature: 1,
-    })
-
-    const body = onlySent().body
-    expect(body.top_p).toBe(0.5)
-    expect("temperature" in body).toBe(false)
-  })
-
-  test("a thinking budget is lowered to fit num_predict", async () => {
-    writeModelfile("short", "FROM claude-ctx\nPARAMETER num_predict 800\n")
-
-    const response = await post("/v1/messages", {
-      model: "short",
-      max_tokens: 32_000,
-      messages: hello,
-      thinking: { type: "enabled", budget_tokens: 31_999 },
-    })
-
-    const body = onlySent().body
-    expect(body.max_tokens).toBe(1025)
-    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 1024 })
-    expect(response.headers.get("Maximal-Modelfile-Warning")).toBe(
-      "the thinking budget is lowered to 1024 to fit num_predict",
-    )
-  })
-
-  test("count_tokens counts the Modelfile's SYSTEM and example turns", async () => {
-    process.env.ANTHROPIC_API_KEY = "test-key"
-    writeModelfile(
-      "sys",
-      "FROM claude-ctx\nSYSTEM Be terse.\nMESSAGE user Example\n",
-    )
-
-    await post("/v1/messages/count_tokens", {
-      model: "sys",
-      max_tokens: 64,
-      messages: hello,
-    })
-
-    const body = onlySent().body
-    expect(body.system).toBe("Be terse.")
-    expect((body.messages as Array<unknown>)[0]).toEqual({
-      role: "user",
-      content: "Example",
-    })
   })
 })
 

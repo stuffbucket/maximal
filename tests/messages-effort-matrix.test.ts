@@ -4,7 +4,6 @@ import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 
 import { getConfig, writeConfig } from "~/lib/config/config"
 import { pickCopilotVariantId } from "~/lib/models/anthropic-id-rewrite"
-import { toMessagesEffort } from "~/lib/models/reasoning-effort"
 import { state } from "~/lib/runtime-state/state"
 import { prepareMessagesApiPayload } from "~/routes/messages/preprocess"
 import { translateAnthropicMessagesToResponsesPayload } from "~/routes/messages/responses-translation"
@@ -369,21 +368,6 @@ describe("/v1/messages effort translated to Responses", () => {
 describe("Modelfile effort", () => {
   restoreAfterEach()
 
-  describe("toMessagesEffort", () => {
-    const rows: Array<[ConfigEffort, string]> = [
-      ["none", "low"],
-      ["minimal", "low"],
-      ["low", "low"],
-      ["medium", "medium"],
-      ["high", "high"],
-      ["xhigh", "xhigh"],
-    ]
-
-    test.each(rows)("%p becomes %p", (effort, expected) => {
-      expect(toMessagesEffort(effort)).toBe(expected as never)
-    })
-  })
-
   // Clients not bound by the types send none/minimal too: the same floor.
   test.each(["none", "minimal"] as const)(
     "untyped client effort %p on a model with no supported list sends low",
@@ -442,47 +426,41 @@ describe("Modelfile effort", () => {
   // Modelfile's (none/minimal → low, then the nearest supported level); with no
   // client effort, none is added.
   describe("native Messages, adaptive thinking skipped", () => {
-    const cases: Array<{
-      name: string
-      extra: Partial<AnthropicMessagesPayload>
-      model: SelectedModel
-      sent: Record<"none" | "minimal" | "xhigh", string>
-    }> = [
-      {
-        name: "no model info",
-        extra: {},
-        model: undefined,
-        sent: { none: "low", minimal: "low", xhigh: "xhigh" },
-      },
-      {
-        name: "model without adaptive thinking",
-        extra: {},
-        model: adaptiveModel(LMH, false),
-        sent: { none: "low", minimal: "low", xhigh: "high" },
-      },
-      {
-        name: "client disables thinking",
-        extra: { thinking: { type: "disabled" } },
-        model: adaptiveModel(LMH),
-        sent: { none: "low", minimal: "low", xhigh: "high" },
-      },
-      {
-        name: "tool_choice any",
-        extra: { tool_choice: { type: "any" } },
-        model: adaptiveModel(LMH),
-        sent: { none: "low", minimal: "low", xhigh: "high" },
-      },
-      {
-        name: "tool_choice tool",
-        extra: { tool_choice: { type: "tool", name: "x" } },
-        model: adaptiveModel(LMH),
-        sent: { none: "low", minimal: "low", xhigh: "high" },
-      },
+    // none and minimal always become low; xhigh, the level sent for it.
+    const cases: Array<
+      [string, Partial<AnthropicMessagesPayload>, SelectedModel, string]
+    > = [
+      ["no model info", {}, undefined, "xhigh"],
+      [
+        "model without adaptive thinking",
+        {},
+        adaptiveModel(LMH, false),
+        "high",
+      ],
+      [
+        "client disables thinking",
+        { thinking: { type: "disabled" } },
+        adaptiveModel(LMH),
+        "high",
+      ],
+      [
+        "tool_choice any",
+        { tool_choice: { type: "any" } },
+        adaptiveModel(LMH),
+        "high",
+      ],
+      [
+        "tool_choice tool",
+        { tool_choice: { type: "tool", name: "x" } },
+        adaptiveModel(LMH),
+        "high",
+      ],
     ]
 
     test.each(cases)(
-      "$name: the Modelfile's effort replaces a client effort, none is added",
-      ({ extra, model, sent }) => {
+      "%s: the Modelfile's effort replaces a client effort, none is added",
+      (...[, extra, model, xhigh]) => {
+        const sent = { none: "low", minimal: "low", xhigh }
         const actual: Array<string> = []
         const expected: Array<string> = []
         for (const modelfileEffort of ["none", "minimal", "xhigh"] as const) {
@@ -504,29 +482,21 @@ describe("Modelfile effort", () => {
   // nearest one the catalog lists (as is when it lists none). none and minimal
   // stay when listed.
   describe("translated to Responses", () => {
-    const rows: Array<{
-      modelfile: ConfigEffort
-      catalog: Supported
-      sent: string
-    }> = [
-      { modelfile: "none", catalog: undefined, sent: "none" },
-      { modelfile: "minimal", catalog: undefined, sent: "minimal" },
-      { modelfile: "xhigh", catalog: undefined, sent: "xhigh" },
-      { modelfile: "none", catalog: LMH, sent: "low" },
-      { modelfile: "xhigh", catalog: LMH, sent: "high" },
-      { modelfile: "low", catalog: MH, sent: "medium" },
-      { modelfile: "none", catalog: ["none", ...ALL_LEVELS], sent: "none" },
-      { modelfile: "minimal", catalog: ["none", ...ALL_LEVELS], sent: "none" },
-      {
-        modelfile: "minimal",
-        catalog: ["minimal", ...ALL_LEVELS],
-        sent: "minimal",
-      },
+    const rows: Array<[ConfigEffort, Supported, string]> = [
+      ["none", undefined, "none"],
+      ["minimal", undefined, "minimal"],
+      ["xhigh", undefined, "xhigh"],
+      ["none", LMH, "low"],
+      ["xhigh", LMH, "high"],
+      ["low", MH, "medium"],
+      ["none", ["none", ...ALL_LEVELS], "none"],
+      ["minimal", ["none", ...ALL_LEVELS], "none"],
+      ["minimal", ["minimal", ...ALL_LEVELS], "minimal"],
     ]
 
     test.each(rows)(
-      "Modelfile $modelfile, catalog $catalog sends $sent for every client effort and config",
-      ({ modelfile, catalog, sent }) => {
+      "Modelfile %p, catalog %p sends %p for every client effort and config",
+      (modelfile, catalog, sent) => {
         setCatalogLevels(catalog)
         const actual: Array<string> = []
         const expected: Array<string> = []

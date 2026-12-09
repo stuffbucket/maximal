@@ -422,6 +422,7 @@ export async function handleCompletion(c: Context) {
       wire: messagesWire(messagesTransport(loop, selectedModel)),
     })
     if (refusal) {
+      loop.plan.release()
       return c.json(
         { error: { message: refusal, type: "invalid_request_error" } },
         400,

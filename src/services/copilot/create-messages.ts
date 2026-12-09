@@ -144,6 +144,14 @@ interface ContextFallbackRequest {
   omitContextManagement: boolean
 }
 
+/** The upstream's answer, and the body and headers that got it: the
+ *  context-management fallback's, when that ran. */
+interface ContextFallbackResult {
+  response: Response
+  sentPayload: AnthropicMessagesPayload
+  sentHeaders: Record<string, string>
+}
+
 const sendWithContextFallback = async ({
   baseUrl,
   headers,
@@ -151,24 +159,25 @@ const sendWithContextFallback = async ({
   requestPayload,
   capabilityScope,
   omitContextManagement,
-}: ContextFallbackRequest): Promise<Response> => {
+}: ContextFallbackRequest): Promise<ContextFallbackResult> => {
   const requestUrl = `${baseUrl}/v1/messages`
   const response = await sendRequest(requestUrl, {
     method: "POST",
     headers,
     body: JSON.stringify(requestPayload),
   })
+  const first = { response, sentPayload: requestPayload, sentHeaders: headers }
 
   if (response.ok && capabilityScope && !omitContextManagement) {
     observeContextManagementSupport(capabilityScope, "supported")
-    return response
+    return first
   }
   if (
     !capabilityScope
     || omitContextManagement
     || !(await isContextManagementRejection(response))
   ) {
-    return response
+    return first
   }
 
   observeContextManagementSupport(capabilityScope, "rejected")
@@ -180,11 +189,16 @@ const sendWithContextFallback = async ({
   } else {
     delete retryHeaders["anthropic-beta"]
   }
-  return sendRequest(requestUrl, {
-    method: "POST",
-    headers: retryHeaders,
-    body: JSON.stringify(withoutContextManagement(payload)),
-  })
+  const retryPayload = withoutContextManagement(payload)
+  return {
+    response: await sendRequest(requestUrl, {
+      method: "POST",
+      headers: retryHeaders,
+      body: JSON.stringify(retryPayload),
+    }),
+    sentPayload: retryPayload,
+    sentHeaders: retryHeaders,
+  }
 }
 
 export const createMessages = async (
@@ -252,13 +266,15 @@ export const createMessages = async (
     capabilityScope,
     omitContextManagement,
   })
+  // A refusal retry resends what was last sent: without context_management
+  // when the fallback above already dropped it.
   const response = await retryWithoutRefusedSampling(
-    first,
-    requestPayload,
+    first.response,
+    first.sentPayload,
     (body) =>
       sendRequest(`${baseUrl}/v1/messages`, {
         method: "POST",
-        headers,
+        headers: first.sentHeaders,
         body: JSON.stringify(body),
       }),
   )
