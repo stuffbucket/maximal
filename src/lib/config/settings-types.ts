@@ -861,6 +861,44 @@ export const PluginUpdateRequest = z
   .strict()
 export type PluginUpdateRequest = z.infer<typeof PluginUpdateRequest>
 
+// ── Maximal's own MCP tools (/settings/api/maximal-tools) ───────────────
+// The App Permissions row of Maximal's own tools (`maximal_api`, on
+// `/mcp/maximal` and first on `/mcp`), stored as `plugins.maximal.access`.
+// Allow or Block only (the tools are read-only, so there is nothing to Ask
+// about); without a choice an app or connection is Allow.
+//
+//   GET   /settings/api/maximal-tools   → MaximalToolsView
+//   PATCH /settings/api/maximal-tools   MaximalToolsUpdateRequest → MaximalToolsView
+//
+// PATCH merges `access` into the stored map, updates client MCP entries and
+// tells open MCP sessions of the changed callers that their list changed.
+// Like a connector's `access`, only Maximal's own UI or an unkeyed caller may
+// change it (403 otherwise); 503 while plugins aren't running.
+
+export const MaximalToolsPermission = z.enum(["allow", "block"])
+export type MaximalToolsPermission = z.infer<typeof MaximalToolsPermission>
+
+export const MaximalToolsView = z.object({
+  /** Every fixed app and named API connection, as for a connector. */
+  access: z.array(PluginAccessView),
+  /** `/mcp/maximal` on this Maximal. */
+  endpoint: z.string(),
+})
+export type MaximalToolsView = z.infer<typeof MaximalToolsView>
+
+export const MaximalToolsUpdateRequest = z
+  .object({
+    access: z
+      .record(PluginAccessTargetId, MaximalToolsPermission)
+      .refine((value) => Object.keys(value).length <= 256, {
+        message: "At most 256 app and connection permissions are allowed",
+      }),
+  })
+  .strict()
+export type MaximalToolsUpdateRequest = z.infer<
+  typeof MaximalToolsUpdateRequest
+>
+
 /** `PUT /settings/api/plugins/:id/tool-permissions`. Keys are tool names;
  *  `null` clears the user's choice (back to the default). Names need not be
  *  currently registered: choices are kept for tools that come back. A group

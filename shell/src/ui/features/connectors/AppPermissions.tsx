@@ -9,6 +9,8 @@ import { PermissionControl } from "./PermissionControl";
 
 interface AppPermissionsProps {
   targets: ReadonlyArray<PluginAccessView>;
+  /** `own`: Maximal's own tools' row (Allow / Block, its own wording). */
+  kind?: "access" | "own";
   permissions: Readonly<Record<string, ToolPermission>>;
   /** A save is in flight: the controls stay focusable but ignore changes. */
   busy?: boolean;
@@ -17,17 +19,20 @@ interface AppPermissionsProps {
 
 interface AccessRowProps {
   target: PluginAccessView;
+  kind: "access" | "own";
   permission: ToolPermission;
   busy: boolean;
   onChange: (permission: ToolPermission) => void;
 }
 
-function accessReason(target: PluginAccessView): string {
+function accessReason(target: PluginAccessView, kind: "access" | "own"): string {
   switch (target.reasonKind) {
     case "app-off":
       return t("connectors-access-reason-app-off", { name: target.name });
     case "unsupported":
-      return t("connectors-access-reason-unsupported", { name: target.name });
+      return kind === "own"
+        ? t("connectors-own-reason-unsupported", { name: target.name })
+        : t("connectors-access-reason-unsupported", { name: target.name });
     case "custom":
       return target.reason ?
           t("connectors-access-reason-custom", { reason: target.reason })
@@ -37,7 +42,13 @@ function accessReason(target: PluginAccessView): string {
   }
 }
 
-function AccessInformation({ target }: { target: PluginAccessView }): JSX.Element | null {
+function AccessInformation({
+  target,
+  kind,
+}: {
+  target: PluginAccessView;
+  kind: "access" | "own";
+}): JSX.Element | null {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
   const tooltipId = useId();
@@ -88,24 +99,24 @@ function AccessInformation({ target }: { target: PluginAccessView }): JSX.Elemen
       </button>
       {open && (
         <span className="access-info__card" id={tooltipId} role="tooltip">
-          {accessReason(target)}
+          {accessReason(target, kind)}
         </span>
       )}
     </span>
   );
 }
 
-function AccessRow({ target, permission, busy, onChange }: AccessRowProps): JSX.Element {
+function AccessRow({ target, kind, permission, busy, onChange }: AccessRowProps): JSX.Element {
   return (
     <li className={cx("access-row", !target.available && "access-row--unavailable")}>
       <div className="access-row__identity">
         <span className="access-row__name">{target.name}</span>
-        <AccessInformation target={target} />
+        <AccessInformation target={target} kind={kind} />
       </div>
       <PermissionControl
         label={t("connectors-access-perm-aria", { name: target.name })}
         value={permission}
-        kind="access"
+        kind={kind}
         busy={busy}
         onChange={onChange}
       />
@@ -113,9 +124,11 @@ function AccessRow({ target, permission, busy, onChange }: AccessRowProps): JSX.
   );
 }
 
-/** Every app and named API connection that can reach this connector. */
+/** Every app and named API connection that can reach this connector, or
+ *  Maximal's own tools (`kind="own"`). */
 export function AppPermissions({
   targets,
+  kind = "access",
   permissions,
   busy = false,
   onChange,
@@ -132,6 +145,7 @@ export function AppPermissions({
             <AccessRow
               key={target.id}
               target={target}
+              kind={kind}
               permission={permissions[target.id] ?? target.permission}
               busy={busy}
               onChange={(permission) => onChange(target.id, permission)}
@@ -143,7 +157,9 @@ export function AppPermissions({
 
   return (
     <div className="app-permissions">
-      <p className="connector-section__sub">{t("connectors-access-sub")}</p>
+      <p className="connector-section__sub">
+        {kind === "own" ? t("connectors-own-access-sub") : t("connectors-access-sub")}
+      </p>
       {group(t("connectors-access-apps"), apps)}
       {group(t("connectors-access-connections"), connections)}
     </div>

@@ -6,12 +6,13 @@ import { cx } from "../../components/cx";
 
 import { AllowGlyph, AskGlyph, BlockGlyph } from "./glyphs";
 
-const OPTIONS: ReadonlyArray<ToolPermission> = ["allow", "ask", "block"];
+const ALL_OPTIONS: ReadonlyArray<ToolPermission> = ["allow", "ask", "block"];
 
-type PermissionKind = "tool" | "access";
+/** `own`: Maximal's own tools' row, which is Allow or Block only. */
+export type PermissionKind = "tool" | "access" | "own";
 
 function optionLabel(value: ToolPermission, kind: PermissionKind): string {
-  if (kind === "access") {
+  if (kind === "access" || kind === "own") {
     switch (value) {
       case "allow":
         return t("connectors-access-allow");
@@ -32,6 +33,9 @@ function optionLabel(value: ToolPermission, kind: PermissionKind): string {
 }
 
 function optionTip(value: ToolPermission, kind: PermissionKind): string {
+  if (kind === "own") {
+    return value === "block" ? t("connectors-own-block-tip") : t("connectors-own-allow-tip");
+  }
   if (kind === "access") {
     switch (value) {
       case "allow":
@@ -78,9 +82,10 @@ interface PermissionControlProps {
 }
 
 /**
- * Segmented Allow / Ask / Block control with a roving tab stop. Tab lands on
- * the chosen option; arrow keys move and choose, and Home/End jump to either
- * end. Glyph-only, so each option carries its own name and tooltip.
+ * Segmented Allow / Ask / Block control (Allow / Block for `kind="own"`) with
+ * a roving tab stop. Tab lands on the chosen option; arrow keys move and
+ * choose, and Home/End jump to either end. Glyph-only, so each option carries
+ * its own name and tooltip.
  */
 export function PermissionControl({
   label,
@@ -91,6 +96,7 @@ export function PermissionControl({
   busy = false,
 }: PermissionControlProps): JSX.Element {
   const refs = useRef<Array<HTMLButtonElement | null>>([]);
+  const OPTIONS = kind === "own" ? ALL_OPTIONS.filter((option) => option !== "ask") : ALL_OPTIONS;
 
   const choose = (index: number): void => {
     if (busy) return;

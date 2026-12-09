@@ -4,22 +4,30 @@ import { t } from "../../../i18n";
 import type { PluginView } from "../../../proxy/client";
 
 import { CLIENT_NAMES, standaloneClient } from "./clients";
-import { listStatus, typeLabel } from "./connector-state";
+import { MAXIMAL_TOOLS_ID, listStatus, typeLabel } from "./connector-state";
 import { CheckGlyph, ChevronGlyph, ConnectorTile, NoticeGlyph } from "./glyphs";
 
 interface ConnectorListProps {
   connectors: Array<PluginView>;
+  /** Lead with Maximal's own tools (`MAXIMAL_TOOLS_ID`), once their row loaded. */
+  showOwn?: boolean;
   onOpen: (id: string) => void;
   /** Each row's button, so focus can come back to it from the detail dialog. */
   rowRefs: MutableRefObject<Map<string, HTMLButtonElement>>;
 }
 
 /**
- * "Your connectors": one row per connector — name, type, status. The name is
- * the row's button (Tab stop, Enter opens); a click anywhere on the row opens
- * it too. Status is a tick when it's ready, else a tone dot and a word.
+ * "Your connectors": Maximal's own tools first, then one row per connector —
+ * name, type, status. The name is the row's button (Tab stop, Enter opens); a
+ * click anywhere on the row opens it too. Status is a tick when it's ready,
+ * else a tone dot and a word.
  */
-export function ConnectorList({ connectors, onOpen, rowRefs }: ConnectorListProps): JSX.Element {
+export function ConnectorList({ connectors, showOwn = false, onOpen, rowRefs }: ConnectorListProps): JSX.Element {
+  const opener = (id: string) => (el: HTMLButtonElement | null) => {
+    if (el) rowRefs.current.set(id, el);
+    else rowRefs.current.delete(id);
+  };
+  const ready = t("connectors-status-ready");
   return (
     <table className="table connector-table">
       <caption className="sr-only">{t("connectors-list-caption")}</caption>
@@ -31,6 +39,38 @@ export function ConnectorList({ connectors, onOpen, rowRefs }: ConnectorListProp
         </tr>
       </thead>
       <tbody>
+        {showOwn && (
+          // Same row shape as a connector's: always served, so always ready.
+          // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
+          <tr className="connector-row" data-connector={MAXIMAL_TOOLS_ID} onClick={() => onOpen(MAXIMAL_TOOLS_ID)}>
+            <td>
+              <button
+                type="button"
+                className="connector-row__open"
+                aria-haspopup="dialog"
+                ref={opener(MAXIMAL_TOOLS_ID)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpen(MAXIMAL_TOOLS_ID);
+                }}
+              >
+                <ConnectorTile />
+                <span className="connector-row__name">{t("connectors-own-name")}</span>
+              </button>
+            </td>
+            <td className="connector-row__type">{t("connectors-type-built-in")}</td>
+            <td>
+              <span className="connector-row__status">
+                <span className="connector-row__ok" role="img" aria-label={ready} title={ready}>
+                  <CheckGlyph />
+                </span>
+                <span className="connector-row__chevron" aria-hidden="true">
+                  <ChevronGlyph />
+                </span>
+              </span>
+            </td>
+          </tr>
+        )}
         {connectors.map((connector) => {
           const status = listStatus(connector);
           const standalone = standaloneClient(connector);
@@ -46,10 +86,7 @@ export function ConnectorList({ connectors, onOpen, rowRefs }: ConnectorListProp
                   type="button"
                   className="connector-row__open"
                   aria-haspopup="dialog"
-                  ref={(el) => {
-                    if (el) rowRefs.current.set(connector.id, el);
-                    else rowRefs.current.delete(connector.id);
-                  }}
+                  ref={opener(connector.id)}
                   onClick={(event) => {
                     event.stopPropagation();
                     onOpen(connector.id);

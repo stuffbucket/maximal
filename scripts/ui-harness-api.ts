@@ -14,7 +14,7 @@
  * Mutations (toggles, key create/delete, sign-in) update per-backend state so
  * the UI reacts like the real thing within a session. A fresh backend reseeds.
  */
-import type { AuthStatus, PluginDetailView } from "../src/lib/config/settings-types"
+import type { AuthStatus, MaximalToolsView, PluginDetailView } from "../src/lib/config/settings-types"
 
 import { type BudgetMock, createBudgetMock } from "./ui-harness-budget"
 import { type ModelfilesMock, createModelfilesMock } from "./ui-harness-modelfiles"
@@ -22,6 +22,7 @@ import {
   AppToggleRequest,
   ClaudeAutoModelsUpdateRequest,
   PluginToolPermissionsRequest,
+  MaximalToolsUpdateRequest,
   PluginUpdateRequest,
 } from "../src/lib/config/settings-types"
 import {
@@ -127,6 +128,20 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
 
   const findConnector = (id: string): PluginDetailView | undefined =>
     state.connectors.find((c) => c.id === id)
+  // Maximal's own tools: the same apps and connections as a connector's,
+  // Allow by default (the server's rule).
+  const ownTools: MaximalToolsView = {
+    access: (state.connectors.find((c) => c.kind === "connector")?.access ?? []).map(
+      ({ standalone: _standalone, reason: _reason, ...target }) => ({
+        ...target,
+        permission: "allow",
+        // The connector's own wording doesn't fit; an app Maximal has no
+        // writer for reads as unsupported.
+        ...(target.available || target.kind !== "app" ? {} : { reasonKind: "unsupported" as const }),
+      }),
+    ),
+    endpoint: "http://127.0.0.1:4141/mcp/maximal",
+  }
 
   /** Tools follow the stage: live once ready (catalog refreshed), else the
    *  last catalog stays as a cache; the user's permissions are kept. */
@@ -323,6 +338,23 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
       if (payload.configDirectory !== undefined) app.config_directory = payload.configDirectory
       app.enabled = payload.enabled
       return json(app)
+    }
+
+    // --- Maximal's own tools' App Permissions row ---
+    if (path === "/settings/api/maximal-tools" && method === "GET") {
+      return json(ownTools)
+    }
+    if (path === "/settings/api/maximal-tools" && method === "PATCH") {
+      const parsed = MaximalToolsUpdateRequest.safeParse(await body())
+      if (!parsed.success) {
+        return invalid(parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })))
+      }
+      for (const target of ownTools.access) {
+        const permission = parsed.data.access[target.id]
+        if (permission) target.permission = permission
+      }
+      pluginsChanged()
+      return json(ownTools)
     }
 
     // --- connectors (plugins): list, detail, change, permissions, actions ---

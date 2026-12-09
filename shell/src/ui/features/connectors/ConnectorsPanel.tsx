@@ -7,9 +7,11 @@ import { ProblemCallout } from "../../components/ProblemCallout";
 import { Stack } from "../../components/Stack";
 
 import { ConnectorList } from "./ConnectorList";
-import { connectorIdFromHash } from "./connector-state";
+import { MAXIMAL_TOOLS_ID, connectorIdFromHash } from "./connector-state";
+import { MaximalToolsDialog } from "./MaximalToolsDialog";
 import { PluginDetailsDialog } from "./PluginDetailsDialog";
 import { useConnectors } from "./useConnectors";
+import { useMaximalTools } from "./useMaximalTools";
 
 interface ConnectorsPanelProps {
   /** Open this plugin's detail dialog first (stories); else the hash decides. */
@@ -31,13 +33,17 @@ function writeHash(id: string | null): void {
  * Settings → Integrations → Connectors. The list stays mounted while a Cordis
  * plugin opens in a large modal, mirrored in the hash as `#connectors/<id>` so
  * the detail can be linked to. Dismissal returns focus to the row that opened it.
+ * Maximal's own tools lead the list and open their App Permissions the same
+ * way (`#connectors/maximal`).
  */
 export function ConnectorsPanel({ initialConnectorId }: ConnectorsPanelProps): JSX.Element {
   const { connectors, isLoading, problem, version, refresh, replace } = useConnectors();
+  const own = useMaximalTools(version);
   const [openId, setOpenId] = useState<string | null>(() => initialConnectorId ?? linkedConnector());
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const open = connectors.find((connector) => connector.id === openId);
+  const ownOpen = openId === MAXIMAL_TOOLS_ID;
 
   // A link to a plugin detail while Settings is already open.
   useEffect(() => {
@@ -55,7 +61,7 @@ export function ConnectorsPanel({ initialConnectorId }: ConnectorsPanelProps): J
   // A successful inventory refresh can remove the plugin whose dialog is open.
   // Close the now-orphaned dialog and normalize its stale deep link.
   useEffect(() => {
-    if (openId === null || isLoading || problem !== null) return;
+    if (openId === null || openId === MAXIMAL_TOOLS_ID || isLoading || problem !== null) return;
     if (connectors.some((connector) => connector.id === openId)) return;
     writeHash(null);
     setOpenId(null);
@@ -74,7 +80,7 @@ export function ConnectorsPanel({ initialConnectorId }: ConnectorsPanelProps): J
 
       {isLoading && connectors.length === 0 ? (
         <p className="state__caption">{t("connectors-loading")}</p>
-      ) : connectors.length === 0 ? (
+      ) : connectors.length === 0 && own.view === null ? (
         // The load error above wins over an empty state.
         !problem && (
           <EmptyState
@@ -89,8 +95,17 @@ export function ConnectorsPanel({ initialConnectorId }: ConnectorsPanelProps): J
           </EmptyState>
         )
       ) : (
-        <ConnectorList connectors={connectors} onOpen={show} rowRefs={rowRefs} />
+        <ConnectorList connectors={connectors} showOwn={own.view !== null} onOpen={show} rowRefs={rowRefs} />
       )}
+
+      <MaximalToolsDialog
+        open={ownOpen}
+        view={own.view}
+        problem={own.problem}
+        onReload={() => void own.reload()}
+        onChange={own.update}
+        onDismiss={dismiss}
+      />
 
       <PluginDetailsDialog
         plugin={open ?? null}

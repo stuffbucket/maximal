@@ -50,6 +50,8 @@ import type {
   ClaudeAutoModelsUpdateRequest,
   ClaudeCodeInstallStatus,
   DiagnosticsResponse,
+  MaximalToolsUpdateRequest,
+  MaximalToolsView,
   ModelfileEntry,
   ModelfilesListResponse,
   ModelfileUpdateRequest,
@@ -73,6 +75,8 @@ import type {
 export type { AuthStatus, ClaudeCodeInstallStatus, UpstreamRejection };
 export type {
   JsonSchemaObject,
+  MaximalToolsPermission,
+  MaximalToolsView,
   PluginAccessView,
   PluginClientId,
   PluginClientView,
@@ -396,6 +400,17 @@ type Endpoint =
       path: "/settings/api/plugins";
     }
   | {
+      kind: "maximal-tools";
+      method: "GET";
+      path: "/settings/api/maximal-tools";
+    }
+  | {
+      kind: "maximal-tools-update";
+      method: "PATCH";
+      path: "/settings/api/maximal-tools";
+      body: MaximalToolsUpdateRequest;
+    }
+  | {
       kind: "plugins-detail";
       method: "GET";
       path: `/settings/api/plugins/${string}`;
@@ -494,6 +509,8 @@ interface ResponseFor {
   "claude-desktop-toggle": AppEntry;
   "codex-toggle": AppEntry;
   "plugins-list": PluginsListResponse;
+  "maximal-tools": MaximalToolsView;
+  "maximal-tools-update": MaximalToolsView;
   "plugins-detail": PluginDetailView;
   "plugins-update": PluginDetailView;
   "plugins-tool-permissions": PluginDetailView;
@@ -852,6 +869,27 @@ export function listPlugins(): Promise<ApiResult<PluginsListResponse>> {
     kind: "plugins-list",
     method: "GET",
     path: "/settings/api/plugins",
+  });
+}
+
+/** The App Permissions row of Maximal's own MCP tools (`maximal_api`). */
+export function getMaximalTools(): Promise<ApiResult<MaximalToolsView>> {
+  return apiCall({
+    kind: "maximal-tools",
+    method: "GET",
+    path: "/settings/api/maximal-tools",
+  });
+}
+
+/** Allow or Block Maximal's own MCP tools per app or connection. */
+export function updateMaximalTools(
+  body: MaximalToolsUpdateRequest,
+): Promise<ApiResult<MaximalToolsView>> {
+  return apiCall({
+    kind: "maximal-tools-update",
+    method: "PATCH",
+    path: "/settings/api/maximal-tools",
+    body,
   });
 }
 

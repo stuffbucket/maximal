@@ -202,7 +202,7 @@ async function settledSoon<T>(
  * An app's or connection's API key may not, or a Blocked or Ask app could
  * simply Allow itself.
  */
-function mayChangeAccess(c: Context): boolean {
+export function mayChangeAccess(c: Context): boolean {
   const key = extractRequestApiKey(c)
   return !key || (state.shellApiKey !== undefined && key === state.shellApiKey)
 }
@@ -300,8 +300,12 @@ pluginsRoutes.patch("/:id", async (c) => {
     } finally {
       // The policy is already written (and read live by every call), so open
       // sessions hear about the new list even when reload or sync failed.
-      if (entry.access !== undefined || entry.clients !== undefined) {
+      // A legacy `clients` list can change any app; `access` alone names
+      // the apps and connections it changed.
+      if (entry.clients !== undefined) {
         notifyPluginAccessChanged(id)
+      } else if (entry.access !== undefined) {
+        notifyPluginAccessChanged(id, Object.keys(entry.access))
       }
     }
   }

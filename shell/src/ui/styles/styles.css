@@ -3129,6 +3129,13 @@ html[data-os="macos"] .topbar {
   min-width: 0;
 }
 
+/* Right under the pinned head's rule (Maximal's own tools have no
+   description above it), a section needs no rule of its own. */
+.connector-detail__body > .connector-section:first-child {
+  padding-block-start: 0;
+  border-block-start: none;
+}
+
 .connector-section__head {
   display: flex;
   flex-direction: column;

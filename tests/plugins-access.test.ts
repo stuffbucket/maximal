@@ -95,6 +95,42 @@ describe("permission lookups", () => {
   })
 })
 
+describe("Maximal's own tools: their own row", () => {
+  test("Allow by default for every app and connection; an explicit choice wins", () => {
+    // Every existing config has no `plugins.maximal`, whatever its connectors say.
+    const existing = config({ access: { "app:codex": "block" } })
+    expect(pluginClientPermission(existing, "maximal", "codex")).toBe("allow")
+    expect(pluginClientPermission({}, "maximal", "claude-code")).toBe("allow")
+    expect(pluginConnectionPermission({}, "maximal", "k1")).toBe("allow")
+
+    const chosen: AppConfig = {
+      plugins: {
+        maximal: { access: { "app:codex": "block", "connection:k1": "block" } },
+      },
+    }
+    expect(pluginClientPermission(chosen, "maximal", "codex")).toBe("block")
+    expect(pluginClientPermission(chosen, "maximal", "claude-code")).toBe(
+      "allow",
+    )
+    expect(pluginConnectionPermission(chosen, "maximal", "k1")).toBe("block")
+    // Authentication rules come first, as for a connector.
+    expect(pluginAccessPermission(chosen, "maximal", undefined)).toBe("allow")
+    expect(
+      pluginAccessPermission({}, "maximal", PLUGIN_UNIDENTIFIED_ACCESS_ID),
+    ).toBe("block")
+  })
+
+  test("a change merges into `access` and writes no legacy clients list", () => {
+    writeConfig({})
+    updatePluginEntry("maximal", { access: { "app:codex": "block" } })
+    updatePluginEntry("maximal", { access: { "connection:k1": "block" } })
+    expect(getConfig().plugins?.maximal).toEqual({
+      access: { "app:codex": "block", "connection:k1": "block" },
+    })
+    writeConfig({})
+  })
+})
+
 describe("updatePluginEntry: clients and access in one change", () => {
   test("access wins for the apps it names, clients decides the rest, and clients is derived", () => {
     writeConfig({})

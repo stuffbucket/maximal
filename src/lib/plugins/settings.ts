@@ -3,6 +3,10 @@
  * entry (`{ enabled, clients }`), the one-time migration from the retired MCP
  * broker's Work IQ endpoint, and finding the legacy `plugins.<id>.config`
  * values that boot moves into each plugin's settings file.
+ *
+ * `plugins.maximal` (the reserved `MAXIMAL_MCP_ID`) is no plugin: its
+ * `access` map is the App Permissions row of Maximal's own MCP tools
+ * (`maximal_api`), looked up like a connector's but Allow by default.
  */
 
 import type {
@@ -13,6 +17,7 @@ import type {
 
 import consola from "consola"
 
+import { MAXIMAL_MCP_ID } from "~/lib/api-reference/maximal-api"
 import { type AppConfig, getConfig, writeConfig } from "~/lib/config/config"
 
 import {
@@ -38,6 +43,14 @@ export function pluginEntry(
   return plugins && Object.hasOwn(plugins, id) ? plugins[id] : undefined
 }
 
+/**
+ * What App Permissions say for `accessId` on `pluginId`. A caller with no key
+ * isn't subject to them; a key Maximal can't attribute is always Block. An
+ * explicit choice wins; without one, a connector is Block for an app it
+ * wasn't given (the legacy `clients` list) and Allow for a named connection,
+ * and Maximal's own tools (`MAXIMAL_MCP_ID`: read-only, describing a REST API
+ * that checks its own keys) are Allow for everyone.
+ */
 export function pluginAccessPermission(
   config: AppConfig,
   pluginId: string,
@@ -48,6 +61,7 @@ export function pluginAccessPermission(
   const entry = pluginEntry(config, pluginId)
   const explicit = entry?.access?.[accessId]
   if (explicit) return explicit
+  if (pluginId === MAXIMAL_MCP_ID) return "allow"
   if (accessId.startsWith("app:")) {
     const clientId = accessId.slice("app:".length) as PluginClientId
     return entry?.clients?.includes(clientId) ? "allow" : "block"
@@ -134,13 +148,16 @@ function changedEntry(
     // names, `clients` decides the rest, and the legacy list is then derived
     // so the two never disagree.
     access = { ...access, ...change.access }
-    const draft: AppConfig = {
-      ...config,
-      plugins: { ...config.plugins, [id]: { ...next, access } },
+    // Maximal's own row never had a legacy list for older builds to read.
+    if (id !== MAXIMAL_MCP_ID) {
+      const draft: AppConfig = {
+        ...config,
+        plugins: { ...config.plugins, [id]: { ...next, access } },
+      }
+      next.clients = PLUGIN_CLIENT_IDS.filter(
+        (clientId) => pluginClientPermission(draft, id, clientId) !== "block",
+      )
     }
-    next.clients = PLUGIN_CLIENT_IDS.filter(
-      (clientId) => pluginClientPermission(draft, id, clientId) !== "block",
-    )
   }
   if (access !== undefined) next.access = access
   return next

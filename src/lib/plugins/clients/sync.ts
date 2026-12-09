@@ -1,6 +1,9 @@
 /**
  * Keep client apps' own MCP configuration in step with Maximal's connectors.
  *
+ * Maximal's own endpoint (`/mcp/maximal`) is wanted in a client whose
+ * integration is on unless its App Permissions row (`plugins.maximal.access`)
+ * Blocks that client.
  * A connector's MCP endpoint (`/mcp/<id>`) is wanted in a client when the
  * connector is on (`plugins.<id>.enabled`), the user chose that client for
  * it (not Block in `plugins.<id>.access`, or listed in the legacy
@@ -214,12 +217,33 @@ function ensureAppIdentityKey(clientId: PluginClientId): void {
   })
 }
 
-/** What the client should have: Maximal's own endpoint, and an entry for
- *  each connector that is on,
- *  isn't Blocked for this client, and that the client doesn't already run
- *  itself. (Ask stays: Maximal asks at call time.) Entries carry the app's
- *  identifying key, absent while the app has none; an app whose key the user
- *  turned off gets none at all. */
+/** Maximal's own endpoint (maximal_api), wanted while its own App
+ *  Permissions row isn't Block for the client, whether or not any connector
+ *  is on; but never as a keyless entry while API keys are enforced, which
+ *  would only answer 401. */
+function ownEntries(
+  clientId: PluginClientId,
+  config: AppConfig,
+  appKey: string | undefined,
+): Array<PluginClientEntry> {
+  if (pluginClientPermission(config, MAXIMAL_MCP_ID, clientId) === "block")
+    return []
+  if (!appKey && config.auth?.enforce === true) return []
+  return [
+    {
+      id: MAXIMAL_MCP_ID,
+      url: pluginMcpUrl(MAXIMAL_MCP_ID),
+      ...(appKey ? { apiKey: appKey } : {}),
+    },
+  ]
+}
+
+/** What the client should have: Maximal's own endpoint while its App
+ *  Permissions row isn't Block for this client, and an entry for each
+ *  connector that is on, isn't Blocked for this client, and that the client
+ *  doesn't already run itself. (Ask stays: Maximal asks at call time.)
+ *  Entries carry the app's identifying key, absent while the app has none;
+ *  an app whose key the user turned off gets none at all. */
 export function desiredEntriesFor(
   configurator: Pick<PluginClientConfigurator, "clientId" | "standalone">,
   config: AppConfig,
@@ -229,19 +253,7 @@ export function desiredEntriesFor(
   // Its key was turned off: the app gets no connector entries, and never a
   // keyless one (an unkeyed caller is exempt from App Permissions).
   if (!appKey && appIdentityKeyRevoked(config, configurator.clientId)) return []
-  // Maximal's own tools (maximal_api) come to every client whose
-  // integration is on, whether or not any connector is; but never as a
-  // keyless entry while API keys are enforced, which would only answer 401.
-  const entries: Array<PluginClientEntry> =
-    appKey || config.auth?.enforce !== true ?
-      [
-        {
-          id: MAXIMAL_MCP_ID,
-          url: pluginMcpUrl(MAXIMAL_MCP_ID),
-          ...(appKey ? { apiKey: appKey } : {}),
-        },
-      ]
-    : []
+  const entries = ownEntries(configurator.clientId, config, appKey)
   for (const [id, entry] of Object.entries(config.plugins ?? {})) {
     if (id === MAXIMAL_MCP_ID) continue
     if (!connectorIds.has(id) || entry.enabled !== true) continue

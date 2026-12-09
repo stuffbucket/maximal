@@ -206,7 +206,12 @@ file's path (`tr[data-file]`), not its name: a file and its twin in
 Settings → Integrations → Connectors (`shell/src/ui/features/connectors/`).
 
 **List.** A `.table` with Connector (glyph tile + name), Type ("Built-in"
-or "Plugin") and Status columns. The name is the row's button (the Tab
+or "Plugin") and Status columns. Its first row is Maximal's own tools
+(`maximal_api`), Built-in and always ready; it opens the same detail
+dialog (`#connectors/maximal`) with only the name and App Permissions, whose
+one line says what the tools are, and an Allow / Block `PermissionControl`
+(`kind="own"`: no Ask, since the tools are read-only). Every app and
+connection starts at Allow there. The name is the row's button (the Tab
 stop; Enter opens), and a click anywhere on the row opens it too. Status
 is a tick (`--status-success`, named for screen readers) when the
 connector is ready, else a `.connector-dot` in a status token plus a
