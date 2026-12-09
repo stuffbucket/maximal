@@ -150,6 +150,54 @@ export async function setDockVisibility(
   }
 }
 
+/** The OS permission for Maximal's notifications: the notification
+ *  plugin's `permission_state`, as the shell reports it
+ *  (`notifications::PermissionView` in shell/src-tauri). */
+export type NotificationPermissionState = "allowed" | "denied" | "not-asked";
+
+export interface NotificationPermission {
+  state: NotificationPermissionState;
+  /** There is an OS settings page to open. */
+  canOpenSettings: boolean;
+}
+
+/** The OS permission, or null outside the app (or a shell without it). */
+export async function getNotificationPermission(): Promise<NotificationPermission | null> {
+  try {
+    return await invoke<NotificationPermission>("get_notification_permission");
+  } catch {
+    return null;
+  }
+}
+
+/** Ask the OS to allow notifications, then read the permission again. */
+export async function requestNotificationPermission(): Promise<NotificationPermission | null> {
+  try {
+    return await invoke<NotificationPermission>("request_notification_permission");
+  } catch {
+    return null;
+  }
+}
+
+/** Open the OS page where Maximal's notifications are allowed or blocked. */
+export async function openNotificationSettings(): Promise<boolean> {
+  try {
+    return (await invoke<boolean>("open_notification_settings")) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Have the shell take queued notices now (a just-queued test), rather than
+ *  on its next poll. A no-op outside the app. */
+export async function checkNoticesNow(): Promise<void> {
+  try {
+    await invoke("check_notices_now");
+  } catch {
+    // Not in the app: the sidecar has no shell to hand the test to.
+  }
+}
+
 export type SaveTextFileOutcome = "saved" | "cancelled" | "failed";
 
 /**

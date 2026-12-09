@@ -95,6 +95,9 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
     models: ResolvedScenario["models"]
     connectors: Array<PluginDetailView>
   }
+  // Settings → Appearance → Notifications. The harness is a plain browser
+  // with no Maximal app taking notices, so a test reports `no-app`.
+  let notificationsEnabled = true
   const budget = createBudgetMock(fixture.budget)
   const modelfiles = createModelfilesMock(fixture.modelfiles)
   const pluginListeners = new Set<() => void>()
@@ -271,6 +274,19 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
     // --- the Modelfile folder: list, and turning a file off or on ---
     const modelfilesReply = await modelfiles.handle(req)
     if (modelfilesReply) return modelfilesReply
+
+    // --- notifications: the switch and the test ---
+    if (path === "/settings/api/notifications") {
+      if (method === "PUT") notificationsEnabled = !!(await body()).enabled
+      return json({ enabled: notificationsEnabled, app_connected: false })
+    }
+    if (path === "/settings/api/notifications/test" && method === "POST") {
+      return json({
+        id: null,
+        status: notificationsEnabled ? "no-app" : "off",
+        reason: null,
+      })
+    }
 
     // --- reads ---
     if (path === "/settings/api/diagnostics") return json(fixture.diagnostics)

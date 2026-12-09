@@ -47,6 +47,7 @@ import { maximalToolsRoutes } from "./maximal-tools"
 import { modelfilesRoutes } from "./modelfiles"
 import { modelsRoutes } from "./models"
 import { noticesRoutes } from "./notices"
+import { notificationsRoutes } from "./notifications"
 import { pluginsRoutes } from "./plugins"
 import { presenceRoutes } from "./presence"
 import { respondValidated } from "./respond-validated"
@@ -181,6 +182,7 @@ settingsApiRoutes.route("/models", modelsRoutes)
 settingsApiRoutes.route("/maximal-tools", maximalToolsRoutes)
 settingsApiRoutes.route("/modelfiles", modelfilesRoutes)
 settingsApiRoutes.route("/notices", noticesRoutes)
+settingsApiRoutes.route("/notifications", notificationsRoutes)
 settingsApiRoutes.route("/plugins", pluginsRoutes)
 settingsApiRoutes.route("/presence", presenceRoutes)
 settingsApiRoutes.route("/events", eventsRoutes)

@@ -1,0 +1,169 @@
+import { useCallback, useEffect, useState } from "react";
+
+import { isNativeShell } from "../../../proxy/browser-auth";
+import { apiCall } from "../../../proxy/client";
+import {
+  type NotificationPermission,
+  checkNoticesNow,
+  getNotificationPermission,
+  openNotificationSettings,
+  requestNotificationPermission,
+} from "../../../tauri/shell";
+import { type Problem, describeProblem, withRetry } from "../../problems";
+import type {
+  NotificationSettings,
+  NotificationTestResult,
+} from "../../../../../src/lib/config/settings-types";
+
+/** How long one wait for the test's result may take on the server. */
+const TEST_WAIT_MS = 10_000;
+
+export type TestState =
+  | { phase: "idle" }
+  | { phase: "sending" }
+  | { phase: "done"; result: NotificationTestResult };
+
+interface UseNotifications {
+  settings: NotificationSettings | null;
+  /** The OS permission; null outside the app. */
+  permission: NotificationPermission | null;
+  inApp: boolean;
+  problem: Problem | null;
+  saving: boolean;
+  test: TestState;
+  reload: () => void;
+  setEnabled: (enabled: boolean) => Promise<void>;
+  sendTest: () => Promise<void>;
+  allow: () => Promise<void>;
+  openSettings: () => Promise<void>;
+}
+
+function failedTest(reason: string): NotificationTestResult {
+  return { id: null, status: "failed", reason };
+}
+
+/**
+ * Settings → Appearance → Notifications: the switch (`/settings/api/
+ * notifications`), the OS permission (from the shell), and the test, which
+ * the sidecar queues for the shell like any notice and whose outcome the
+ * shell reports back.
+ */
+export function useNotifications(): UseNotifications {
+  const inApp = isNativeShell();
+  const [settings, setSettings] = useState<NotificationSettings | null>(null);
+  const [permission, setPermission] = useState<NotificationPermission | null>(
+    null,
+  );
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [test, setTest] = useState<TestState>({ phase: "idle" });
+
+  const readPermission = useCallback(async () => {
+    if (inApp) setPermission(await getNotificationPermission());
+  }, [inApp]);
+
+  const load = useCallback(async () => {
+    const result = await withRetry(() =>
+      apiCall({
+        kind: "notifications-get",
+        method: "GET",
+        path: "/settings/api/notifications",
+      }),
+    );
+    if (result.ok) {
+      setSettings(result.data);
+      setProblem(null);
+    } else {
+      setProblem(describeProblem(result, { subject: "Notifications" }));
+    }
+    await readPermission();
+  }, [readPermission]);
+
+  useEffect(() => {
+    void load();
+    // The switch may have changed elsewhere (another window, the API) and
+    // the permission in the OS's settings: read both again on return.
+    const onFocus = (): void => void load();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [load]);
+
+  const setEnabled = useCallback(async (enabled: boolean) => {
+    setSaving(true);
+    setTest({ phase: "idle" });
+    const result = await apiCall({
+      kind: "notifications-update",
+      method: "PUT",
+      path: "/settings/api/notifications",
+      body: { enabled },
+    });
+    setSaving(false);
+    if (result.ok) {
+      setSettings(result.data);
+      setProblem(null);
+    } else {
+      setProblem(
+        describeProblem(result, { subject: "Notifications", doing: "save" }),
+      );
+    }
+  }, []);
+
+  const sendTest = useCallback(async () => {
+    setTest({ phase: "sending" });
+    const started = await apiCall({
+      kind: "notifications-test",
+      method: "POST",
+      path: "/settings/api/notifications/test",
+    });
+    if (!started.ok) {
+      setTest({ phase: "done", result: failedTest(started.error) });
+      return;
+    }
+    let result = started.data;
+    // The shell takes notices on a 5 s poll; ask it to take this one now.
+    if (result.status === "pending") void checkNoticesNow();
+    for (let round = 0; round < 3 && result.status === "pending"; round++) {
+      const id = result.id ?? "";
+      const next = await apiCall(
+        {
+          kind: "notifications-test-result",
+          method: "GET",
+          path: `/settings/api/notifications/test/${encodeURIComponent(id)}?wait=${TEST_WAIT_MS}`,
+        },
+        { signal: AbortSignal.timeout(TEST_WAIT_MS + 5_000) },
+      );
+      if (!next.ok) {
+        result = failedTest(next.error);
+        break;
+      }
+      result = next.data;
+    }
+    setTest({ phase: "done", result });
+    // The test went by the saved switch; show that, not what this page last
+    // read, so the two can't disagree.
+    await load();
+  }, [load]);
+
+  const allow = useCallback(async () => {
+    const next = await requestNotificationPermission();
+    if (next) setPermission(next);
+  }, []);
+
+  const openSettings = useCallback(async () => {
+    await openNotificationSettings();
+  }, []);
+
+  return {
+    settings,
+    permission,
+    inApp,
+    problem,
+    saving,
+    test,
+    reload: () => void load(),
+    setEnabled,
+    sendTest,
+    allow,
+    openSettings,
+  };
+}

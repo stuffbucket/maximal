@@ -90,17 +90,14 @@ describe("unified Settings, Dashboard, Sessions, Rules & Appearance contract", (
     expect(apiClients).toBeLessThan(models)
   })
 
-  test("keeps Appearance for close-to-background platforms and removes its dead Windows mode", () => {
+  test("keeps Appearance everywhere and hides its dead Windows Dock mode", () => {
     expect(SETTINGS_HTML).toContain('data-section="appearance"')
     expect(SETTINGS_HTML).toContain("data-dock-visibility-toggle")
     expect(SETTINGS_HTML).toContain('data-i18n="appearance-dock-label"')
     expect(SETTINGS_HTML).toContain('data-i18n="appearance-dock-sub"')
-    expect(SETTINGS_MAIN_TS).toContain(
-      'osKind() === "windows" && id === "appearance" ? "system" : id',
-    )
-    expect(SETTINGS_MAIN_TS).toContain(
-      "if (appearanceNav) appearanceNav.hidden = true",
-    )
+    expect(SETTINGS_HTML).toContain('id="notifications-root"')
+    expect(SETTINGS_MAIN_TS).toContain("if (dockCard) dockCard.hidden = true")
+    expect(SETTINGS_MAIN_TS).not.toContain("appearanceNav.hidden = true")
   })
 
   test("remembers last selected tab and overrides to account tab when an account problem exists", () => {

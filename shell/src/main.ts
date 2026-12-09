@@ -32,6 +32,7 @@ import { mountBrowserAuth } from "./ui/islands/browser-auth-island";
 import { canonicalHash, canonicalSection } from "./section-alias";
 import { mountBudget } from "./ui/islands/budget-island";
 import { mountModels } from "./ui/islands/models-island";
+import { mountNotifications } from "./ui/islands/notifications-island";
 import { setModelsShown } from "./ui/features/models/models-shown";
 import { mountConnectors } from "./ui/islands/connectors-island";
 import { mountQuitDialog } from "./ui/islands/quit-dialog-island";
@@ -309,12 +310,6 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
   );
 });
 
-function availableSection(id: SectionId): SectionId {
-  // Windows uses ordinary close-to-quit windowing, so there is no meaningful
-  // "keep a closed window in the taskbar" mode to configure.
-  return osKind() === "windows" && id === "appearance" ? "system" : id;
-}
-
 /** The section part of the hash. A section may own a sub-page after a
  *  slash (`#connectors/workiq` opens Work IQ's page in Connectors). */
 function hashSection(): string {
@@ -335,9 +330,9 @@ function canonicalizeLocationHash(): void {
 
 function readHashSection(): SectionId {
   const raw = hashSection();
-  if (isSectionId(raw)) return availableSection(raw);
+  if (isSectionId(raw)) return raw;
   if (hasAccountProblem()) return "account";
-  return availableSection(getStoredTab(LAST_TAB_STORAGE_KEY) ?? DEFAULT_SECTION);
+  return getStoredTab(LAST_TAB_STORAGE_KEY) ?? DEFAULT_SECTION;
 }
 
 function syncFromHash(options: { persist?: boolean } = {}): void {
@@ -542,11 +537,14 @@ function wireNav(): void {
 }
 
 function wireAppearance(): void {
+  // Windows uses ordinary close-to-quit windowing, so there is no meaningful
+  // "keep a closed window in the taskbar" mode to configure; Appearance
+  // there holds Notifications only.
   if (osKind() === "windows") {
-    const appearanceNav = document.querySelector<HTMLElement>(
-      '[data-nav="appearance"]',
+    const dockCard = document.querySelector<HTMLElement>(
+      "[data-dock-visibility-card]",
     );
-    if (appearanceNav) appearanceNav.hidden = true;
+    if (dockCard) dockCard.hidden = true;
     return;
   }
   const toggle = document.querySelector<HTMLInputElement>(
@@ -2783,6 +2781,7 @@ window.addEventListener("DOMContentLoaded", () => {
   mountQuitDialog();
   mountUpdateDialog();
   mountModels();
+  mountNotifications();
   mountBudget();
   wireNav();
   keepTopbarFitted();

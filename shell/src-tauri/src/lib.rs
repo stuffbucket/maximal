@@ -28,8 +28,9 @@
 // visibility mode (`DockVisibilityState`, Settings → Appearance):
 //   * "always" (default)  → ActivationPolicy::Regular from launch  (Dock on)
 //   * "when-window-open"  → Accessory at launch, Regular while a Settings or
-//                           Dashboard window is shown, Accessory again once
-//                           the last one is hidden
+//                           Dashboard window is shown or something needs the
+//                           person (`DockAttentionState`), Accessory again
+//                           once the last one is hidden and that is over
 // Closing a managed window hides it on macOS/Linux. Windows follows the normal
 // desktop contract instead: X starts bounded sidecar/configurator shutdown and
 // then quits the shell. `update_activation_policy` owns Dock/taskbar presence
@@ -64,6 +65,9 @@ use tauri_plugin_window_state::{StateFlags, WindowExt};
 /// Native-string i18n (tray, notifications, window titles, quit dialog),
 /// backed by the same shell/src/i18n/*.json catalogs the webview renders with.
 mod native_i18n;
+/// OS notification policy: the Settings switch, the permission view, test
+/// outcomes and Dock attention. `show_os_notification` applies it.
+mod notifications;
 /// Screen lock and idle time, reported to the sidecar (local only).
 mod presence;
 mod sidecar_runtime;
@@ -320,6 +324,10 @@ enum MainWindowPresentation {
     Foreground,
     #[cfg(target_os = "windows")]
     WindowsStartupMinimized,
+    /// Built and restored but left hidden: a window to ask for Dock
+    /// attention through (`bounce_dock`); a Dock click presents it.
+    #[cfg(target_os = "macos")]
+    Background,
 }
 
 /// Restore and repair the hidden window's geometry on the main thread, then
@@ -361,6 +369,8 @@ fn restore_main_window(
         }
         match presentation {
             MainWindowPresentation::Foreground => present_window(&app, &window),
+            #[cfg(target_os = "macos")]
+            MainWindowPresentation::Background => {}
             #[cfg(target_os = "windows")]
             MainWindowPresentation::WindowsStartupMinimized => {
                 // An explicit action may have presented the window first.
@@ -814,6 +824,7 @@ pub fn run() {
         .manage(LocaleState::new())
         .manage(MainSurfaceState::new())
         .manage(DockVisibilityState::new())
+        .manage(DockAttentionState::new())
         .on_menu_event(handle_menu_event);
     let builder = if profile.updates_enabled() {
         builder.invoke_handler(tauri::generate_handler![
@@ -833,6 +844,10 @@ pub fn run() {
             set_locale,
             get_dock_visibility,
             set_dock_visibility,
+            get_notification_permission,
+            request_notification_permission,
+            open_notification_settings,
+            check_notices_now,
             update_installs_in_place,
             install_update,
             take_update_request,
@@ -856,6 +871,10 @@ pub fn run() {
             set_locale,
             get_dock_visibility,
             set_dock_visibility,
+            get_notification_permission,
+            request_notification_permission,
+            open_notification_settings,
+            check_notices_now,
         ])
     };
     let app = builder
@@ -980,6 +999,9 @@ pub fn run() {
         } => {
             if !has_visible_windows {
                 open_settings_window(app_handle, default_settings_section(app_handle));
+            } else {
+                dismiss_dock_attention(app_handle);
+                update_activation_policy(app_handle);
             }
         }
         _ => {}
@@ -1151,7 +1173,6 @@ async fn check_working_notice(app: &AppHandle, client: &reqwest::Client, url: &s
 /// "Maximal is working", naming the apps that were just set up if any.
 /// Best-effort like the other notifications.
 fn fire_working_notification(app: &AppHandle, apps: &[&str]) {
-    use tauri_plugin_notification::NotificationExt;
     let locale = app.state::<LocaleState>().get();
     let title = native_i18n::tr(&locale, "native-notify-working-title");
     let body = if apps.is_empty() {
@@ -1164,9 +1185,7 @@ fn fire_working_notification(app: &AppHandle, apps: &[&str]) {
             &[("apps", joined.as_str())],
         )
     };
-    if let Err(err) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("[shell] working notification failed: {err}");
-    }
+    show_os_notification(app, "working", title, body, DockBounce::Yes);
 }
 
 /// Plugin notices: a connector working again after a sign-in, or a sign-in
@@ -1192,6 +1211,10 @@ async fn check_plugin_notices(app: &AppHandle, client: &reqwest::Client, url: &s
         return;
     };
     for notice in notices {
+        if let Some(id) = notifications::test_notice_id(notice) {
+            tauri::async_runtime::spawn(run_notification_test(app.clone(), id.to_owned()));
+            continue;
+        }
         fire_plugin_notification(app, notice);
     }
 }
@@ -1209,9 +1232,25 @@ async fn check_plugin_attention(app: &AppHandle, client: &reqwest::Client, url: 
 }
 
 fn apply_plugin_attention(app: &AppHandle, next: Vec<AttentionEntry>) {
+    let previous = app.state::<PluginAttention>().get();
+    let added = notifications::attention_added(&previous, &next);
+    let cleared = next.is_empty();
     if !app.state::<PluginAttention>().set(next) {
         return;
     }
+    // The Dock follows the request: up (and one bounce) when a new one
+    // arrives, unless notifications are off; back down once none is left.
+    #[cfg(target_os = "macos")]
+    if cleared {
+        app.state::<DockAttentionState>()
+            .update(notifications::DockAttention::requests_cleared);
+        let policy_app = app.clone();
+        let _ = app.run_on_main_thread(move || update_activation_policy(&policy_app));
+    } else if added && os_notifications_enabled(app) {
+        request_dock_attention(app, DockAttentionReason::Request);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (added, cleared);
     let current_state = app.state::<AppStatus>().get();
     if let Err(err) = refresh_tray(app, current_state) {
         eprintln!("[shell] tray refresh after plugin attention change failed: {err}");
@@ -1260,7 +1299,6 @@ fn run_plugin_action(app: &AppHandle, plugin: &str, action: &str) {
 
 /// One plugin notice as a notification. Best-effort like the others.
 fn fire_plugin_notification(app: &AppHandle, notice: &serde_json::Value) {
-    use tauri_plugin_notification::NotificationExt;
     let field = |name: &str| {
         notice
             .get(name)
@@ -1312,8 +1350,218 @@ fn fire_plugin_notification(app: &AppHandle, notice: &serde_json::Value) {
     if title.is_empty() || body.is_empty() {
         return;
     }
-    if let Err(err) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("[shell] plugin notification failed: {err}");
+    show_os_notification(app, "plugin", title, body, DockBounce::Yes);
+}
+
+/// Whether a notification also asks for the person's attention in the Dock
+/// (macOS; see `request_dock_attention`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DockBounce {
+    Yes,
+    No,
+}
+
+/// The one place Maximal shows an OS notification. Every notification goes
+/// through here, whether it started in the shell (sign-in, updates, a failed
+/// start) or in the sidecar (plugin and budget notices, tests), so Settings →
+/// Appearance → Notifications (`notifications.os` in config.json) governs all
+/// of them: when it is off nothing is shown and the Dock doesn't bounce. The
+/// tray, its attention state and in-app notices don't come through here and
+/// keep working. Best-effort: a failure is logged and never blocks a caller.
+/// `Sent` means the notification plugin took it; the plugin delivers it on
+/// its own task and doesn't report back.
+fn show_os_notification(
+    app: &AppHandle,
+    kind: &str,
+    title: String,
+    body: String,
+    bounce: DockBounce,
+) -> notifications::Delivery {
+    use tauri_plugin_notification::NotificationExt;
+    if !os_notifications_enabled(app) {
+        eprintln!("[shell] {kind} notification not shown: notifications are off in Settings");
+        return notifications::Delivery::Off;
+    }
+    match app.notification().builder().title(title).body(body).show() {
+        Ok(()) => {
+            if bounce == DockBounce::Yes {
+                request_dock_attention(app, DockAttentionReason::Notice);
+            }
+            notifications::Delivery::Sent
+        }
+        Err(err) => {
+            eprintln!("[shell] {kind} notification failed: {err}");
+            notifications::Delivery::Failed(err.to_string())
+        }
+    }
+}
+
+/// The Settings switch, read from config.json in Maximal's data directory
+/// (on before setup has resolved it).
+fn os_notifications_enabled(app: &AppHandle) -> bool {
+    app.try_state::<AppDataDir>()
+        .is_none_or(|dir| notifications::enabled_in_config(&dir.0))
+}
+
+/// The notification plugin's `permission_state`; `Granted` when it can't
+/// answer (logged), so Settings shows no problem it can't name.
+fn plugin_permission_state(app: &AppHandle) -> tauri::plugin::PermissionState {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification().permission_state().unwrap_or_else(|err| {
+        eprintln!("[shell] notification permission unavailable: {err}");
+        tauri::plugin::PermissionState::Granted
+    })
+}
+
+/// The OS permission, as the notification plugin reports it.
+fn notification_permission(app: &AppHandle) -> notifications::NotificationPermission {
+    notifications::NotificationPermission {
+        state: notifications::permission_view(plugin_permission_state(app)),
+        can_open_settings: notifications::settings_url(
+            &app.config().identifier,
+            tauri::is_dev(),
+        )
+        .is_some(),
+    }
+}
+
+/// A test notification the sidecar queued (Settings' "Send test
+/// notification"): shown through `show_os_notification` like any other, then
+/// the outcome goes back to the sidecar, where Settings is waiting for it.
+async fn run_notification_test(app: AppHandle, id: String) {
+    let plugin_state = plugin_permission_state(&app);
+    let permission = notifications::permission_view(plugin_state);
+    let locale = app.state::<LocaleState>().get();
+    let delivery = show_os_notification(
+        &app,
+        "test",
+        native_i18n::tr(&locale, "native-notify-test-title"),
+        native_i18n::tr(&locale, "native-notify-test-body"),
+        DockBounce::Yes,
+    );
+    let (status, reason) = notifications::test_outcome(&delivery, permission);
+    eprintln!("[shell] test notification: {status} (plugin permission_state: {plugin_state})");
+    let Some(endpoint) = app.state::<ManagedEndpoint>().current() else {
+        return;
+    };
+    let url = endpoint.http_url(&format!("/settings/api/notifications/test/{id}/result"));
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+    else {
+        return;
+    };
+    let mut report = serde_json::json!({ "status": status });
+    if let Some(reason) = reason {
+        report["reason"] = serde_json::Value::String(reason.chars().take(500).collect());
+    }
+    let key = app.state::<ShellApiKey>().value().to_owned();
+    match client.post(&url).header("x-api-key", key).json(&report).send().await {
+        Ok(resp) if !resp.status().is_success() => {
+            eprintln!("[shell] test notification report answered {}", resp.status());
+        }
+        Err(err) => eprintln!("[shell] test notification report failed: {err}"),
+        Ok(_) => {}
+    }
+}
+
+/// Why the Dock asks for attention.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum DockAttentionReason {
+    /// A one-off notification.
+    Notice,
+    /// A plugin request waiting for an answer (e.g. a FigJam pairing).
+    Request,
+}
+
+/// Why a menu-bar-only Maximal's Dock icon is up although no window is
+/// (see `notifications::DockAttention`). Read by `update_activation_policy`.
+struct DockAttentionState(Mutex<notifications::DockAttention>);
+
+impl DockAttentionState {
+    fn new() -> Self {
+        Self(Mutex::new(notifications::DockAttention::default()))
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn update(&self, change: impl FnOnce(&mut notifications::DockAttention)) {
+        change(&mut self.0.lock().expect("dock attention mutex poisoned"));
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn active(&self) -> bool {
+        self.0
+            .lock()
+            .expect("dock attention mutex poisoned")
+            .active(std::time::Instant::now())
+    }
+}
+
+/// macOS: something needs the person. Puts the Dock icon up when the Dock
+/// visibility mode is menu-bar only (through `update_activation_policy`)
+/// and bounces it once (informational: a single bounce; the notification
+/// and the tray carry the rest, and a critical bounce that repeats until
+/// Maximal is activated is too insistent for a background utility). macOS
+/// ignores the bounce while Maximal is the active app. A notice keeps the
+/// icon up for `NOTICE_DOCK_LINGER`; a request until it is answered or
+/// expires; opening or closing Maximal's window ends either.
+#[cfg(target_os = "macos")]
+fn request_dock_attention(app: &AppHandle, reason: DockAttentionReason) {
+    let now = std::time::Instant::now();
+    app.state::<DockAttentionState>().update(|attention| match reason {
+        DockAttentionReason::Notice => attention.notice(now),
+        DockAttentionReason::Request => attention.request(),
+    });
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let policy_app = app.clone();
+        let _ = app.run_on_main_thread(move || update_activation_policy(&policy_app));
+        // Let the Dock add the icon before asking it to bounce.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let bounce_app = app.clone();
+        let _ = app.run_on_main_thread(move || bounce_dock(&bounce_app));
+        if reason == DockAttentionReason::Notice {
+            tokio::time::sleep(notifications::NOTICE_DOCK_LINGER).await;
+            let policy_app = app.clone();
+            let _ = app.run_on_main_thread(move || update_activation_policy(&policy_app));
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn request_dock_attention(_app: &AppHandle, _reason: DockAttentionReason) {}
+
+/// Bounce the Dock icon once. Tauri asks for attention through a window, but
+/// the request is the application's (NSApp `requestUserAttention:`), so a
+/// hidden window works. With none (Settings never opened), Settings is built
+/// hidden, ready for the Dock click that usually follows.
+#[cfg(target_os = "macos")]
+fn bounce_dock(app: &AppHandle) {
+    let window = [SETTINGS_WINDOW_LABEL, DASHBOARD_WINDOW_LABEL, "splash"]
+        .iter()
+        .find_map(|label| app.get_webview_window(label))
+        .or_else(|| {
+            open_settings_window_with_presentation(app, None, MainWindowPresentation::Background);
+            app.get_webview_window(SETTINGS_WINDOW_LABEL)
+        });
+    match window {
+        Some(window) => {
+            if let Err(err) =
+                window.request_user_attention(Some(tauri::UserAttentionType::Informational))
+            {
+                eprintln!("[shell] Dock attention request failed: {err}");
+            }
+        }
+        None => eprintln!("[shell] no window to request Dock attention through"),
+    }
+}
+
+/// The person opened or closed Maximal's window: whatever the Dock was up
+/// for has been seen. The caller re-runs `update_activation_policy`.
+fn dismiss_dock_attention(app: &AppHandle) {
+    if let Some(state) = app.try_state::<DockAttentionState>() {
+        state.update(notifications::DockAttention::dismiss);
     }
 }
 
@@ -1324,7 +1572,6 @@ fn fire_plugin_notification(app: &AppHandle, notice: &serde_json::Value) {
 /// the first-call permission prompt to succeed — in dev (`cargo run`)
 /// the notification may silently no-op, which is expected.
 fn fire_rejection_notification(app: &AppHandle, message: &str) {
-    use tauri_plugin_notification::NotificationExt;
     let locale = app.state::<LocaleState>().get();
     let title = native_i18n::tr(&locale, "native-notify-rejection-title");
     let body = if message.is_empty() {
@@ -1336,9 +1583,7 @@ fn fire_rejection_notification(app: &AppHandle, message: &str) {
             &[("message", message)],
         )
     };
-    if let Err(err) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("[shell] rejection notification failed: {err}");
-    }
+    show_os_notification(app, "rejection", title, body, DockBounce::Yes);
 }
 
 /// Update check: GET `/settings/api/update-status` against the sidecar and
@@ -1455,7 +1700,6 @@ fn apply_update(app: &AppHandle, next: Option<UpdateSnapshot>) {
 /// silently no-op without a signed bundle). The body names the download page;
 /// Settings → System → Version and updates carries the clickable link.
 fn fire_update_notification(app: &AppHandle, latest: &str, url: &str) {
-    use tauri_plugin_notification::NotificationExt;
     let locale = app.state::<LocaleState>().get();
     let title = if latest.is_empty() {
         native_i18n::tr(&locale, "native-notify-update-title")
@@ -1467,9 +1711,7 @@ fn fire_update_notification(app: &AppHandle, latest: &str, url: &str) {
         )
     };
     let body = native_i18n::t(&locale, "native-notify-update-body", &[("url", url)]);
-    if let Err(err) = app.notification().builder().title(title).body(body).show() {
-        eprintln!("[shell] update notification failed: {err}");
-    }
+    show_os_notification(app, "update", title, body, DockBounce::Yes);
 }
 
 fn apply_setup_status(app: &AppHandle, status: &SetupStatusResponse) {
@@ -1568,7 +1810,6 @@ fn apply_state(app: &AppHandle, next: SidecarState) {
 /// permission it silently no-ops, but the tray icon + menu ("Retry startup",
 /// "Show logs…") are always there as the durable surface.
 fn fire_failed_notification(app: &AppHandle, reason: Option<&str>) {
-    use tauri_plugin_notification::NotificationExt;
     let locale = app.state::<LocaleState>().get();
     let body = match reason {
         Some(r) if !r.is_empty() => native_i18n::t(
@@ -1578,15 +1819,13 @@ fn fire_failed_notification(app: &AppHandle, reason: Option<&str>) {
         ),
         _ => native_i18n::tr(&locale, "native-notify-failed-body"),
     };
-    if let Err(err) = app
-        .notification()
-        .builder()
-        .title(native_i18n::tr(&locale, "native-notify-failed-title"))
-        .body(body)
-        .show()
-    {
-        eprintln!("[shell] failed-start notification error: {err}");
-    }
+    show_os_notification(
+        app,
+        "failed-start",
+        native_i18n::tr(&locale, "native-notify-failed-title"),
+        body,
+        DockBounce::Yes,
+    );
 }
 
 /// The app's release version (e.g. `0.4.31`), read from `tauri.conf.json`'s
@@ -1730,21 +1969,20 @@ fn startup_notification_body_key(is_macos: bool, is_windows: bool) -> &'static s
 /// find it. Same best-effort caveats as `fire_rejection_notification`: a
 /// permission denial or a dev (`cargo run`) no-op must not matter.
 fn fire_startup_notification(app: &AppHandle) {
-    use tauri_plugin_notification::NotificationExt;
     let locale = app.state::<LocaleState>().get();
     // macOS points to the menu bar, Windows to its default taskbar button, and
     // Linux to the system tray. Each catalog bakes in its platform noun.
     let body_key =
         startup_notification_body_key(cfg!(target_os = "macos"), cfg!(target_os = "windows"));
-    if let Err(err) = app
-        .notification()
-        .builder()
-        .title(native_i18n::tr(&locale, "native-notify-startup-title"))
-        .body(native_i18n::tr(&locale, body_key))
-        .show()
-    {
-        eprintln!("[shell] startup notification failed: {err}");
-    }
+    // No Dock bounce: the person just started Maximal, and a menu-bar-only
+    // Maximal shouldn't put its icon in the Dock at every launch.
+    show_os_notification(
+        app,
+        "startup",
+        native_i18n::tr(&locale, "native-notify-startup-title"),
+        native_i18n::tr(&locale, body_key),
+        DockBounce::No,
+    );
 }
 
 fn sign_in_notification_body_key(is_windows: bool) -> &'static str {
@@ -1763,20 +2001,17 @@ fn sign_in_notification_body_key(is_windows: bool) -> &'static str {
 /// menu-bar "Sign in to GitHub…" item is the always-available macOS fallback.
 /// Windows uses separate copy because the app remains visible in the taskbar.
 fn fire_sign_in_notification(app: &AppHandle) {
-    use tauri_plugin_notification::NotificationExt;
     let locale = app.state::<LocaleState>().get();
-    if let Err(err) = app
-        .notification()
-        .builder()
-        .title(native_i18n::tr(&locale, "native-notify-signin-title"))
-        .body(native_i18n::tr(
+    show_os_notification(
+        app,
+        "sign-in",
+        native_i18n::tr(&locale, "native-notify-signin-title"),
+        native_i18n::tr(
             &locale,
             sign_in_notification_body_key(cfg!(target_os = "windows")),
-        ))
-        .show()
-    {
-        eprintln!("[shell] sign-in notification failed: {err}");
-    }
+        ),
+        DockBounce::Yes,
+    );
 }
 
 fn install_tray(app: &AppHandle) -> tauri::Result<()> {
@@ -3108,6 +3343,10 @@ fn open_settings_window_with_presentation(
         if presentation == MainWindowPresentation::WindowsStartupMinimized {
             return true;
         }
+        #[cfg(target_os = "macos")]
+        if presentation == MainWindowPresentation::Background {
+            return true;
+        }
         app.state::<MainSurfaceState>().set(surface);
         let _ = existing.set_title(&title);
         let _ = apply_main_surface_constraints(&existing, surface);
@@ -3391,6 +3630,7 @@ fn attach_main_window_behavior(app: &AppHandle, window: &tauri::WebviewWindow) {
                 CloseWindowAction::ConfirmQuit => request_quit(&app_clone),
                 CloseWindowAction::Hide => {
                     let _ = window_clone.hide();
+                    dismiss_dock_attention(&app_clone);
                     update_activation_policy(&app_clone);
                 }
             }
@@ -3448,7 +3688,9 @@ fn update_activation_policy(app: &AppHandle) {
             .and_then(|w| w.is_visible().ok())
             .unwrap_or(false)
     });
-    let want_regular = always_visible || any_window_visible;
+    let attention = app.state::<DockAttentionState>().active();
+    let want_regular =
+        notifications::wants_regular_policy(always_visible, any_window_visible, attention);
 
     // Skip when the policy isn't actually changing. Beyond avoiding the
     // dev-only Dock-icon flash, this dodges needless AppKit churn on every
@@ -3565,6 +3807,7 @@ fn present_window(app: &AppHandle, window: &tauri::WebviewWindow) {
     let present = move || {
         let _ = window.unminimize();
         let _ = window.show();
+        dismiss_dock_attention(&app_for_closure);
         update_activation_policy(&app_for_closure);
         activate_app();
         let _ = window.set_focus();
@@ -3907,6 +4150,56 @@ fn set_locale(app: AppHandle, locale: State<'_, LocaleState>, tag: String) -> Re
 #[tauri::command]
 fn get_dock_visibility(state: State<'_, DockVisibilityState>) -> String {
     state.get()
+}
+
+/// Tauri command — Settings → Appearance → Notifications: the OS permission
+/// as the notification plugin reports it.
+#[tauri::command]
+fn get_notification_permission(app: AppHandle) -> notifications::NotificationPermission {
+    notification_permission(&app)
+}
+
+/// Tauri command — "Allow": ask the OS through the notification plugin, then
+/// report the permission again.
+#[tauri::command]
+fn request_notification_permission(app: AppHandle) -> notifications::NotificationPermission {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(err) = app.notification().request_permission() {
+        eprintln!("[shell] notification permission request failed: {err}");
+    }
+    notification_permission(&app)
+}
+
+/// Tauri command — open the OS page where Maximal's notifications are
+/// allowed or blocked. False where there is none.
+#[tauri::command]
+fn open_notification_settings(app: AppHandle) -> bool {
+    let Some(url) = notifications::settings_url(&app.config().identifier, tauri::is_dev()) else {
+        return false;
+    };
+    match app.opener().open_url(url, None::<&str>) {
+        Ok(()) => true,
+        Err(err) => {
+            eprintln!("[shell] could not open notification settings: {err}");
+            false
+        }
+    }
+}
+
+/// Tauri command — take the sidecar's notices now rather than on the next
+/// 5 s poll, so a test notification Settings just queued shows at once.
+#[tauri::command]
+async fn check_notices_now(app: AppHandle) {
+    let Some(endpoint) = app.state::<ManagedEndpoint>().current() else {
+        return;
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+    else {
+        return;
+    };
+    check_plugin_notices(&app, &client, &endpoint.http_url("/settings/api/notices/plugins")).await;
 }
 
 /// Tauri command — whether "Update to X.Y.Z" installs in place on this

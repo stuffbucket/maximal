@@ -908,6 +908,13 @@ html[data-os="macos"] .topbar {
   gap: var(--space-1);
 }
 
+/* A head's text column (the Appearance rows): no heading or paragraph
+   margins, so the title, its hint and the switch read as one row. */
+.card__main > .card__title,
+.card__main > .card__hint {
+  margin: 0;
+}
+
 .card__title {
   font-size: var(--text-md);
   font-weight: var(--weight-lg);
@@ -4975,4 +4982,19 @@ html[data-os="macos"] .topbar {
   width: var(--size-xs);
   height: var(--size-xs);
   border-radius: var(--radius-chip);
+}
+
+/* ---- Notifications (features/notifications) ----
+   Settings → Appearance → Notifications: below the Dock-style head, a quiet
+   one-line status and its one action share a row. */
+.notifications-row {
+  align-items: center;
+}
+
+.notifications-row > .panel-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
