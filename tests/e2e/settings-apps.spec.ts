@@ -152,6 +152,43 @@ test("no dialog when enabling is refused", async ({ page }) => {
   await expect(desktop.getByRole("checkbox")).toHaveCount(0)
   await expect(dialog(page)).toHaveCount(0)
   await expect(page.getByText(RELAUNCH)).toHaveCount(0)
+
+  // A later list refresh must preserve the conflict instead of recreating the
+  // v0.5.2 one-second warning followed by a phantom Off switch.
+  await page.route("**/settings/api/apps", (route) =>
+    route.request().method() === "GET" ?
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          apps: [
+            {
+              ...DESKTOP_ENTRY,
+              enabled: false,
+              conflict: "foreign-gateway-profile",
+            },
+          ],
+        }),
+      })
+    : route.fallback(),
+  )
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET"
+      && response.url().endsWith("/settings/api/apps"),
+  )
+  await page.evaluate("window.dispatchEvent(new Event('maximal:apps-refresh'))")
+  await refreshed
+  await page.waitForTimeout(1_250)
+
+  await expect(desktop.getByRole("button", { name: "Connect" })).toBeVisible()
+  await expect(desktop.getByRole("checkbox")).toHaveCount(0)
+  await expect(dialog(page)).toHaveCount(0)
+  await desktop.getByRole("button", { name: "Connect" }).click()
+  await expect(
+    dialog(page).getByRole("button", { name: "Take over" }),
+  ).toBeVisible()
+  await page.screenshot({ path: "test-results/desktop-refusal-stable.png" })
 })
 
 /**
