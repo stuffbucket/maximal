@@ -146,6 +146,36 @@ describe("start in unauthenticated mode", () => {
     }
   })
 
+  test("/healthz, /readyz and /health answer without a key and report not ready", async () => {
+    const headerCases: Array<Record<string, string>> = [
+      {},
+      { "x-api-key": "definitely-not-valid" },
+    ]
+    for (const headers of headerCases) {
+      const live = await fetch(`http://127.0.0.1:${port}/healthz`, { headers })
+      expect(live.status).toBe(200)
+      expect(await live.text()).toBe("ok")
+
+      // No GitHub token: the process is alive but can't serve completions.
+      const ready = await fetch(`http://127.0.0.1:${port}/readyz`, { headers })
+      expect(ready.status).toBe(503)
+      expect(await ready.text()).toBe("not ready: not signed in to GitHub")
+
+      const health = await fetch(`http://127.0.0.1:${port}/health`, { headers })
+      expect(health.status).toBe(503)
+      expect(health.headers.get("content-type")).toBe("application/health+json")
+      expect(health.headers.get("cache-control")).toBe("no-store")
+      const body = (await health.json()) as {
+        status: string
+        serviceId: string
+        checks: Record<string, Array<{ status: string }>>
+      }
+      expect(body.status).toBe("fail")
+      expect(body.serviceId).toBe("maximal")
+      expect(body.checks["copilot:ready"][0].status).toBe("fail")
+    }
+  })
+
   test("/_debug/state reports github_token_present: false", async () => {
     const res = await fetch(`http://127.0.0.1:${port}/_debug/state`)
     expect(res.status).toBe(200)

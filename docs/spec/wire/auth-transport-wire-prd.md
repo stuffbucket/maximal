@@ -64,7 +64,7 @@ prefix itself or anything under `<prefix>/`.
 
 | Class | Paths | Behavior |
 |---|---|---|
-| **Unauthenticated (exact)** | `/`, `/status`, `/_debug/state`, `/setup-status`, and the legacy 301 redirects (`LEGACY_REDIRECTS` in `src/server.ts`: `/usage-viewer`, `/settings`, each with and without a trailing slash) | No key required. |
+| **Unauthenticated (exact)** | `/`, `/status`, `/healthz`, `/readyz`, `/health`, `/_debug/state`, `/setup-status`, and the legacy 301 redirects (`LEGACY_REDIRECTS` in `src/server.ts`: `/usage-viewer`, `/settings`, each with and without a trailing slash) | No key required. |
 | **Unauthenticated prefix** | `/ui/*` | The settings + dashboard UI shells and their assets load without a key. |
 | **Own-route auth** | `/mcp/*` | Skips the global middleware; the plugin MCP endpoint route authenticates itself with the same main-port rules. No GitHub token required. |
 | **Require-auth prefix** | `/settings/api/*` | Data endpoints require a key (overrides any unauthenticated prefix). |
