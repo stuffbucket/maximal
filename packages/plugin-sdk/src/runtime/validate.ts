@@ -10,6 +10,7 @@ import {
   PLUGIN_PROVIDED_SERVICE_PATTERN,
   PLUGIN_SERVICE_NAMES,
   PLUGIN_SETTINGS_FILE,
+  RESERVED_PLUGIN_IDS,
   STORAGE_NAME_PATTERN,
   TOOL_NAME_PATTERN,
   type PluginNotice,
@@ -96,7 +97,7 @@ export function providedServices(
 
 /**
  * Module-shape gate (monimal `genuinePlugin`): `name` matching
- * `PLUGIN_ID_PATTERN`, a valid `manifest` whose `id` equals `name`,
+ * `PLUGIN_ID_PATTERN` and not reserved (`RESERVED_PLUGIN_IDS`), a valid `manifest` whose `id` equals `name`,
  * `inject`, Standard Schema `Config`, `apply`, and the optional
  * `migrateSettings` / `defaultToolPermission` functions.
  */
@@ -120,6 +121,9 @@ export function validatePluginModule(
     fail(`${label} must export a name matching ${String(PLUGIN_ID_PATTERN)}.`)
   }
   const id = ns.name as string
+  if (RESERVED_PLUGIN_IDS.has(id)) {
+    fail(`Plugin id "${id}" is reserved for Maximal itself.`)
+  }
   normalizeManifest(id, ns.manifest)
   if (!Array.isArray(ns.inject) && !isRecord(ns.inject)) {
     fail(`Plugin "${id}" must export inject.`)

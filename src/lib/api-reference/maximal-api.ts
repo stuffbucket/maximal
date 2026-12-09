@@ -80,24 +80,27 @@ function overview(): Record<string, unknown> {
   }
 }
 
-/** The tool's answer: the list of sections, or one section in full. */
+/** The overview and the list of sections, with what to call next. */
+function sectionList(): Record<string, unknown> {
+  return {
+    ...overview(),
+    sections: SECTIONS.map(({ name, summary }) => ({ name, summary })),
+    next: "Call maximal_api again with { section: <name> } for its endpoints and schemas.",
+  }
+}
+
+/** The tool's answer: the list of sections, or one section in full. An
+ *  unknown section answers the list, saying the name wasn't found, so the
+ *  agent can pick again. */
 export function maximalApiReference(section?: string): string {
-  if (!section) {
+  if (!section) return JSON.stringify(sectionList(), null, 2)
+  const found = SECTIONS.find((candidate) => candidate.name === section)
+  if (!found) {
     return JSON.stringify(
-      {
-        ...overview(),
-        sections: SECTIONS.map(({ name, summary }) => ({ name, summary })),
-        next: "Call maximal_api again with { section: <name> } for its endpoints and schemas.",
-      },
+      { error: `No section "${section}".`, ...sectionList() },
       null,
       2,
     )
-  }
-  const found = SECTIONS.find((candidate) => candidate.name === section)
-  if (!found) {
-    return JSON.stringify({
-      error: `No section "${section}". Sections: ${SECTIONS.map((s) => s.name).join(", ")}.`,
-    })
   }
   return JSON.stringify(
     {

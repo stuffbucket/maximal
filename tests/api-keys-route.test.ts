@@ -13,7 +13,7 @@
  * so we exercise the handler contract directly.
  */
 
-import { afterAll, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import { Hono } from "hono"
 import fs from "node:fs"
 import os from "node:os"
@@ -26,6 +26,7 @@ import {
 import { applyCodexProvider } from "~/apps/codex/provider"
 import { setCodexRoutingIntent } from "~/apps/codex/reconcile"
 import { getConfig, writeConfig, type AppConfig } from "~/lib/config/config"
+import * as pluginRuntime from "~/lib/plugins/runtime"
 import { apiKeysRoutes } from "~/routes/settings/api-keys"
 
 const CLAUDE_CONFIG_DIR = fs.mkdtempSync(
@@ -123,6 +124,24 @@ describe("/api-keys GET /", () => {
     const res = await buildApp().request("/api-keys")
     const body = (await res.json()) as { enforcing: boolean }
     expect(body.enforcing).toBe(false)
+  })
+})
+
+describe("/api-keys PATCH /enforce", () => {
+  test("re-syncs client entries, so a keyless Maximal entry follows the switch", async () => {
+    const sync = spyOn(pluginRuntime, "syncPluginClients")
+    try {
+      const response = await buildApp().request("/api-keys/enforce", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enforce: true }),
+      })
+      expect(response.status).toBe(200)
+      expect(getConfig().auth?.enforce).toBe(true)
+      expect(sync).toHaveBeenCalledTimes(1)
+    } finally {
+      sync.mockRestore()
+    }
   })
 })
 

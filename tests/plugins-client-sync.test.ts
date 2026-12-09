@@ -13,6 +13,7 @@ import path from "node:path"
 
 import { type ApiKeyEntry, getConfig, writeConfig } from "~/lib/config/config"
 import { pluginAccessIdForApiKey } from "~/lib/plugins/access"
+import { createClaudeCodePluginClient } from "~/lib/plugins/clients/claude-code"
 import { removeLegacyClaudeDesktopEntries } from "~/lib/plugins/clients/claude-desktop-cleanup"
 import { pluginClientDriver } from "~/lib/plugins/clients/drivers"
 import {
@@ -253,6 +254,53 @@ describe("syncPluginClient", () => {
     expect(desired[0]?.url).toMatch(/\/mcp\/maximal$/)
     expect(desired[0]?.apiKey).toBeUndefined()
     expect(getConfig().auth?.apiKeyEntries ?? []).toEqual([])
+  })
+
+  test("omits Maximal's own endpoint when auth is enforced and the app has no key", () => {
+    // A keyless entry would only be refused (401) while keys are enforced.
+    writeConfig({ auth: { enforce: true } })
+    const keyless = fakeClient()
+    syncPluginClient(keyless)
+    expect(keyless.calls[0]?.desired).toEqual([])
+    expect(getConfig().auth?.apiKeyEntries ?? []).toEqual([])
+
+    // With the app's key it is wanted, keyed, as before.
+    writeConfig({ auth: { enforce: true, apiKeyEntries: [KEY_ENTRY] } })
+    const keyed = fakeClient()
+    syncPluginClient(keyed)
+    const [own, ...rest] = keyed.calls[0]?.desired ?? []
+    expect(rest).toEqual([])
+    expect(own.id).toBe("maximal")
+    expect(own.url).toMatch(/\/mcp\/maximal$/)
+    expect(own.apiKey).toBe("claude-code-key-1")
+  })
+
+  test("removes a keyless Maximal entry from Claude Code once auth is enforced", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "client-sync-enforce-"))
+    try {
+      const file = path.join(dir, ".claude.json")
+      const client = createClaudeCodePluginClient({
+        configPath: () => file,
+        settingsPath: () => path.join(dir, "settings.json"),
+        integrationOn: () => true,
+      })
+      const servers = () =>
+        (
+          JSON.parse(fs.readFileSync(file).toString("utf8")) as {
+            mcpServers: Record<string, unknown>
+          }
+        ).mcpServers
+
+      writeConfig({})
+      syncPluginClient(client)
+      expect(Object.keys(servers())).toEqual(["maximal"])
+
+      writeConfig({ auth: { enforce: true } })
+      expect(syncPluginClient(client)).toBe(true)
+      expect(servers()).toEqual({})
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test("wants nothing when the integration is off", () => {

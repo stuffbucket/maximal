@@ -108,6 +108,41 @@ describe("apply", () => {
     expect(servers()["maximal-workiq"]).toEqual(ours("workiq", undefined, 4142))
   })
 
+  test("leaves a user's own maximal server, and removes Maximal's when unwanted", () => {
+    // The user's own server named maximal (an older stdio bridge, or HTTP
+    // somewhere else) is never replaced or removed.
+    const own = { type: "stdio", command: "maximal", args: ["mcp"] }
+    const elsewhere = { type: "http", url: "https://maximal.example.test/mcp" }
+    for (const user of [own, elsewhere]) {
+      writeDocument({ mcpServers: { github: USER_SERVER, maximal: user } })
+      expect(client().apply([entry("maximal", KEY)], [])).toEqual({
+        written: [],
+        removed: [],
+      })
+      expect(client().apply([], [])).toEqual({ written: [], removed: [] })
+      expect(servers()).toEqual({ github: USER_SERVER, maximal: user })
+    }
+
+    // Maximal's own, at /mcp/maximal on any port, is written and removed.
+    writeDocument({ mcpServers: { github: USER_SERVER } })
+    expect(client().apply([entry("maximal", KEY)], [])).toEqual({
+      written: ["maximal"],
+      removed: [],
+    })
+    expect(servers()).toEqual({
+      github: USER_SERVER,
+      maximal: ours("maximal", KEY),
+    })
+    writeDocument({
+      mcpServers: { github: USER_SERVER, maximal: ours("maximal", KEY, 4999) },
+    })
+    expect(client().apply([], [])).toEqual({
+      written: [],
+      removed: ["maximal"],
+    })
+    expect(servers()).toEqual({ github: USER_SERVER })
+  })
+
   test("removes Maximal's entries that are no longer wanted, on any port", () => {
     writeDocument({
       mcpServers: {

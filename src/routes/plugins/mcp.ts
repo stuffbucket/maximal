@@ -13,6 +13,16 @@
  * request back on) and last until the client deletes them, the plugin is
  * turned off, or they sit idle with no open stream for half an hour.
  *
+ * Maximal's own tools (`maximal_api`, `lib/api-reference`) are listed first
+ * on `/mcp` and are all `/mcp/maximal` serves; that endpoint needs no
+ * gateway, and `maximal` is a reserved plugin id. They belong to no
+ * connector, so they follow the caller as a whole: a key Maximal can't
+ * attribute (the unidentified caller, always Block), and an app or named
+ * connection that every enabled connector Blocks, see none of them and are
+ * refused a call, on both endpoints, like every other tool. With no enabled
+ * connector there is nothing to Block, so every caller has them; a caller
+ * with no key or the shell key always does.
+ *
  * - `tools/list` comes from the gateway: live tools, with the ones blocked
  *   in Settings listed as turned off (empty while the plugin is still
  *   starting or needs setup, and for a caller whose App Permission is
@@ -26,7 +36,10 @@
  *   subject to App Permissions, and a key that matches no enabled entry is
  *   Block. A session is bound to the caller that
  *   opened it. Allow runs tools; Ask asks the person before each call (even
- *   for tools that are Allow); Block lists no tools and refuses calls.
+ *   for tools that are Allow); Block lists none of that connector's tools and
+ *   refuses their calls (and the unidentified caller, Block everywhere, gets
+ *   no tools at all, Maximal's own included, as does an app or connection
+ *   that every enabled connector Blocks).
  * - `tools/call` runs the plugin's tool with the request's abort signal, the
  *   session id, progress notifications when the client sent a progress
  *   token, and elicitation when the client declared it.

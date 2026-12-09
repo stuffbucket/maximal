@@ -230,14 +230,18 @@ export function desiredEntriesFor(
   // keyless one (an unkeyed caller is exempt from App Permissions).
   if (!appKey && appIdentityKeyRevoked(config, configurator.clientId)) return []
   // Maximal's own tools (maximal_api) come to every client whose
-  // integration is on, whether or not any connector is.
-  const entries: Array<PluginClientEntry> = [
-    {
-      id: MAXIMAL_MCP_ID,
-      url: pluginMcpUrl(MAXIMAL_MCP_ID),
-      ...(appKey ? { apiKey: appKey } : {}),
-    },
-  ]
+  // integration is on, whether or not any connector is; but never as a
+  // keyless entry while API keys are enforced, which would only answer 401.
+  const entries: Array<PluginClientEntry> =
+    appKey || config.auth?.enforce !== true ?
+      [
+        {
+          id: MAXIMAL_MCP_ID,
+          url: pluginMcpUrl(MAXIMAL_MCP_ID),
+          ...(appKey ? { apiKey: appKey } : {}),
+        },
+      ]
+    : []
   for (const [id, entry] of Object.entries(config.plugins ?? {})) {
     if (id === MAXIMAL_MCP_ID) continue
     if (!connectorIds.has(id) || entry.enabled !== true) continue

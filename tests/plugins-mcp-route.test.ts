@@ -11,6 +11,7 @@ import {
 import {
   blockedToolText,
   PluginGatewayError,
+  type PluginGatewayEvent,
   unapprovedToolText,
 } from "@stuffbucket/maximal-plugin-sdk/gateway"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
@@ -19,7 +20,11 @@ import { getConfig, writeConfig } from "~/lib/config/config"
 import { notifyPluginAccessChanged } from "~/lib/plugins/access-events"
 import { setPluginGateway } from "~/lib/plugins/gateway"
 import { state } from "~/lib/runtime-state/state"
-import { createPluginMcpRoutes, pluginMcpRoutes } from "~/routes/plugins/mcp"
+import {
+  createPluginMcpRoutes,
+  pluginMcpRoutes,
+  type PluginMcpRoutes,
+} from "~/routes/plugins/mcp"
 import { server } from "~/server"
 
 import {
@@ -32,6 +37,22 @@ import {
 
 const text = (value: string) => ({
   content: [{ type: "text" as const, text: value }],
+})
+
+/** Every tool name a client sees, Maximal's own `maximal_api` included
+ *  (the aggregate endpoint lists it first unless the caller is Block). */
+const names = async (client: Client) =>
+  (await client.listTools()).tools.map((tool) => tool.name)
+
+const entry = (id: string, label: string, enabled = true) => ({
+  id,
+  label,
+  key: `${id}-secret-key-123`,
+  enabled,
+  created_at: "2026-01-01T00:00:00Z",
+})
+const bearer = (id: string) => ({
+  authorization: `Bearer ${id}-secret-key-123`,
 })
 
 const demo = definePlugin("demo", (ctx) => {
@@ -406,6 +427,7 @@ describe("/mcp: aggregate connector server", () => {
     const client = await connect(null)
     expect(client.getServerVersion()?.name).toBe("maximal")
     expect(await names(client)).toEqual([
+      "maximal_api",
       "demo__echo",
       "demo__count",
       "demo__ask",
@@ -442,6 +464,7 @@ describe("/mcp: aggregate connector server", () => {
     setPluginGateway(current)
     try {
       expect(await names(client)).toEqual([
+        "maximal_api",
         "demo__echo",
         "demo__count",
         "demo__ask",
@@ -483,7 +506,10 @@ describe("/mcp: aggregate connector server", () => {
     })
     setPluginGateway(racing)
     try {
-      expect(await names(await connect(null))).toEqual(["other__echo"])
+      expect(await names(await connect(null))).toEqual([
+        "maximal_api",
+        "other__echo",
+      ])
     } finally {
       setPluginGateway(target)
     }
@@ -518,7 +544,195 @@ describe("/mcp: aggregate connector server", () => {
     })
     await plugins.gateway.reconcile(next.plugins)
     await waitFor(() => changed > 0)
-    expect(await names(client)).toEqual(["other__echo"])
+    expect(await names(client)).toEqual(["maximal_api", "other__echo"])
+  })
+})
+
+const JSON_HEADERS = {
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+}
+
+const INITIALIZE = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-03-26",
+    capabilities: {},
+    clientInfo: { name: "test", version: "1.0.0" },
+  },
+})
+
+describe("/mcp: maximal_api", () => {
+  test("an unknown section answers the section list without isError", async () => {
+    const client = await connect(null)
+    const result = await client.callTool({
+      name: "maximal_api",
+      arguments: { section: "nope" },
+    })
+    expect(result.isError).toBeFalsy()
+    const body = JSON.parse(
+      (result.content as Array<{ text: string }>)[0]?.text ?? "{}",
+    ) as { error: string; sections: Array<{ name: string }> }
+    expect(body.error).toBe('No section "nope".')
+    expect(body.sections.map((section) => section.name)).toEqual(["modelfiles"])
+  })
+
+  test("keeps maximal_api listed when the connector catalog races a reload", async () => {
+    const target = plugins.gateway
+    const racing = new Proxy(target, {
+      get(gateway, property) {
+        if (property === "acquireGeneration") {
+          return () => ({
+            ...gateway.acquireGeneration(),
+            list: () => {
+              throw new PluginGatewayError(
+                "unknown-plugin",
+                "demo",
+                "generation retired",
+              )
+            },
+          })
+        }
+        const value: unknown = Reflect.get(gateway, property)
+        if (typeof value !== "function") return value
+        return (...args: Array<unknown>): unknown =>
+          Reflect.apply(value, gateway, args)
+      },
+    })
+    setPluginGateway(racing)
+    try {
+      expect(await names(await connect(null))).toEqual(["maximal_api"])
+    } finally {
+      setPluginGateway(target)
+    }
+  })
+})
+
+describe("/mcp/maximal", () => {
+  let routes: PluginMcpRoutes | undefined
+
+  afterEach(async () => {
+    const current = routes
+    routes = undefined
+    await Promise.all(clients.splice(0).map((client) => client.close()))
+    await current?.closeAll()
+  })
+
+  test("serves maximal_api without a gateway, and applies origin, auth and the session cap", async () => {
+    const own = createPluginMcpRoutes({
+      getGateway: () => undefined,
+      getRequestIp: () => "127.0.0.1",
+      maxSessions: 1,
+    })
+    routes = own
+    writeConfig({
+      ...getConfig(),
+      auth: { enforce: true, apiKeyEntries: [entry("k-cc", "Claude Code")] },
+    })
+    const send = (
+      path: string,
+      headers: Record<string, string>,
+      init: RequestInit = { method: "POST", body: INITIALIZE },
+    ) =>
+      own.app.fetch(
+        new Request(`http://127.0.0.1${path}`, {
+          ...init,
+          headers: { ...JSON_HEADERS, ...headers },
+        }),
+      )
+
+    // The main port's key rules, and no browser page from another site.
+    expect((await send("/maximal", {})).status).toBe(401)
+    expect(
+      (
+        await send("/maximal", {
+          ...bearer("k-cc"),
+          origin: "https://elsewhere.example",
+        })
+      ).status,
+    ).toBe(403)
+    // Connectors need the gateway; Maximal's own tools don't.
+    expect((await send("/demo", bearer("k-cc"))).status).toBe(404)
+    expect((await send("/", bearer("k-cc"))).status).toBe(404)
+
+    const client = new Client({ name: "test", version: "1.0.0" })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL("http://127.0.0.1/maximal"), {
+        requestInit: { headers: bearer("k-cc") },
+        fetch: async (url, init) =>
+          await own.app.fetch(new Request(url.toString(), init)),
+      }),
+    )
+    clients.push(client)
+    expect(await names(client)).toEqual(["maximal_api"])
+    const result = await client.callTool({ name: "maximal_api", arguments: {} })
+    expect(result.isError).toBeFalsy()
+
+    // The one session allowed is busy with an open stream (the client's own,
+    // or this one): no room for another.
+    const stream = await send(
+      "/maximal",
+      {
+        ...bearer("k-cc"),
+        accept: "text/event-stream",
+        "mcp-session-id": client.transport?.sessionId ?? "",
+      },
+      { method: "GET" },
+    )
+    expect([200, 409]).toContain(stream.status)
+    const busy = await send("/maximal", bearer("k-cc"))
+    expect(busy.status).toBe(503)
+    expect(
+      ((await busy.json()) as { error: { code: string } }).error.code,
+    ).toBe("MCP_BUSY")
+    await stream.body?.cancel()
+  })
+
+  test("an event for the reserved id neither closes nor re-lists its sessions", async () => {
+    const target = plugins.gateway
+    const listeners: Array<(event: PluginGatewayEvent) => void> = []
+    const watched = new Proxy(target, {
+      get(gateway, property) {
+        if (property === "subscribe") {
+          return (listener: (event: PluginGatewayEvent) => void) => {
+            listeners.push(listener)
+            return gateway.subscribe(listener)
+          }
+        }
+        const value: unknown = Reflect.get(gateway, property)
+        if (typeof value !== "function") return value
+        return (...args: Array<unknown>): unknown =>
+          Reflect.apply(value, gateway, args)
+      },
+    })
+    setPluginGateway(watched)
+    try {
+      const client = await connect("maximal")
+      let changed = 0
+      client.setNotificationHandler("notifications/tools/list_changed", () => {
+        changed += 1
+      })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(listeners.length).toBeGreaterThan(0)
+
+      for (const listener of listeners) {
+        listener({ type: "lifecycle", pluginId: "maximal" })
+      }
+      notifyPluginAccessChanged("maximal")
+      await new Promise((resolve) => setTimeout(resolve, 300))
+
+      expect(changed).toBe(0)
+      expect(pluginMcpRoutes.sessionCount("maximal")).toBe(1)
+      const result = await client.callTool({
+        name: "maximal_api",
+        arguments: {},
+      })
+      expect(result.isError).toBeFalsy()
+    } finally {
+      setPluginGateway(target)
+    }
   })
 })
 
@@ -744,17 +958,6 @@ describe("/mcp/<pluginId>: ask permission", () => {
   })
 })
 
-const entry = (id: string, label: string, enabled = true) => ({
-  id,
-  label,
-  key: `${id}-secret-key-123`,
-  enabled,
-  created_at: "2026-01-01T00:00:00Z",
-})
-const bearer = (id: string) => ({
-  authorization: `Bearer ${id}-secret-key-123`,
-})
-
 function configure(
   access: Record<string, "allow" | "ask" | "block"> | undefined,
   clients?: Array<"claude-code" | "codex">,
@@ -777,13 +980,6 @@ function configure(
     },
   })
 }
-
-/** The connector tools a client sees; Maximal's own `maximal_api`, which
- *  the aggregate endpoint always lists first, is pinned separately. */
-const names = async (client: Client) =>
-  (await client.listTools()).tools
-    .map((tool) => tool.name)
-    .filter((name) => name !== "maximal_api")
 
 describe("/mcp/<pluginId>: App Permissions", () => {
   test("legacy clients: a listed app is allowed, an unlisted app is blocked, connections and keyless callers keep access", async () => {
@@ -847,7 +1043,7 @@ describe("/mcp/<pluginId>: App Permissions", () => {
       },
     })
     const client = await connect(null, bearer("k-codex"))
-    expect(await names(client)).toEqual(["other__echo"])
+    expect(await names(client)).toEqual(["maximal_api", "other__echo"])
 
     const refused = await client.callTool({
       name: "demo__echo",
@@ -904,6 +1100,72 @@ describe("/mcp/<pluginId>: App Permissions, who is calling", () => {
         }),
       ),
     ).toHaveLength(4)
+  })
+
+  test("Maximal's own tools: a key Maximal can't attribute, or an app every connector blocks, gets none, on /mcp and /mcp/maximal", async () => {
+    writeConfig({
+      ...getConfig(),
+      auth: {
+        apiKeyEntries: [
+          entry("k-off", "codex", false),
+          entry("k-cc", "Claude Code"),
+        ],
+      },
+      plugins: { demo: { enabled: true, access: { "app:codex": "allow" } } },
+    })
+    // The unidentified caller is Block for everything: nothing listed,
+    // maximal_api included, and calling it is refused like any other tool.
+    for (const pluginId of [null, "maximal"]) {
+      const client = await connect(pluginId, bearer("k-off"))
+      expect(await names(client)).toEqual([])
+      const refused = await client.callTool({
+        name: "maximal_api",
+        arguments: {},
+      })
+      expect(refused.isError).toBe(true)
+      expect(refused.content).toEqual([
+        {
+          type: "text",
+          text: "maximal_api is blocked in Maximal for this API key because Maximal doesn't recognize it (it may be turned off or deleted). Use a key from Maximal's Settings.",
+        },
+      ])
+    }
+    // An app that every connector blocks is blocked from Maximal's own tools
+    // too: nothing listed, and calling maximal_api is refused.
+    for (const pluginId of [null, "maximal"]) {
+      const client = await connect(pluginId, bearer("k-cc"))
+      expect(await names(client)).toEqual([])
+      const refused = await client.callTool({
+        name: "maximal_api",
+        arguments: {},
+      })
+      expect(refused.isError).toBe(true)
+      expect(refused.content).toEqual([
+        {
+          type: "text",
+          text: "maximal_api is blocked for Claude Code in Maximal. Change App Permissions in Settings to use it.",
+        },
+      ])
+    }
+    // Allowed on one connector, it has them again, first on the aggregate.
+    writeConfig({
+      ...getConfig(),
+      plugins: {
+        demo: {
+          enabled: true,
+          access: { "app:codex": "allow", "app:claude-code": "allow" },
+        },
+      },
+    })
+    expect(await names(await connect("maximal", bearer("k-cc")))).toEqual([
+      "maximal_api",
+    ])
+    expect((await names(await connect(null, bearer("k-cc"))))[0]).toBe(
+      "maximal_api",
+    )
+    // A keyless caller isn't subject to App Permissions.
+    expect(await names(await connect("maximal"))).toEqual(["maximal_api"])
+    expect((await names(await connect(null)))[0]).toBe("maximal_api")
   })
 
   test("Claude Code's own prompt only covers the Claude Code app, and only tools its last list marked", async () => {
