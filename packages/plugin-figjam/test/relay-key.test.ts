@@ -1,11 +1,11 @@
 /**
- * The relay key lives as long as the owning Maximal process, not one plugin
- * generation: a plugin inventory or settings reload starts a new generation
- * process, which must stamp the same key so the Figma plugin already
- * imported keeps connecting.
+ * The relay key lives as long as the Maximal profile, not one process or one
+ * plugin generation: a restart reuses the key on disk, and a plugin inventory
+ * or settings reload starts a new generation process that must stamp the same
+ * key, so an open Figma panel keeps (re)connecting.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
@@ -14,6 +14,7 @@ import {
   FIGJAM_RELAY_KEY_ENV,
   generationRelayKey,
   initializeFigjamRelayKey,
+  relayKeyPath,
 } from "../src/relay-key"
 
 const KEY = /^[\w-]{43}$/
@@ -65,21 +66,67 @@ async function runGeneration(
 }
 
 describe("relay key lifetime", () => {
-  test("the owning process replaces an inherited key with a fresh one", () => {
+  test("the owning process replaces an inherited key with the profile's persisted one", async () => {
+    const dataDir = path.join(root, "data")
     const env: Record<string, string | undefined> = {
       [FIGJAM_RELAY_KEY_ENV]: "inherited",
     }
-    const first = initializeFigjamRelayKey(env)
-    const second = initializeFigjamRelayKey(env)
+    const first = initializeFigjamRelayKey(env, { dataDir })
     expect(first).toMatch(KEY)
-    expect(second).toMatch(KEY)
-    expect(second).not.toBe(first)
-    expect(env[FIGJAM_RELAY_KEY_ENV]).toBe(second)
+    expect(env[FIGJAM_RELAY_KEY_ENV]).toBe(first)
+    expect((await readFile(relayKeyPath(dataDir), "utf8")).trim()).toBe(first)
+    if (process.platform !== "win32") {
+      expect((await stat(relayKeyPath(dataDir))).mode & 0o777).toBe(0o600)
+    }
+
+    // A restart: a new process environment, same profile, same key.
+    const restarted: Record<string, string | undefined> = {
+      [FIGJAM_RELAY_KEY_ENV]: "inherited",
+    }
+    expect(initializeFigjamRelayKey(restarted, { dataDir })).toBe(first)
+    expect(restarted[FIGJAM_RELAY_KEY_ENV]).toBe(first)
+  })
+
+  test("each profile has its own key", () => {
+    const a = initializeFigjamRelayKey({}, { dataDir: path.join(root, "a") })
+    const b = initializeFigjamRelayKey({}, { dataDir: path.join(root, "b") })
+    expect(a).toMatch(KEY)
+    expect(b).toMatch(KEY)
+    expect(b).not.toBe(a)
+  })
+
+  test("a malformed key file is replaced", async () => {
+    const dataDir = path.join(root, "data")
+    const first = initializeFigjamRelayKey({}, { dataDir })
+    await writeFile(relayKeyPath(dataDir), "not a key\n")
+    const replaced = initializeFigjamRelayKey({}, { dataDir })
+    expect(replaced).toMatch(KEY)
+    expect(replaced).not.toBe(first)
+    expect((await readFile(relayKeyPath(dataDir), "utf8")).trim()).toBe(
+      replaced,
+    )
+  })
+
+  test("an unwritable data dir falls back to a key for this process and says why", async () => {
+    // A file where the data directory should be: nothing can be created in it.
+    const blocked = path.join(root, "blocked")
+    await writeFile(blocked, "")
+    const errors: Array<unknown> = []
+    const env: Record<string, string | undefined> = {}
+    const key = initializeFigjamRelayKey(env, {
+      dataDir: blocked,
+      onError: (error) => errors.push(error),
+    })
+    expect(key).toMatch(KEY)
+    expect(env[FIGJAM_RELAY_KEY_ENV]).toBe(key)
+    expect(errors).toHaveLength(1)
   })
 
   test("a generation uses the inherited key, or its own when none or a malformed one is inherited", () => {
     const env: Record<string, string | undefined> = {}
-    const parent = initializeFigjamRelayKey(env)
+    const parent = initializeFigjamRelayKey(env, {
+      dataDir: path.join(root, "data"),
+    })
     expect(generationRelayKey(env)).toBe(parent)
     for (const inherited of [undefined, "", "short", `${parent}x`]) {
       const own = generationRelayKey({ [FIGJAM_RELAY_KEY_ENV]: inherited })
@@ -90,7 +137,9 @@ describe("relay key lifetime", () => {
 
   test("a reload (a new generation process) keeps the parent's key and the plugin it wrote", async () => {
     const env: Record<string, string | undefined> = { ...process.env }
-    const parent = initializeFigjamRelayKey(env)
+    const parent = initializeFigjamRelayKey(env, {
+      dataDir: path.join(root, "data"),
+    })
     const port = freePort()
 
     const first = await runGeneration(env, port)

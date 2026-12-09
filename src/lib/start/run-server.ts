@@ -72,11 +72,17 @@ export interface RunServerOptions {
 }
 
 export async function runServer(options: RunServerOptions): Promise<void> {
-  // One FigJam relay key for this Maximal process, replacing any inherited
-  // value, set before plugin generations spawn so every generation (each
-  // inventory or settings reload) inherits the same key and the Figma plugin
-  // already written keeps connecting.
-  initializeFigjamRelayKey()
+  // The profile's FigJam relay key, kept across restarts so an open Figma
+  // panel reconnects on its own. Set before plugin generations spawn so every
+  // generation (each inventory or settings reload) inherits the same key, and
+  // it replaces any inherited value.
+  initializeFigjamRelayKey(process.env, {
+    onError: (error) =>
+      consola.warn(
+        "FigJam: couldn't keep the relay key on disk; open Figma panels will need the plugin run again after Maximal restarts",
+        error,
+      ),
+  })
 
   // Work around unjs/consola#357 until a release includes PR #359.
   consola.options.throttle = 0

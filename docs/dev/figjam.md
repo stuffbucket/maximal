@@ -39,9 +39,10 @@ build embeds them (text imports, so a compiled Maximal can write the plugin with
    their previous contents (or removed if they did not exist), so the folder
    is left as it was. A crash or power loss between renames can still leave a
    mix of old and new files; the next start finds the folder stale and
-   rebuilds it. The relay key lasts as long as the Maximal process (plugin
-   reloads keep it; see Who can connect), so after Maximal restarts, run the
-   plugin again in Figma (a paired panel reconnects without asking again).
+   rebuilds it. The relay key belongs to the Maximal profile and survives
+   restarts and plugin reloads (see Who can connect), so an open panel
+   reconnects on its own after Maximal restarts. After a new Maximal build,
+   run the plugin again so Figma loads the rewritten files.
 3. In the Figma desktop app: **Plugins → Development → Import plugin from
    manifest…**, then choose that `manifest.json`. Run the plugin the status
    names under **Figma plugin** (**Maximal Agent (dev)**, with a profile id
@@ -120,7 +121,7 @@ internal to the panel's path).
 
 ### The relay key at each hop
 
-One key, #677's process-lifetime capability (see "Who can connect"), is checked
+One key, the profile's relay key (see "Who can connect"), is checked
 at every hop and never replaced by a weaker check:
 
 1. **Panel to Maximal.** `bridge.json` answers a loopback caller only (anyone
@@ -147,8 +148,8 @@ The key is never in the manifest, a URL, a response or a log. The routes need
 no normal API key (a WebSocket can't send one), like `/mcp`.
 
 The panel asks `bridge.json` first (so "FigJam is switched off", "this plugin
-was built for another profile", "Maximal doesn't know this plugin's key" (it
-restarted since the plugin was run: run the plugin again) and "this Maximal is
+was built for another profile", "Maximal doesn't know this plugin's key" (the
+key file was deleted or couldn't be kept: run the plugin again) and "this Maximal is
 too old" are said instead of timing out), then opens the socket on the origin
 it is configured for. The panel's Maximal address defaults to the port stamped
 into the build and has to be one the manifest allows. A panel without a key
@@ -326,17 +327,22 @@ bridge with `FIGJAM_PLUGIN_OUT`, to keep them apart.
 
 ### Who can connect
 
-1. **Relay key.** Each bridge has a relay key: 32 random bytes, new for each
-   process that owns it. Maximal makes one as the first step of `runServer`,
-   before any plugin generation spawns, and sets it in its own environment as
-   `MAXIMAL_FIGJAM_RELAY_KEY`, replacing any inherited value. Plugin
-   generations inherit it from there. So a
-   Retry, a FigJam settings change, or an unrelated plugin inventory or
-   settings reload (each starts a new generation) keeps the key and the
-   plugin already imported; only restarting Maximal changes it. A plugin
-   generation started without that parent (tests, another host) makes a key
-   of its own. `figjam:bridge` makes one per run. The key
-   lives in memory; in Maximal's own process environment, which every process
+1. **Relay key.** Each bridge has a relay key: 32 random bytes. Maximal's
+   belongs to the profile: it is kept at `<data dir>/figjam/relay-key`
+   (mode 0600, beside `pairing-token`), created on first start and reused
+   after, so a restart keeps it and an open panel's automatic retries
+   succeed. A missing or malformed file is rewritten; if the file can be
+   neither read nor written, that process uses a key of its own and logs a
+   warning (open panels then need the plugin run again after a restart).
+   Delete the file and restart Maximal to rotate the key. Maximal loads it as
+   the first step of `runServer`, before any plugin generation spawns, and
+   sets it in its own environment as `MAXIMAL_FIGJAM_RELAY_KEY`, replacing
+   any inherited value. Plugin generations inherit it from there, so a Retry,
+   a FigJam settings change, or an unrelated plugin inventory or settings
+   reload (each starts a new generation) keeps it too. A plugin generation
+   started without that parent (tests, another host) makes a key of its own.
+   `figjam:bridge` makes one per run. The key lives in that file; in memory;
+   in Maximal's own process environment, which every process
    Maximal starts inherits (plugin generations, and also anything else it
    launches, such as clients and MCP servers, all running as the same user);
    and in the `ui.html` the host writes (mode
@@ -349,7 +355,8 @@ bridge with `FIGJAM_PLUGIN_OUT`, to keep them apart.
    request exists. The Figma
    plugin iframe's origin is the opaque `null`, which any sandboxed frame on
    any web page can also send, so the origin check only rules out ordinary
-   web pages. A key left on disk opens nothing once its process has ended.
+   web pages. Anyone who can read the key file could already read the
+   plugin folder's `ui.html`, which holds the same key.
 2. **Approval.** Behind the key, a panel connects only when its user ticks
    **Let Claude Code drive this board** in the panel's Settings. Each panel instance has a name such as
 `grumpy-lynx`, shown in the plugin's title bar. The first time it connects,
