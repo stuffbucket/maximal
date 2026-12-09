@@ -91,6 +91,30 @@ export const modelfilesMixedSeed: ModelfileSeed = {
   ],
 }
 
+/** Two files named `quick-chat`, one in `models/` and one turned off in
+ *  `models/disabled/`: each row opens its own file, and the disabled one
+ *  can't be enabled until one is renamed or removed. */
+export const modelfilesTwinsSeed: ModelfileSeed = {
+  folder: FOLDER,
+  files: [
+    {
+      name: "quick-chat",
+      text: "FROM gpt-5.6-luna\nPARAMETER reasoning_effort low\n",
+      state: "active",
+      from: "gpt-5.6-luna",
+      policy: "warn",
+    },
+    {
+      name: "quick-chat",
+      text: "FROM claude-haiku-5-5\nPARAMETER temperature 0.2\n",
+      state: "active",
+      from: "claude-haiku-5-5",
+      policy: "warn",
+      disabled: true,
+    },
+  ],
+}
+
 /** A first run: the folder exists and holds nothing. */
 export const modelfilesEmptySeed: ModelfileSeed = { folder: FOLDER, files: [] }
 
@@ -195,10 +219,22 @@ export function createModelfilesMock(seed: ModelfileSeed): ModelfilesMock {
     if (!NAME.test(name)) {
       return refusal(`"${name}" isn't a valid Modelfile name`, 400)
     }
-    const file = files.find((candidate) => candidate.name === name)
-    if (!file) return refusal(`No Modelfile named "${name}".`, 404)
+    const named = files.filter((candidate) => candidate.name === name)
+    if (named.length === 0) return refusal(`No Modelfile named "${name}".`, 404)
+    const { enabled } = body.data
+    // Like the real route: a file already where it's asked to be is left as
+    // it is, and a move onto its twin in the other folder is refused.
+    const moving = named.find((candidate) => (candidate.disabled === true) === enabled)
+    if (moving && named.length > 1) {
+      const there = entryOf({ ...moving, disabled: !enabled })
+      return refusal(
+        `"${name}" can't be ${enabled ? "enabled" : "disabled"}: ${there.file} is already there. Rename or remove one of them.`,
+        409,
+      )
+    }
+    const file = moving ?? named[0]
     const before = JSON.stringify(list())
-    file.disabled = !body.data.enabled
+    file.disabled = !enabled
     // Like the real route: an event only when the folder actually changed.
     if (JSON.stringify(list()) !== before) emit()
     return json(entryOf(file))

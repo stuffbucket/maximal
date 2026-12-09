@@ -15,6 +15,7 @@ import path from "node:path"
 
 import type { Model } from "~/services/copilot/get-models"
 
+import { codexModelCatalog } from "~/apps/codex/models-catalog"
 import { resolveModelMapping } from "~/lib/models/model-mapping"
 import { __setContextLookupForTests } from "~/lib/models/modelfile-context"
 import { aliasModels } from "~/lib/models/modelfile-listing"
@@ -26,6 +27,10 @@ import {
 } from "~/lib/models/modelfiles"
 import { setModels, state } from "~/lib/runtime-state/state"
 import { modelRoutes } from "~/routes/models/route"
+import {
+  anthropicModelList,
+  openAiModelList,
+} from "~/routes/models/wire-models"
 
 // Aliases appear in every model list the route serves. The registry reads a
 // temp dir; the catalog is seeded through setModels.
@@ -373,6 +378,26 @@ describe("ALIAS in the model lists", () => {
   })
 })
 
+/** A list's rows as served, untyped. */
+async function served(
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<unknown> {
+  return await list(url, headers)
+}
+
+describe("with no Modelfiles", () => {
+  test("every list is what the catalog alone gives", async () => {
+    const catalog = [OPUS, GPT, CHAT_ONLY]
+    const listed = catalog.map((entry) => ({ model: entry }))
+    expect(await served("/v1/models")).toEqual(openAiModelList(listed).data)
+    expect(await served("/v1/models", ANTHROPIC)).toEqual(
+      anthropicModelList(listed).data,
+    )
+    expect(await served(CODEX)).toEqual(codexModelCatalog(catalog))
+  })
+})
+
 describe("a num_ctx the catalog leaves blank", () => {
   test("is listed once a provider gives the window", async () => {
     const blank: Model = {
@@ -487,6 +512,17 @@ describe("the modelfile marker", () => {
         "modelfile",
         "type",
       ].sort(),
+    )
+  })
+
+  test("Codex's data list carries the marker", async () => {
+    const res = await app().request(CODEX)
+    const body = (await res.json()) as { data: Array<Entry> }
+    expect(markerOf(body.data, "gpt")).toEqual(
+      marker("gpt", "gpt-test", ["gpt-4o", "gpt-fast"]),
+    )
+    expect(markerOf(body.data, "gpt-4o")).toEqual(
+      marker("gpt", "gpt-test", ["gpt-4o", "gpt-fast"]),
     )
   })
 

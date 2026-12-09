@@ -45,6 +45,7 @@ import {
   type ModelfileSeed,
   modelfilesEmptySeed,
   modelfilesMixedSeed,
+  modelfilesTwinsSeed,
 } from "./ui-harness-modelfiles"
 
 // gh-status isn't a settings-types export (it's typed in shell/src/proxy/client.ts),
@@ -2154,6 +2155,11 @@ export const SCENARIOS = {
   "modelfiles-empty": {
     ...healthy("Models · no Modelfiles in the folder yet"),
     modelfiles: modelfilesEmptySeed,
+  },
+
+  "modelfiles-twins": {
+    ...healthy("Models · two Modelfiles share a name, one turned off"),
+    modelfiles: modelfilesTwinsSeed,
   },
 
 } satisfies Record<string, Scenario>

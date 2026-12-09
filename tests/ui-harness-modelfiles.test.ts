@@ -9,12 +9,27 @@ import {
 import {
   createModelfilesMock,
   modelfilesMixedSeed,
+  modelfilesTwinsSeed,
 } from "../scripts/ui-harness-modelfiles"
 import {
+  type ModelfilesCallFailure,
+  type ModelfilesCallResult,
+  type ModelfilesState,
+  createListOrder,
+  loadModelfiles,
   modelfileTone,
+  selectedModelfile,
+  toggleModelfile,
   toggleRefusal,
+  toggleSettled,
+  toggleStarted,
   withEntry,
 } from "../shell/src/ui/features/models/modelfiles-state"
+import {
+  modelsShown,
+  setModelsShown,
+  subscribeModelsShown,
+} from "../shell/src/ui/features/models/models-shown"
 import {
   ModelfileEntry,
   ModelfilesListResponse,
@@ -79,6 +94,31 @@ describe("the list", () => {
     )
   })
 
+  test("a disabled twin opens its own file", () => {
+    const { folder, files } = createModelfilesMock(modelfilesTwinsSeed).list()
+    const [enabled, disabled] = files
+    expect(enabled.name).toBe(disabled.name)
+    expect(enabled.file).toBe(`${folder}/quick-chat.Modelfile`)
+    expect(disabled.file).toBe(`${folder}/disabled/quick-chat.Modelfile`)
+
+    for (const entry of files) {
+      expect(
+        selectedModelfile(files, { name: entry.name, file: entry.file }),
+      ).toBe(entry)
+    }
+    // A file that moved before its new path was known is found by name.
+    expect(
+      selectedModelfile([disabled], { name: "quick-chat", file: enabled.file }),
+    ).toBe(disabled)
+    expect(
+      selectedModelfile(files, {
+        name: "gone",
+        file: `${folder}/gone.Modelfile`,
+      }),
+    ).toBeNull()
+    expect(selectedModelfile(files, null)).toBeNull()
+  })
+
   test("a name glob narrows the list, as the real route's does", async () => {
     const backend = createMockBackend("signed-in")
     const { files } = await listOf(backend, "?name=*-review")
@@ -126,6 +166,24 @@ describe("the toggle", () => {
       state: "active",
       file: `${modelfilesMixedSeed.folder}/old-experiment.Modelfile`,
     })
+  })
+
+  test("a move onto a twin in the other folder is refused, as the real route refuses it", async () => {
+    const mock = createModelfilesMock(modelfilesTwinsSeed)
+    const before = mock.list()
+    const frames: Array<unknown> = []
+    mock.onChange((list) => frames.push(list))
+    for (const enabled of [true, false]) {
+      const response = await mock.handle(put("quick-chat", { enabled }))
+      expect(response?.status).toBe(409)
+      expect(await response?.json()).toMatchObject({
+        error: {
+          message: `"quick-chat" can't be ${enabled ? "enabled" : "disabled"}: ${before.files[enabled ? 0 : 1].file} is already there. Rename or remove one of them.`,
+        },
+      })
+    }
+    expect(mock.list()).toEqual(before)
+    expect(frames).toHaveLength(0)
   })
 
   test("refusals name the problem and change nothing", async () => {
@@ -209,6 +267,200 @@ describe("the toggle", () => {
     expect(modelfileTone("invalid")).toBe("error")
     expect(modelfileTone("conflict")).toBe("error")
     expect(modelfileTone("disabled")).toBe("off")
+  })
+})
+
+/** The shared wording a failure falls back to, as a stand-in that says
+ *  which failure it was given (the hook passes `describeProblem`). */
+const described = (failure: ModelfilesCallFailure, name: string) => ({
+  title: `described ${name}`,
+  detail: "",
+  technical: `HTTP ${failure.status}`,
+  remedy: "restart" as const,
+})
+type Described = ReturnType<typeof described>
+
+function mixedState(): {
+  state: ModelfilesState<Described>
+  entry: ModelfileEntry
+} {
+  const list = createModelfilesMock(modelfilesMixedSeed).list()
+  const entry = list.files.find((file) => file.name === "old-experiment")
+  if (!entry) throw new Error("fixture lost old-experiment")
+  return {
+    state: toggleStarted<Described>(
+      { list, pending: new Set(), failures: new Map() },
+      entry.file,
+    ),
+    entry,
+  }
+}
+
+describe("the switch's outcome", () => {
+  test("a 409 leaves the list as it is and says Couldn't enable x", () => {
+    const { state, entry } = mixedState()
+    expect(state.pending).toEqual(new Set([entry.file]))
+    const next = toggleSettled(
+      state,
+      {
+        entry,
+        enabled: true,
+        result: {
+          ok: false,
+          status: 409,
+          error:
+            '{"error":{"message":"old-experiment.Modelfile is already there."}}',
+        },
+      },
+      described,
+    )
+    expect(next.list).toBe(state.list)
+    expect(next.pending.size).toBe(0)
+    expect(next.failures.get(entry.file)).toEqual({
+      title: "Couldn't enable old-experiment",
+      detail: "old-experiment.Modelfile is already there.",
+      technical: "HTTP 409: old-experiment.Modelfile is already there.",
+      remedy: "none",
+    })
+    // The next try clears it.
+    expect(toggleStarted(next, entry.file).failures.size).toBe(0)
+  })
+
+  test("no answer, or no key, falls back to the shared problem wording", () => {
+    for (const status of [0, 401]) {
+      const { state, entry } = mixedState()
+      const failure = { ok: false as const, status, error: "" }
+      const next = toggleSettled(
+        state,
+        { entry, enabled: true, result: failure },
+        described,
+      )
+      expect(next.list).toBe(state.list)
+      expect(next.failures.get(entry.file)).toEqual(
+        described(failure, "old-experiment"),
+      )
+    }
+  })
+
+  test("success replaces the entry at its old path", async () => {
+    const { state, entry } = mixedState()
+    const mock = createModelfilesMock(modelfilesMixedSeed)
+    const reply = ModelfileEntry.parse(
+      await (
+        await mock.handle(put("old-experiment", { enabled: true }))
+      )?.json(),
+    )
+    expect(reply.file).not.toBe(entry.file)
+    const next = toggleSettled(
+      state,
+      { entry, enabled: true, result: { ok: true, data: reply } },
+      described,
+    )
+    const before = state.list?.files ?? []
+    const index = before.indexOf(entry)
+    expect(next.list?.files[index]).toBe(reply)
+    expect(next.list?.files).toHaveLength(before.length)
+    expect(next.pending.size).toBe(0)
+    expect(next.failures.size).toBe(0)
+  })
+
+  test("a GET that started before a saved switch can't overwrite it", async () => {
+    const { state: initial, entry } = mixedState()
+    const stale = initial.list
+    if (!stale) throw new Error("no list")
+    const mock = createModelfilesMock(modelfilesMixedSeed)
+    const reply = ModelfileEntry.parse(
+      await (
+        await mock.handle(put("old-experiment", { enabled: true }))
+      )?.json(),
+    )
+
+    const order = createListOrder()
+    const get =
+      Promise.withResolvers<ModelfilesCallResult<ModelfilesListResponse>>()
+    const loading = loadModelfiles(order, () => get.promise)
+    expect(order.loading()).toBe(true)
+
+    let state: ModelfilesState<Described> = {
+      ...initial,
+      pending: new Set(),
+    }
+    const moved = await toggleModelfile<Described>(
+      {
+        order,
+        put: () => Promise.resolve({ ok: true, data: reply }),
+        update: (step) => {
+          state = step(state)
+        },
+        describe: described,
+      },
+      entry,
+      true,
+    )
+    expect(moved).toBe(reply.file)
+    expect(state.list?.files).toContainEqual(reply)
+
+    // The GET read the folder before the move: its answer is dropped.
+    get.resolve({ ok: true, data: stale })
+    expect(await loading).toBeNull()
+    expect(order.loading()).toBe(false)
+
+    // A GET after the switch counts.
+    const fresh = mock.list()
+    expect(
+      await loadModelfiles(order, () =>
+        Promise.resolve({ ok: true as const, data: fresh }),
+      ),
+    ).toEqual({ ok: true, data: fresh })
+  })
+
+  test("a refused switch leaves a GET under way to answer", async () => {
+    const { state: initial, entry } = mixedState()
+    const order = createListOrder()
+    const get =
+      Promise.withResolvers<ModelfilesCallResult<ModelfilesListResponse>>()
+    const loading = loadModelfiles(order, () => get.promise)
+    let state = initial
+    const moved = await toggleModelfile<Described>(
+      {
+        order,
+        put: () => Promise.resolve({ ok: false, status: 409, error: "" }),
+        update: (step) => {
+          state = step(state)
+        },
+        describe: described,
+      },
+      entry,
+      true,
+    )
+    expect(moved).toBeNull()
+    expect(state.failures.get(entry.file)?.title).toBe(
+      "Couldn't enable old-experiment",
+    )
+    const list = createModelfilesMock(modelfilesMixedSeed).list()
+    get.resolve({ ok: true, data: list })
+    expect(await loading).toEqual({ ok: true, data: list })
+  })
+})
+
+describe("the live stream's lifetime", () => {
+  test("it follows the Models tab: shown until Settings says it was left", () => {
+    expect(modelsShown()).toBe(true)
+    const changes: Array<boolean> = []
+    const unsubscribe = subscribeModelsShown(() => changes.push(modelsShown()))
+    try {
+      setModelsShown(false)
+      setModelsShown(false)
+      setModelsShown(true)
+      setModelsShown(true)
+      expect(changes).toEqual([false, true])
+    } finally {
+      unsubscribe()
+      setModelsShown(true)
+    }
+    setModelsShown(false)
+    expect(changes).toEqual([false, true])
+    setModelsShown(true)
   })
 })
 

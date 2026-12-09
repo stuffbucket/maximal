@@ -32,6 +32,7 @@ import { mountBrowserAuth } from "./ui/islands/browser-auth-island";
 import { canonicalHash, canonicalSection } from "./section-alias";
 import { mountBudget } from "./ui/islands/budget-island";
 import { mountModels } from "./ui/islands/models-island";
+import { setModelsShown } from "./ui/features/models/models-shown";
 import { mountConnectors } from "./ui/islands/connectors-island";
 import { mountQuitDialog } from "./ui/islands/quit-dialog-island";
 import { mountUpdateDialog } from "./ui/islands/update-dialog-island";
@@ -245,6 +246,9 @@ function showSection(id: SectionId, options: { persist?: boolean } = {}): void {
   );
   if (settingsNav) settingsNav.hidden = surface !== "settings";
   if (dashControls) dashControls.hidden = surface !== "dashboard";
+  // The Models tab's live Modelfiles stream is open only while it's shown;
+  // `maximal:models-refresh` (on hashchange) refetches on the way back.
+  setModelsShown(tab === "models-keys");
   updateSurfaceModeButtons(surface);
   void safeInvoke("set_main_surface", { surface });
   // What was spent while another surface was up is current on arrival.

@@ -1,7 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 
-import { createModelfilesMock, modelfilesMixedSeed } from "../../../../scripts/ui-harness-modelfiles";
+import {
+  createModelfilesMock,
+  modelfilesMixedSeed,
+  modelfilesTwinsSeed,
+} from "../../../../scripts/ui-harness-modelfiles";
 import { Modelfiles } from "../../../../shell/src/ui/features/models/Modelfiles";
 import type { MockApiParameters } from "../mock/fetch-mock";
 
@@ -33,6 +37,7 @@ const openDetail = async (canvasElement: HTMLElement, name: string): Promise<HTM
   return await within(canvasElement).findByRole("dialog", { name });
 };
 const mixed = createModelfilesMock(modelfilesMixedSeed);
+const twins = createModelfilesMock(modelfilesTwinsSeed).list().files;
 
 /** Active, invalid, conflict, unavailable, and one disabled, each with its status. */
 export const Files = state({ scenario: "signed-in" }, async ({ canvasElement }) => {
@@ -115,7 +120,8 @@ export const ToggleError = state(
     const dialog = within(await openDetail(canvasElement, "old-experiment"));
     await userEvent.click(dialog.getByRole("checkbox", { name: "Off" }));
     await expect(await dialog.findByText("Couldn't enable old-experiment")).toBeVisible();
-    await expect(dialog.getByText(/is already there/)).toBeVisible();
+    // The message, and again in the technical details.
+    await expect(dialog.getAllByText(/is already there/)[0]).toBeVisible();
     await expect(await rowOf(canvasElement, "old-experiment")).toHaveAttribute("data-state", "disabled");
   },
 );
@@ -127,4 +133,29 @@ export const ToggleLive = state({ scenario: "signed-in" }, async ({ canvasElemen
   await userEvent.click(dialog.getByRole("checkbox", { name: "On" }));
   await waitFor(async () => expect(await rowOf(canvasElement, "fast-review")).toHaveAttribute("data-state", "disabled"));
   await expect(await dialog.findByRole("checkbox", { name: "Off" })).not.toBeChecked();
+});
+
+/** Two files share a name, one in models/ and one in models/disabled/: each
+ *  row opens its own file, and the disabled one can't be enabled while the
+ *  other is there. */
+export const Twins = state({ scenario: "modelfiles-twins" }, async ({ canvasElement }) => {
+  const canvas = within(canvasElement);
+  await canvas.findAllByRole("button", { name: /^quick-chat/ });
+  for (const entry of twins) {
+    const row = canvasElement.querySelector(`tr[data-file="${entry.file}"]`);
+    if (!(row instanceof HTMLElement)) throw new Error(`No row for ${entry.file}`);
+    await expect(row).toHaveAttribute("data-state", entry.state);
+    const open = within(row).getByRole("button", { name: /^quick-chat/ });
+    await userEvent.click(open);
+    const dialog = within(await canvas.findByRole("dialog", { name: "quick-chat" }));
+    await expect(dialog.getByText(entry.file)).toBeVisible();
+    if (entry.disabled) {
+      await userEvent.click(dialog.getByRole("checkbox", { name: "Off" }));
+      await expect(await dialog.findByText("Couldn't enable quick-chat")).toBeVisible();
+      await expect(dialog.getAllByText(/is already there/)[0]).toBeVisible();
+    }
+    // Closing hands focus back to this file's row, not its twin's.
+    await userEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(open).toHaveFocus());
+  }
 });
