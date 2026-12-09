@@ -6,13 +6,13 @@ import type { Model } from "~/services/copilot/get-models"
 
 import { resolveAnthropicModelAlias } from "~/lib/models/anthropic-model-aliases"
 import {
+  type ModelfileLookup,
   modelMappingErrorBody,
   resolveModelMapping,
 } from "~/lib/models/model-mapping"
 import {
   type Modelfile,
   type ModelfileFile,
-  type ModelfileSet,
   modelfileSet,
 } from "~/lib/models/modelfiles"
 
@@ -297,8 +297,12 @@ describe("resolveModelMapping target types", () => {
   )
 })
 
-function modelfile(name: string, from: string): Modelfile {
-  return { name, from, file: `${name}.Modelfile` }
+function modelfile(
+  name: string,
+  from: string,
+  aliases?: Array<string>,
+): Modelfile {
+  return { name, from, file: `${name}.Modelfile`, ...(aliases && { aliases }) }
 }
 
 /** Capture `consola.warn` without printing; the preload restores it. */
@@ -323,23 +327,55 @@ function parsedFile(file: string, name: string, from: string): ModelfileFile {
   return { file, name, result: { ok: true, modelfile: { name, from, file } } }
 }
 
-describe("resolveModelMapping with Modelfiles", () => {
-  const catalog = [
-    ...models,
-    makeModel("claude-opus-5.5"),
-    makeModel("claude-haiku-5.5"),
-  ]
+/** A file that doesn't parse: `line: message`, still claiming `aliases`. */
+function brokenFile(
+  name: string,
+  failure: { line: number; message: string; aliases?: Array<string> },
+): ModelfileFile {
+  return {
+    file: `/m/${name}.Modelfile`,
+    name,
+    result: { ok: false, ...failure },
+  }
+}
 
+const catalog = [
+  ...models,
+  makeModel("claude-opus-5.5"),
+  makeModel("claude-haiku-5.5"),
+  makeModel("claude-haiku-4.5"),
+]
+
+/** Resolves `requestedModel` against `catalog` with no rules, unless told. */
+function resolve(
+  requestedModel: string,
+  modelfiles: ModelfileLookup,
+  options: {
+    rules?: Array<ModelMappingRule>
+    models?: Array<Model>
+    endpoint?: string
+  } = {},
+) {
+  return resolveModelMapping({
+    requestedModel,
+    rules: options.rules ?? [],
+    models: options.models ?? catalog,
+    endpoint: options.endpoint ?? null,
+    modelfiles,
+  })
+}
+
+/** The 400 message for a result that must be one. */
+function errorMessage(result: ReturnType<typeof resolveModelMapping>): string {
+  if (result.status !== "invalid-target") throw new Error("expected 400")
+  return modelMappingErrorBody(result).error.message
+}
+
+describe("resolveModelMapping with Modelfiles", () => {
   it("resolves a Modelfile name to its FROM model", () => {
     const entry = modelfile("opus-high", "claude-opus-5.5")
     expect(
-      resolveModelMapping({
-        requestedModel: "opus-high",
-        rules: [],
-        models: catalog,
-        endpoint: "/responses",
-        modelfiles: registry(entry),
-      }),
+      resolve("opus-high", registry(entry), { endpoint: "/responses" }),
     ).toEqual({
       status: "resolved",
       requestedModel: "opus-high",
@@ -349,14 +385,23 @@ describe("resolveModelMapping with Modelfiles", () => {
     })
   })
 
-  it("wins over a modelMappings rule for the same name", () => {
-    const result = resolveModelMapping({
-      requestedModel: "opus-high",
-      rules: [rule("exact", "opus-high", "gpt-5.6-luna")],
-      models: catalog,
-      endpoint: "/responses",
-      modelfiles: registry(modelfile("opus-high", "claude-opus-5.5")),
+  it("resolves a FROM in the dash-date form the Anthropic list shows", () => {
+    const entry = modelfile("opus-dated", "claude-opus-5-5-20260301")
+    expect(resolve("opus-dated", registry(entry))).toEqual({
+      status: "resolved",
+      requestedModel: "opus-dated",
+      resolvedModel: "claude-opus-5.5",
+      model: catalog[2],
+      modelfile: entry,
     })
+  })
+
+  it("wins over a modelMappings rule for the same name", () => {
+    const result = resolve(
+      "opus-high",
+      registry(modelfile("opus-high", "claude-opus-5.5")),
+      { rules: [rule("exact", "opus-high", "gpt-5.6-luna")] },
+    )
     expect(result).toMatchObject({
       status: "resolved",
       resolvedModel: "claude-opus-5.5",
@@ -366,15 +411,9 @@ describe("resolveModelMapping with Modelfiles", () => {
 
   it("ignores a Modelfile named like a real model, without logging", () => {
     const warn = quietWarn()
-    const options = {
-      requestedModel: "claude-opus-5.5",
-      rules: [],
-      models: catalog,
-      endpoint: "/responses",
-      modelfiles: registry(modelfile("claude-opus-5.5", "gpt-6-sol")),
-    }
-    const first = resolveModelMapping(options)
-    const second = resolveModelMapping(options)
+    const modelfiles = registry(modelfile("claude-opus-5.5", "gpt-6-sol"))
+    const first = resolve("claude-opus-5.5", modelfiles)
+    const second = resolve("claude-opus-5.5", modelfiles)
 
     expect(first).toEqual({
       status: "unmatched",
@@ -387,52 +426,55 @@ describe("resolveModelMapping with Modelfiles", () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  it("lets a modelMappings rule apply to a shadowing Modelfile name", () => {
-    quietWarn()
+  it("takes a file named in dash-date form as named like a real model", () => {
+    const named = modelfile("claude-opus-5-5-20260301", "gpt-5.6-luna")
     expect(
-      resolveModelMapping({
-        requestedModel: "gpt-6-astra",
-        rules: [rule("exact", "gpt-6-astra", "gpt-5.6-luna")],
-        models: catalog,
-        endpoint: "/responses",
-        modelfiles: registry(modelfile("gpt-6-astra", "claude-opus-5.5")),
-      }),
+      resolve("claude-opus-5.5", modelfileSet([okFile(named)])),
+    ).toMatchObject({ status: "unmatched" })
+  })
+
+  it("lets a modelMappings rule apply to a shadowing Modelfile name", () => {
+    expect(
+      resolve(
+        "gpt-6-astra",
+        registry(modelfile("gpt-6-astra", "claude-opus-5.5")),
+        { rules: [rule("exact", "gpt-6-astra", "gpt-5.6-luna")] },
+      ),
     ).toMatchObject({ status: "resolved", resolvedModel: "gpt-5.6-luna" })
   })
 
-  it("reports a FROM missing from the catalog", () => {
-    quietWarn()
-    const entry = modelfile("ghost", "no-such-model")
-    expect(
-      resolveModelMapping({
-        requestedModel: "ghost",
-        rules: [],
-        models: catalog,
-        endpoint: "/responses",
-        modelfiles: registry(entry),
-      }),
-    ).toEqual({
+  it("reports a FROM missing from the catalog, naming the file without its folder", () => {
+    const entry = {
+      ...modelfile("ghost", "no-such-model"),
+      file: "/home/someone/.local/share/maximal/models/ghost.Modelfile",
+    }
+    const result = resolve("ghost", registry(entry), { endpoint: "/responses" })
+    expect(result).toEqual({
       status: "invalid-target",
       reason: "missing",
       requestedModel: "ghost",
       resolvedModel: "no-such-model",
       modelfile: entry,
     })
+    if (result.status !== "invalid-target") throw new Error("expected 400")
+    expect(modelMappingErrorBody(result)).toEqual({
+      error: {
+        message:
+          'Modelfile "ghost" (ghost.Modelfile) targets unavailable model "no-such-model".',
+        type: "invalid_request_error",
+      },
+    })
   })
 
   it("rejects a FROM that is not a chat model", () => {
-    quietWarn()
     const entry = modelfile("embedder", "text-embed")
     expect(
-      resolveModelMapping({
-        requestedModel: "embedder",
-        rules: [],
+      resolve("embedder", registry(entry), {
         models: [
           ...catalog,
           makeModel("text-embed", { type: "embeddings", enabled: false }),
         ],
         endpoint: "/responses",
-        modelfiles: registry(entry),
       }),
     ).toMatchObject({
       status: "invalid-target",
@@ -441,34 +483,30 @@ describe("resolveModelMapping with Modelfiles", () => {
     })
   })
 
-  it("rejects a FROM without the route's endpoint", () => {
+  it("rejects a FROM without the route's endpoint, without logging", () => {
+    const warn = quietWarn()
     const entry = modelfile("chatty", "chat-only")
     expect(
-      resolveModelMapping({
-        requestedModel: "chatty",
-        rules: [],
+      resolve("chatty", registry(entry), {
         models: [
           ...catalog,
           makeModel("chat-only", { endpoints: ["/chat/completions"] }),
         ],
         endpoint: "/responses",
-        modelfiles: registry(entry),
       }),
     ).toMatchObject({
       status: "invalid-target",
       reason: "unsupported-endpoint",
       modelfile: entry,
     })
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it("leaves names with no Modelfile to the rules", () => {
     expect(
-      resolveModelMapping({
-        requestedModel: "other",
+      resolve("other", registry(modelfile("opus-high", "claude-opus-5.5")), {
         rules: [rule("exact", "other", "gpt-5.6-luna")],
-        models: catalog,
         endpoint: "/responses",
-        modelfiles: registry(modelfile("opus-high", "claude-opus-5.5")),
       }),
     ).toEqual({
       status: "resolved",
@@ -480,53 +518,66 @@ describe("resolveModelMapping with Modelfiles", () => {
 })
 
 describe("names no Modelfile answers to", () => {
-  const catalog = [...models, makeModel("claude-opus-5.5")]
-
   it("answers 400 for a name two files claim, naming both", () => {
-    const set = modelfileSet([
-      parsedFile("/m/opus.Modelfile", "opus", "claude-opus-5.5"),
-      parsedFile("/m/opus.modelfile", "opus", "gpt-6-sol"),
-    ])
-    const result = resolveModelMapping({
-      requestedModel: "opus",
-      rules: [],
-      models: catalog,
-      endpoint: null,
-      modelfiles: set,
-    })
+    const result = resolve(
+      "opus",
+      modelfileSet([
+        parsedFile("/m/opus.Modelfile", "opus", "claude-opus-5.5"),
+        parsedFile("/m/opus.modelfile", "opus", "gpt-6-sol"),
+      ]),
+    )
     expect(result).toMatchObject({
       status: "invalid-target",
       reason: "modelfile-blocked",
     })
-    if (result.status !== "invalid-target") throw new Error("expected 400")
-    expect(modelMappingErrorBody(result).error.message).toBe(
+    expect(errorMessage(result)).toBe(
       'Modelfile name "opus" is claimed by opus.Modelfile and opus.modelfile, so none of them is used. Rename or remove all but one.',
     )
   })
 
   it("answers 400 for a name whose only file doesn't parse", () => {
     const set = modelfileSet([
-      {
-        file: "/m/broken.Modelfile",
-        name: "broken",
-        result: {
-          ok: false,
-          line: 2,
-          message: "BANANA isn't a Modelfile instruction",
-        },
-      },
+      brokenFile("broken", {
+        line: 2,
+        message: "BANANA isn't a Modelfile instruction",
+      }),
     ])
-    const result = resolveModelMapping({
-      requestedModel: "broken",
-      rules: [],
-      models: catalog,
-      endpoint: null,
-      modelfiles: set,
-    })
-    if (result.status !== "invalid-target") throw new Error("expected 400")
-    expect(modelMappingErrorBody(result).error.message).toBe(
+    expect(errorMessage(resolve("broken", set))).toBe(
       `Modelfile "broken" (broken.Modelfile) can't be used: BANANA isn't a Modelfile instruction (line 2).`,
     )
+  })
+
+  it("a broken file with no line leaves the line out", () => {
+    const set = modelfileSet([
+      {
+        file: "/m/nofrom.Modelfile",
+        name: "nofrom",
+        result: { ok: false, line: null, message: "FROM is required" },
+      },
+    ])
+    const message = errorMessage(resolve("nofrom", set))
+    expect(message).toBe(
+      'Modelfile "nofrom" (nofrom.Modelfile) can\'t be used: FROM is required.',
+    )
+    expect(message).not.toContain("(line")
+  })
+
+  it("passes a file name through while the catalog is empty, as it may be a real id", () => {
+    expect(
+      resolve("gpt-4o", registry(modelfile("gpt-4o", "claude-opus-5.5")), {
+        models: [],
+      }),
+    ).toEqual({
+      status: "unmatched",
+      requestedModel: "gpt-4o",
+      resolvedModel: "gpt-4o",
+    })
+    const broken = modelfileSet([
+      brokenFile("gpt-4o", { line: 2, message: "oops" }),
+    ])
+    expect(resolve("gpt-4o", broken, { models: [] })).toMatchObject({
+      status: "unmatched",
+    })
   })
 
   it("serves a real model whose id two files claim", () => {
@@ -542,113 +593,54 @@ describe("names no Modelfile answers to", () => {
         "gpt-6-sol",
       ),
     ])
-    expect(
-      resolveModelMapping({
-        requestedModel: "claude-opus-5.5",
-        rules: [],
-        models: catalog,
-        endpoint: null,
-        modelfiles: set,
-      }),
-    ).toMatchObject({ status: "unmatched" })
+    expect(resolve("claude-opus-5.5", set)).toMatchObject({
+      status: "unmatched",
+    })
   })
 })
 
-describe("a Modelfile whose FROM can't be used", () => {
-  const catalog = [...models, makeModel("claude-opus-5.5")]
-
-  it("names the Modelfile in a 400 without its folder", () => {
-    quietWarn()
-    const entry = {
-      ...modelfile("ghost", "no-such-model"),
-      file: "/home/someone/.local/share/maximal/models/ghost.Modelfile",
-    }
-    const result = resolveModelMapping({
-      requestedModel: "ghost",
-      rules: [],
-      models: catalog,
-      endpoint: null,
-      modelfiles: registry(entry),
+describe("a Modelfile whose context window can't be found", () => {
+  it("answers 400 naming every id with an unknown window", () => {
+    const entry = { ...modelfile("big", "mystery"), contextWindow: 1_000_000 }
+    const result = resolve("big", registry(entry), {
+      models: [makeModel("mystery"), makeModel("mystery-1m")],
     })
-    if (result.status !== "invalid-target") {
-      throw new Error(`expected invalid target, got ${result.status}`)
-    }
-
-    expect(modelMappingErrorBody(result)).toEqual({
-      error: {
-        message:
-          'Modelfile "ghost" (ghost.Modelfile) targets unavailable model "no-such-model".',
-        type: "invalid_request_error",
-      },
+    expect(result).toMatchObject({
+      status: "invalid-target",
+      reason: "context-unknown",
     })
-  })
-
-  it("doesn't log about a FROM, whatever the route", () => {
-    const warn = quietWarn()
-    resolveModelMapping({
-      requestedModel: "chatty",
-      rules: [],
-      models: [
-        ...catalog,
-        makeModel("chat-only", { endpoints: ["/chat/completions"] }),
-      ],
-      endpoint: "/responses",
-      modelfiles: registry(modelfile("chatty", "chat-only")),
-    })
-    expect(warn).not.toHaveBeenCalled()
-  })
-
-  it("doesn't warn before the catalog has loaded", () => {
-    const warn = quietWarn()
-    expect(
-      resolveModelMapping({
-        requestedModel: "early",
-        rules: [],
-        models: [],
-        endpoint: null,
-        modelfiles: registry(modelfile("early", "claude-opus-5.5")),
-      }),
-    ).toMatchObject({ status: "invalid-target", reason: "missing" })
-    expect(warn).not.toHaveBeenCalled()
-  })
-
-  it("resolves a FROM in the dash-date form the Anthropic list shows", () => {
-    const entry = modelfile("opus-dated", "claude-opus-5-5-20260301")
-    expect(
-      resolveModelMapping({
-        requestedModel: "opus-dated",
-        rules: [],
-        models: catalog,
-        endpoint: null,
-        modelfiles: registry(entry),
-      }),
-    ).toEqual({
-      status: "resolved",
-      requestedModel: "opus-dated",
-      resolvedModel: "claude-opus-5.5",
-      model: catalog[2],
-      modelfile: entry,
-    })
+    expect(errorMessage(result)).toBe(
+      'Modelfile "big" (big.Modelfile) asks for a 1,000,000-token context window, but neither Copilot nor the model\'s provider says how large the context window of "mystery" or "mystery-1m" is.',
+    )
   })
 })
 
 describe("resolveAnthropicModelAlias with Modelfiles", () => {
-  const catalog = [
+  const tiers = [
     makeModel("claude-haiku-5.5"),
     makeModel("claude-haiku-4.5"),
     makeModel("claude-opus-5.5"),
   ]
 
+  function resolveAlias(
+    requestedModel: string,
+    haikuModel: string,
+    modelfiles: ModelfileLookup,
+  ) {
+    return resolveAnthropicModelAlias({
+      requestedModel,
+      rules: [],
+      config: { haikuModel },
+      models: tiers,
+      modelfiles,
+    })
+  }
+
   it("resolves a Modelfile before tier resolution", () => {
     const entry = modelfile("haiku-fast", "claude-haiku-5.5")
-    const result = resolveAnthropicModelAlias({
-      requestedModel: "haiku-fast",
-      rules: [],
-      config: { haikuModel: "claude-haiku-4.5" },
-      models: catalog,
-      modelfiles: registry(entry),
-    })
-    expect(result).toMatchObject({
+    expect(
+      resolveAlias("haiku-fast", "claude-haiku-4.5", registry(entry)),
+    ).toMatchObject({
       status: "resolved",
       resolvedModel: "claude-haiku-5.5",
       modelfile: entry,
@@ -656,16 +648,9 @@ describe("resolveAnthropicModelAlias with Modelfiles", () => {
   })
 
   it("returns an invalid Modelfile target without falling back to a tier", () => {
-    quietWarn()
     const entry = modelfile("haiku-gone", "claude-haiku-9")
     expect(
-      resolveAnthropicModelAlias({
-        requestedModel: "haiku-gone",
-        rules: [],
-        config: { haikuModel: "claude-haiku-4.5" },
-        models: catalog,
-        modelfiles: registry(entry),
-      }),
+      resolveAlias("haiku-gone", "claude-haiku-4.5", registry(entry)),
     ).toMatchObject({
       status: "invalid-target",
       reason: "missing",
@@ -674,37 +659,59 @@ describe("resolveAnthropicModelAlias with Modelfiles", () => {
   })
 
   it("still tier-resolves a normal Haiku id when Modelfiles exist", () => {
-    const result = resolveAnthropicModelAlias({
-      requestedModel: "claude-haiku-4-5-20251001",
-      rules: [],
-      config: { haikuModel: "claude-haiku-5.5" },
-      models: catalog,
-      modelfiles: registry(modelfile("haiku-fast", "claude-haiku-5.5")),
-    })
+    const result = resolveAlias(
+      "claude-haiku-4-5-20251001",
+      "claude-haiku-5.5",
+      registry(modelfile("haiku-fast", "claude-haiku-5.5")),
+    )
     expect(result).toMatchObject({
       status: "resolved",
       resolvedModel: "claude-haiku-5.5",
     })
     expect(result).not.toHaveProperty("modelfile")
   })
+
+  it("a blocked ALIAS on the tier target names the target", () => {
+    const set = modelfileSet([
+      okFile(modelfile("a", "claude-haiku-4.5", ["claude-haiku-4.5"])),
+      okFile(modelfile("b", "claude-haiku-5.5", ["claude-haiku-4.5"])),
+    ])
+    const result = resolveAlias(
+      "claude-haiku-4-5-20251001",
+      "claude-haiku-4.5",
+      set,
+    )
+    expect(result).toMatchObject({
+      status: "invalid-target",
+      reason: "modelfile-blocked",
+      requestedModel: "claude-haiku-4-5-20251001",
+    })
+    expect(errorMessage(result)).toBe(
+      'Modelfile name "claude-haiku-4.5" is claimed by a.Modelfile and b.Modelfile, so none of them is used. Rename or remove all but one.',
+    )
+  })
+
+  it("applies an ALIAS on a Haiku tier target to tier-mapped requests", () => {
+    const fast = modelfile("haiku-fast", "claude-haiku-4.5", [
+      "claude-haiku-4.5",
+    ])
+    expect(
+      resolveAlias(
+        "claude-haiku-4-5-20251001",
+        "claude-haiku-4.5",
+        modelfileSet([okFile(fast)]),
+      ),
+    ).toMatchObject({
+      status: "resolved",
+      requestedModel: "claude-haiku-4-5-20251001",
+      modelfile: fast,
+    })
+  })
 })
 
 describe("ALIAS in resolution", () => {
-  const catalog = [...models, makeModel("claude-opus-5.5")]
-  const opus = {
-    ...modelfile("opus", "claude-opus-5.5"),
-    aliases: ["claude-opus-5.5", "big"],
-  }
-
-  function resolve(requestedModel: string, set: ModelfileSet) {
-    return resolveModelMapping({
-      requestedModel,
-      rules: [],
-      models: catalog,
-      endpoint: null,
-      modelfiles: set,
-    })
-  }
+  const opus = modelfile("opus", "claude-opus-5.5", ["claude-opus-5.5", "big"])
+  const other = modelfile("other", "gpt-5.6-luna", ["claude-opus-5.5"])
 
   it("an alias resolves to the file's FROM", () => {
     expect(resolve("big", modelfileSet([okFile(opus)]))).toMatchObject({
@@ -720,42 +727,36 @@ describe("ALIAS in resolution", () => {
     ).toMatchObject({ status: "resolved", modelfile: opus })
   })
 
+  it("a dash-date ALIAS stands in for the dotted id the routes look up", () => {
+    const dated = modelfile("opus", "claude-opus-5.5", [
+      "claude-opus-5-5-20260301",
+    ])
+    expect(
+      resolve("claude-opus-5.5", modelfileSet([okFile(dated)])),
+    ).toMatchObject({ status: "resolved", modelfile: dated })
+  })
+
   it("a clashing alias of a real id answers 400 rather than serving the real model", () => {
-    const other = {
-      ...modelfile("other", "gpt-5.6-luna"),
-      aliases: ["claude-opus-5.5"],
-    }
-    const result = resolve(
-      "claude-opus-5.5",
-      modelfileSet([okFile(opus), okFile(other)]),
-    )
-    if (result.status !== "invalid-target") throw new Error("expected 400")
-    expect(modelMappingErrorBody(result).error.message).toBe(
+    const set = modelfileSet([okFile(opus), okFile(other)])
+    expect(errorMessage(resolve("claude-opus-5.5", set))).toBe(
       'Modelfile name "claude-opus-5.5" is claimed by opus.Modelfile and other.Modelfile, so none of them is used. Rename or remove all but one.',
     )
   })
 
   it("another name of a clashing file says which name clashes", () => {
-    const other = {
-      ...modelfile("other", "gpt-5.6-luna"),
-      aliases: ["claude-opus-5.5"],
-    }
-    const result = resolve("big", modelfileSet([okFile(opus), okFile(other)]))
-    if (result.status !== "invalid-target") throw new Error("expected 400")
-    expect(modelMappingErrorBody(result).error.message).toBe(
+    const set = modelfileSet([okFile(opus), okFile(other)])
+    expect(errorMessage(resolve("big", set))).toBe(
       'Modelfile name "big" isn\'t used: "claude-opus-5.5" is claimed by opus.Modelfile and other.Modelfile, so none of them is used. Rename or remove all but one.',
     )
   })
 
   it("an alias of a file named like a real model answers 400 with the fix", () => {
     const named = {
-      ...modelfile("claude-opus-5.5", "claude-opus-5.5"),
-      aliases: ["deep"],
+      ...modelfile("claude-opus-5.5", "claude-opus-5.5", ["deep"]),
+      file: "/home/u/.local/share/maximal/models/claude-opus-5.5.Modelfile",
     }
     const set = modelfileSet([okFile(named)])
-    const result = resolve("deep", set)
-    if (result.status !== "invalid-target") throw new Error("expected 400")
-    expect(modelMappingErrorBody(result).error.message).toBe(
+    expect(errorMessage(resolve("deep", set))).toBe(
       'Modelfile "deep" (claude-opus-5.5.Modelfile) isn\'t used: its file name "claude-opus-5.5" is the id of a real model. Rename the file, and use ALIAS to stand in for "claude-opus-5.5".',
     )
     // The real id itself still goes to the real model.
@@ -763,36 +764,14 @@ describe("ALIAS in resolution", () => {
       status: "unmatched",
     })
   })
-})
-
-describe("review fixes for ALIAS", () => {
-  const catalog = [
-    ...models,
-    makeModel("claude-opus-5.5"),
-    makeModel("claude-haiku-4.5"),
-  ]
-  function resolve(requestedModel: string, set: ModelfileSet) {
-    return resolveModelMapping({
-      requestedModel,
-      rules: [],
-      models: catalog,
-      endpoint: null,
-      modelfiles: set,
-    })
-  }
 
   it("a broken file still claims its aliases, so a real id it claims answers 400", () => {
     const set = modelfileSet([
-      {
-        file: "/m/opus.Modelfile",
-        name: "opus",
-        result: {
-          ok: false,
-          line: 3,
-          message: "PARAMETER reasoning_efort isn't supported yet",
-          aliases: ["claude-opus-5.5"],
-        },
-      },
+      brokenFile("opus", {
+        line: 3,
+        message: "PARAMETER reasoning_efort isn't supported yet",
+        aliases: ["claude-opus-5.5"],
+      }),
     ])
     expect(resolve("claude-opus-5.5", set)).toMatchObject({
       status: "invalid-target",
@@ -801,55 +780,13 @@ describe("review fixes for ALIAS", () => {
   })
 
   it("a broken file clashes with a valid one over an alias", () => {
-    const valid = { ...modelfile("b", "claude-opus-5.5"), aliases: ["x"] }
     const set = modelfileSet([
-      {
-        file: "/m/a.Modelfile",
-        name: "a",
-        result: { ok: false, line: 2, message: "oops", aliases: ["x"] },
-      },
-      okFile(valid),
+      brokenFile("a", { line: 2, message: "oops", aliases: ["x"] }),
+      okFile(modelfile("b", "claude-opus-5.5", ["x"])),
     ])
     expect(resolve("x", set)).toMatchObject({
       status: "invalid-target",
       reason: "modelfile-blocked",
-    })
-  })
-
-  it("a dash-date ALIAS stands in for the dotted id the routes look up", () => {
-    const opus = {
-      ...modelfile("opus", "claude-opus-5.5"),
-      aliases: ["claude-opus-5-5-20260301"],
-    }
-    expect(
-      resolve("claude-opus-5.5", modelfileSet([okFile(opus)])),
-    ).toMatchObject({ status: "resolved", modelfile: opus })
-  })
-
-  it("a file named in dash-date form is named like a real model", () => {
-    const named = modelfile("claude-opus-5-5-20260301", "gpt-5.6-luna")
-    expect(
-      resolve("claude-opus-5.5", modelfileSet([okFile(named)])),
-    ).toMatchObject({ status: "unmatched" })
-  })
-
-  it("an ALIAS on a Haiku tier target applies to tier-mapped requests", () => {
-    const fast = {
-      ...modelfile("haiku-fast", "claude-haiku-4.5"),
-      aliases: ["claude-haiku-4.5"],
-    }
-    expect(
-      resolveAnthropicModelAlias({
-        requestedModel: "claude-haiku-4-5-20251001",
-        rules: [],
-        config: { haikuModel: "claude-haiku-4.5" },
-        models: catalog,
-        modelfiles: modelfileSet([okFile(fast)]),
-      }),
-    ).toMatchObject({
-      status: "resolved",
-      requestedModel: "claude-haiku-4-5-20251001",
-      modelfile: fast,
     })
   })
 })

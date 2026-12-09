@@ -22,6 +22,7 @@
 import type { Modelfile } from "~/lib/models/modelfiles"
 import type { Model } from "~/services/copilot/get-models"
 
+import { reverseId } from "~/lib/models/anthropic-id-rewrite"
 import {
   nearestSupportedEffort,
   RESPONSES_EFFORTS,
@@ -201,7 +202,8 @@ export function codexAliasEntries(
   const aliases: Array<CodexModelInfo> = []
   for (const [name, modelfile] of files) {
     const { from, reasoningEffort, contextWindow } = modelfile
-    const base = bySlug.get(from)
+    // A FROM may be in the dash-date form the Anthropic model list shows.
+    const base = bySlug.get(reverseId(from))
     if (!base) continue
     const entry = structuredClone(base)
     entry.slug = name

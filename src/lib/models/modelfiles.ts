@@ -170,6 +170,7 @@ export function modelfileSet(
 
 interface CacheEntry {
   mtimeMs: number
+  size: number
   result: ParseResult
 }
 
@@ -181,20 +182,36 @@ function listFiles(dir: string): Array<string> {
   }
 }
 
-/** Reads and parses `file`; null when it vanished or can't be read. The
- *  mtime and the text come from one open handle, so they describe the same
+/** Opened without waiting: a FIFO named `*.Modelfile` must not block the
+ *  proxy until something writes to it. (Windows has no O_NONBLOCK; `|`
+ *  treats its undefined as 0.) */
+const OPEN_FLAGS = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
+
+/** Reads and parses `file`; null when it vanished, isn't a regular file
+ *  (a folder or a FIFO), or can't be read (`unreadable` hears why). The
+ *  mtime, size and text come from one open handle, so they describe the same
  *  file even if it is replaced meanwhile. */
-function loadEntry(file: string, previous?: CacheEntry): CacheEntry | null {
+function loadEntry(
+  file: string,
+  previous: CacheEntry | undefined,
+  unreadable: (error: unknown) => void,
+): CacheEntry | null {
   let fd: number | undefined
   try {
-    fd = fs.openSync(file, "r")
-    const { mtimeMs } = fs.fstatSync(fd)
-    if (previous?.mtimeMs === mtimeMs) return previous
+    fd = fs.openSync(file, OPEN_FLAGS)
+    const stat = fs.fstatSync(fd)
+    if (!stat.isFile()) return null
+    const { mtimeMs, size } = stat
+    if (previous?.mtimeMs === mtimeMs && previous.size === size) {
+      return previous
+    }
     return {
       mtimeMs,
+      size,
       result: parseModelfile(file, fs.readFileSync(fd, "utf8")),
     }
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable(error)
     return null
   } finally {
     if (fd !== undefined) fs.closeSync(fd)
@@ -222,9 +239,12 @@ export function createModelfileRegistry(options: {
   minRescanMs?: number
   now?: () => number
 }): ModelfileRegistry {
-  const { dir, watch = false, now = Date.now } = options
+  // A monotonic clock: a wall clock set back would stop rescans.
+  const { dir, watch = false, now = () => performance.now() } = options
   const minRescanMs = watch ? Infinity : (options.minRescanMs ?? 1000)
   const cache = new Map<string, CacheEntry>()
+  /** Files already logged as unreadable, so each is logged once. */
+  const unreadable = new Set<string>()
   const listeners = new Set<() => void>()
   let loaded: ModelfileSet = modelfileSet([])
   let lastScan: number | undefined
@@ -238,8 +258,13 @@ export function createModelfileRegistry(options: {
       if (name === null) continue
       const file = path.join(dir, entry)
       const previous = cache.get(file)
-      const next = loadEntry(file, previous)
+      const next = loadEntry(file, previous, (error) => {
+        if (unreadable.has(file)) return
+        unreadable.add(file)
+        consola.warn(`Couldn't read the Modelfile ${file}:`, error)
+      })
       if (next === null) continue
+      unreadable.delete(file)
       if (next !== previous) changed = true
       seen.set(file, next)
       files.push({ file, name, result: next.result })

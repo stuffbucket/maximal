@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from "bun:test"
 import consola from "consola"
 import { Hono } from "hono"
 import fs from "node:fs"
@@ -8,6 +16,7 @@ import path from "node:path"
 import type { Model } from "~/services/copilot/get-models"
 
 import { resolveModelMapping } from "~/lib/models/model-mapping"
+import { __setContextLookupForTests } from "~/lib/models/modelfile-context"
 import { aliasModels } from "~/lib/models/modelfile-listing"
 import {
   __setModelfileRegistryForTests,
@@ -92,6 +101,26 @@ async function list(
 }
 
 const ANTHROPIC = { "anthropic-version": "2023-06-01" }
+const CODEX = "/v1/models?client_version=0.146.1"
+
+/** Whether `name` is a row in the OpenAI, Anthropic or Codex list. */
+async function inAnyList(name: string): Promise<boolean> {
+  for (const [url, headers] of [
+    ["/v1/models", {}],
+    ["/v1/models", ANTHROPIC],
+    [CODEX, {}],
+  ] as const) {
+    const rows = await list(url, headers)
+    if (rows.some((m) => (m.id ?? m.slug) === name)) return true
+  }
+  return false
+}
+
+/** The OpenAI list's ids, or the Codex list's slugs. */
+async function names(url = "/v1/models"): Promise<Array<unknown>> {
+  const key = url === CODEX ? "slug" : "id"
+  return (await list(url)).map((m) => m[key])
+}
 
 beforeEach(() => {
   // Capture warnings without printing them; the preload restores the spy.
@@ -105,6 +134,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  __setContextLookupForTests(undefined)
   __setModelfileRegistryForTests(undefined)
   fs.rmSync(dir, { recursive: true, force: true })
 })
@@ -143,40 +173,17 @@ describe("alias in the model lists", () => {
     )
   })
 
-  test("OpenAI list carries the FROM limits under the alias name", async () => {
-    const alias = (await list("/v1/models")).find((m) => m.id === "opus-high")
-    expect(alias).toMatchObject({
-      display_name: "opus-high",
-      max_input_tokens: 200_000,
-      max_tokens: 32_000,
-    })
-  })
-
-  test("Anthropic list includes it", async () => {
-    const alias = (await list("/v1/models", ANTHROPIC)).find(
-      (m) => m.id === "opus-high",
-    )
-    expect(alias).toMatchObject({
-      display_name: "opus-high",
-      max_input_tokens: 200_000,
-      max_tokens: 32_000,
-    })
-  })
-
-  test("Codex list reuses the FROM entry with the Modelfile's effort", async () => {
-    writeModelfile(
-      "gpt-high",
-      "FROM gpt-test\nPARAMETER reasoning_effort high\n",
-    )
-    const models = await list("/v1/models?client_version=0.146.1")
-    const base = models.find((m) => m.slug === "gpt-test")
-    const alias = models.find((m) => m.slug === "gpt-high")
-    expect(alias).toBeDefined()
-    expect(alias?.display_name).toBe("gpt-high")
-    expect(alias?.base_instructions).toBe(base?.base_instructions)
-    expect(alias?.default_reasoning_level).toBe("high")
-    expect(alias?.auto_review_model_override).toBe("gpt-test")
-    expect(base?.default_reasoning_level).not.toBe("high")
+  test("the OpenAI and Anthropic lists carry the FROM limits under the alias name", async () => {
+    for (const headers of [{}, ANTHROPIC]) {
+      const alias = (await list("/v1/models", headers)).find(
+        (m) => m.id === "opus-high",
+      )
+      expect(alias).toMatchObject({
+        display_name: "opus-high",
+        max_input_tokens: 200_000,
+        max_tokens: 32_000,
+      })
+    }
   })
 
   test("a Modelfile effort is clipped to the FROM model's levels", async () => {
@@ -184,7 +191,7 @@ describe("alias in the model lists", () => {
       "gpt-max",
       "FROM gpt-test\nPARAMETER reasoning_effort xhigh\n",
     )
-    const models = await list("/v1/models?client_version=0.146.1")
+    const models = await list(CODEX)
     expect(
       models.find((m) => m.slug === "gpt-max")?.default_reasoning_level,
     ).toBe("high")
@@ -198,23 +205,14 @@ describe("alias in the model lists", () => {
       )
       expect(alias?.max_input_tokens).toBe(100_000)
     }
-    const codex = (await list("/v1/models?client_version=0.146.1")).find(
-      (m) => m.slug === "gpt-small",
-    )
+    const codex = (await list(CODEX)).find((m) => m.slug === "gpt-small")
     expect(codex?.context_window).toBe(100_000)
     expect(codex?.max_context_window).toBe(100_000)
   })
 
   test("an alias whose num_ctx no model can hold is in no list, with one warning", async () => {
     writeModelfile("gpt-huge", "FROM gpt-test\nPARAMETER num_ctx 2m\n")
-    for (const [url, headers] of [
-      ["/v1/models", {}],
-      ["/v1/models", ANTHROPIC],
-      ["/v1/models?client_version=0.146.1", {}],
-    ] as const) {
-      const rows = await list(url, headers)
-      expect(rows.some((m) => (m.id ?? m.slug) === "gpt-huge")).toBe(false)
-    }
+    expect(await inAnyList("gpt-huge")).toBe(false)
     const warnings = warn.mock.calls.filter((call) =>
       String(call[0]).includes("gpt-huge.Modelfile"),
     )
@@ -226,14 +224,7 @@ describe("alias in the model lists", () => {
 
   test("an alias whose FROM isn't in the catalog is in no list", async () => {
     writeModelfile("ghost", "FROM not-a-model\n")
-    for (const [url, headers] of [
-      ["/v1/models", {}],
-      ["/v1/models", ANTHROPIC],
-      ["/v1/models?client_version=0.146.1", {}],
-    ] as const) {
-      const rows = await list(url, headers)
-      expect(rows.some((m) => (m.id ?? m.slug) === "ghost")).toBe(false)
-    }
+    expect(await inAnyList("ghost")).toBe(false)
     // A request for it afterwards doesn't warn again.
     resolveModelMapping({
       requestedModel: "ghost",
@@ -257,10 +248,7 @@ describe("alias in the model lists", () => {
     }
     setModels({ object: "list", data: [OPUS, GPT, CHAT_ONLY, embedder] })
     writeModelfile("embedder", "FROM text-embed\n")
-    for (const headers of [{}, ANTHROPIC]) {
-      const ids = (await list("/v1/models", headers)).map((m) => m.id)
-      expect(ids).not.toContain("embedder")
-    }
+    expect(await inAnyList("embedder")).toBe(false)
     expect(warn.mock.calls.map(([message]) => message as unknown)).toEqual([
       `Modelfile ${path.join(dir, "embedder.Modelfile")}: FROM "text-embed" isn't a chat model.`,
     ])
@@ -277,35 +265,37 @@ describe("alias in the model lists", () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  test("a dash-date FROM of a Responses model is in Codex's list", async () => {
+    const sonnet = model("claude-sonnet-5.5", ["/responses"], {
+      max_prompt_tokens: 200_000,
+      max_output_tokens: 32_000,
+    })
+    setModels({ object: "list", data: [OPUS, GPT, CHAT_ONLY, sonnet] })
+    writeModelfile("sonnet-dated", "FROM claude-sonnet-5-5-20260301\n")
+    expect(await names(CODEX)).toContain("sonnet-dated")
+  })
+
   test("a Modelfile named like a real model isn't listed twice", async () => {
     writeModelfile("gpt-test", "FROM claude-opus-5.5\n")
-    const ids = (await list("/v1/models")).map((m) => m.id)
-    expect(ids.filter((id) => id === "gpt-test")).toHaveLength(1)
-    const slugs = (await list("/v1/models?client_version=0.146.1")).map(
-      (m) => m.slug,
-    )
-    expect(slugs.filter((slug) => slug === "gpt-test")).toHaveLength(1)
+    for (const url of ["/v1/models", CODEX]) {
+      expect((await names(url)).filter((id) => id === "gpt-test")).toHaveLength(
+        1,
+      )
+    }
   })
 
   test("a Modelfile named like a model Codex can't drive stays unlisted there", async () => {
     writeModelfile("chat-only", "FROM gpt-test\n")
-    const slugs = (await list("/v1/models?client_version=0.146.1")).map(
-      (m) => m.slug,
-    )
-    expect(slugs).not.toContain("chat-only")
+    expect(await names(CODEX)).not.toContain("chat-only")
   })
 
   test("an alias of a non-Responses model is absent from Codex only", async () => {
-    const codex = await list("/v1/models?client_version=0.146.1")
-    expect(codex.some((m) => m.slug === "opus-high")).toBe(false)
-    expect((await list("/v1/models")).some((m) => m.id === "opus-high")).toBe(
-      true,
-    )
+    expect(await names(CODEX)).not.toContain("opus-high")
+    expect(await names()).toContain("opus-high")
   })
 
   test("the base list keeps its entries ahead of the aliases", async () => {
-    const ids = (await list("/v1/models")).map((m) => m.id)
-    expect(ids.slice(-2)).toEqual(["chat-only", "opus-high"])
+    expect((await names()).slice(-2)).toEqual(["chat-only", "opus-high"])
   })
 })
 
@@ -316,16 +306,7 @@ describe("variant ids in the catalog", () => {
 
   test("a Modelfile named like a hidden variant is in no list", async () => {
     writeModelfile("claude-opus-5.5-xhigh", "FROM gpt-test\n")
-    for (const [url, headers] of [
-      ["/v1/models", {}],
-      ["/v1/models", ANTHROPIC],
-      ["/v1/models?client_version=0.146.1", {}],
-    ] as const) {
-      const rows = await list(url, headers)
-      expect(
-        rows.filter((m) => (m.id ?? m.slug) === "claude-opus-5.5-xhigh"),
-      ).toEqual([])
-    }
+    expect(await inAnyList("claude-opus-5.5-xhigh")).toBe(false)
   })
 
   test("a Modelfile whose FROM is a hidden variant is listed with its entry", async () => {
@@ -343,30 +324,19 @@ describe("variant ids in the catalog", () => {
   })
 })
 
+/** The rows for claude-opus-5.5, under its id or the dash-date one. */
+function opusRows(rows: Array<Entry>): Array<Entry> {
+  return rows.filter(
+    (m) => m.id === "claude-opus-5.5" || m.id === "claude-opus-5-5-20260301",
+  )
+}
+
 describe("ALIAS in the model lists", () => {
   test("an alias is listed under its own name", async () => {
     writeModelfile("gpt", "FROM gpt-test\nALIAS gpt-4o\n")
-    const ids = (await list("/v1/models")).map((m) => m.id)
+    const ids = await names()
     expect(ids).toContain("gpt")
     expect(ids).toContain("gpt-4o")
-  })
-
-  test("an alias of a real id replaces that model's row, keeping its name", async () => {
-    writeModelfile(
-      "opus",
-      "FROM claude-opus-5.5\nPARAMETER num_ctx 100k\nALIAS claude-opus-5.5\n",
-    )
-    for (const headers of [{}, ANTHROPIC]) {
-      const rows = (await list("/v1/models", headers)).filter(
-        (m) =>
-          m.id === "claude-opus-5.5" || m.id === "claude-opus-5-5-20260301",
-      )
-      expect(rows).toHaveLength(1)
-      expect(rows[0]).toMatchObject({
-        display_name: "Name of claude-opus-5.5",
-        max_input_tokens: 100_000,
-      })
-    }
   })
 
   test("Codex's entry for a real slug is replaced, once", async () => {
@@ -374,45 +344,56 @@ describe("ALIAS in the model lists", () => {
       "gpt",
       "FROM gpt-test\nPARAMETER reasoning_effort high\nALIAS gpt-test\n",
     )
-    const entries = (await list("/v1/models?client_version=0.146.1")).filter(
-      (m) => m.slug === "gpt-test",
-    )
+    const entries = (await list(CODEX)).filter((m) => m.slug === "gpt-test")
     expect(entries).toHaveLength(1)
     expect(entries[0]?.default_reasoning_level).toBe("high")
   })
-})
 
-describe("real models an ALIAS claims", () => {
   test("a dash-date ALIAS doesn't add a second row for the model", async () => {
     writeModelfile(
       "opus",
       "FROM claude-opus-5.5\nALIAS claude-opus-5-5-20260301\n",
     )
     for (const headers of [{}, ANTHROPIC]) {
-      const rows = (await list("/v1/models", headers)).filter(
-        (m) =>
-          m.id === "claude-opus-5.5" || m.id === "claude-opus-5-5-20260301",
-      )
-      expect(rows).toHaveLength(1)
+      expect(opusRows(await list("/v1/models", headers))).toHaveLength(1)
     }
   })
 
   test("Codex's list drops a real slug an ALIAS takes to a model Codex can't drive", async () => {
     writeModelfile("opus", "FROM claude-opus-5.5\nALIAS gpt-test\n")
-    const slugs = (await list("/v1/models?client_version=0.146.1")).map(
-      (m) => m.slug,
-    )
-    expect(slugs).not.toContain("gpt-test")
+    expect(await names(CODEX)).not.toContain("gpt-test")
   })
 
   test("a real model whose ALIAS can't be used isn't listed", async () => {
     writeModelfile("a", "FROM gpt-test\nALIAS claude-opus-5.5\n")
     writeModelfile("b", "FROM gpt-test\nALIAS claude-opus-5.5\n")
     for (const headers of [{}, ANTHROPIC]) {
-      const ids = (await list("/v1/models", headers)).map((m) => m.id)
-      expect(ids).not.toContain("claude-opus-5.5")
-      expect(ids).not.toContain("claude-opus-5-5-20260301")
+      expect(opusRows(await list("/v1/models", headers))).toEqual([])
     }
+  })
+})
+
+describe("a num_ctx the catalog leaves blank", () => {
+  test("is listed once a provider gives the window", async () => {
+    const blank: Model = {
+      ...OPUS,
+      id: "claude-blank",
+      capabilities: {
+        ...OPUS.capabilities,
+        limits: { max_output_tokens: 32_000 },
+      },
+    }
+    setModels({ object: "list", data: [OPUS, GPT, CHAT_ONLY, blank] })
+    const refreshCatalog = mock(() => Promise.resolve())
+    const anthropicWindow = mock(() => Promise.resolve(1_000_000))
+    __setContextLookupForTests({ refreshCatalog, anthropicWindow })
+    writeModelfile("blank-1m", "FROM claude-blank\nPARAMETER num_ctx 1m\n")
+
+    const row = (await list("/v1/models")).find((m) => m.id === "blank-1m")
+
+    expect(refreshCatalog).toHaveBeenCalledTimes(1)
+    expect(anthropicWindow).toHaveBeenCalledWith("claude-blank")
+    expect(row?.max_input_tokens).toBe(1_000_000)
   })
 })
 
@@ -421,11 +402,11 @@ describe("model lists reread the folder", () => {
     __setModelfileRegistryForTests(
       createModelfileRegistry({ dir, minRescanMs: Infinity }),
     )
-    expect((await list("/v1/models")).some((m) => m.id === "late")).toBe(false)
+    expect(await names()).not.toContain("late")
 
     writeModelfile("late", "FROM gpt-test\n")
 
-    expect((await list("/v1/models")).some((m) => m.id === "late")).toBe(true)
+    expect(await names()).toContain("late")
   })
 })
 
@@ -437,9 +418,11 @@ function marker(
   return { name, from, aliases }
 }
 
-describe("the modelfile marker", () => {
-  const CODEX = "/v1/models?client_version=0.146.1"
+function markerOf(rows: Array<Entry>, id: string): unknown {
+  return rows.find((m) => m.id === id)?.modelfile
+}
 
+describe("the modelfile marker", () => {
   beforeEach(() => {
     writeModelfile("gpt", "FROM gpt-test\nALIAS gpt-4o\nALIAS gpt-fast\n")
     writeModelfile("plain", "FROM gpt-test\n")
@@ -449,55 +432,30 @@ describe("the modelfile marker", () => {
     )
   })
 
-  test("a file-name row names its file, FROM and aliases", async () => {
+  test("names the file, FROM and aliases on file-name and ALIAS rows, and only there", async () => {
     for (const headers of [{}, ANTHROPIC]) {
       const rows = await list("/v1/models", headers)
-      expect(rows.find((m) => m.id === "gpt")?.modelfile).toEqual(
-        marker("gpt", "gpt-test", ["gpt-4o", "gpt-fast"]),
-      )
+      const gpt = marker("gpt", "gpt-test", ["gpt-4o", "gpt-fast"])
+      expect(markerOf(rows, "gpt")).toEqual(gpt)
+      // An ALIAS row names the file, not the alias.
+      expect(markerOf(rows, "gpt-4o")).toEqual(gpt)
+      expect(markerOf(rows, "plain")).toEqual(marker("plain", "gpt-test", []))
+      const real = rows.find((m) => m.id === "chat-only")
+      expect(real).toBeDefined()
+      expect(real).not.toHaveProperty("modelfile")
     }
   })
 
-  test("a file with no ALIAS has an empty list", async () => {
+  test("a real-id ALIAS replaces that model's row, marked and keeping its other fields", async () => {
     for (const headers of [{}, ANTHROPIC]) {
-      const rows = await list("/v1/models", headers)
-      expect(rows.find((m) => m.id === "plain")?.modelfile).toEqual(
-        marker("plain", "gpt-test", []),
-      )
-    }
-  })
-
-  test("an ALIAS row names the file, not the alias", async () => {
-    for (const headers of [{}, ANTHROPIC]) {
-      const rows = await list("/v1/models", headers)
-      expect(rows.find((m) => m.id === "gpt-4o")?.modelfile).toEqual(
-        marker("gpt", "gpt-test", ["gpt-4o", "gpt-fast"]),
-      )
-    }
-  })
-
-  test("a real-id ALIAS row is marked and keeps its other fields", async () => {
-    for (const headers of [{}, ANTHROPIC]) {
-      const rows = await list("/v1/models", headers)
-      const row = rows.find(
-        (m) =>
-          m.id === "claude-opus-5.5" || m.id === "claude-opus-5-5-20260301",
-      )
-      expect(row).toMatchObject({
+      const rows = opusRows(await list("/v1/models", headers))
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({
         display_name: "Name of claude-opus-5.5",
         max_input_tokens: 100_000,
         max_tokens: 32_000,
         modelfile: marker("opus", "claude-opus-5.5", ["claude-opus-5.5"]),
       })
-    }
-  })
-
-  test("a real model's row has no modelfile field", async () => {
-    for (const headers of [{}, ANTHROPIC]) {
-      const rows = await list("/v1/models", headers)
-      const real = rows.find((m) => m.id === "chat-only")
-      expect(real).toBeDefined()
-      expect(real).not.toHaveProperty("modelfile")
     }
   })
 

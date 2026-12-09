@@ -157,7 +157,8 @@ export function modelMappingErrorBody(
 ): ModelMappingErrorBody {
   let message: string
   if (result.blocked) {
-    message = blockedErrorMessage(result.requestedModel, result.blocked)
+    // The blocked name: the requested one, or the tier target it maps to.
+    message = blockedErrorMessage(result.resolvedModel, result.blocked)
   } else if (result.modelfile) {
     message = modelfileErrorMessage(result, result.modelfile)
   } else {
@@ -187,11 +188,17 @@ export type ModelfileLookup = ReadonlyMap<string, Modelfile> & {
   readonly blocked?: ReadonlyMap<string, BlockedModelfileName>
 }
 
+/** Whether `id` is, or may be, a real model: any id may be while the
+ *  catalog is empty (not loaded yet, or its fetch failed). */
+function mayBeRealModel(id: string, models: ReadonlyArray<Model>): boolean {
+  return models.length === 0 || models.some((candidate) => candidate.id === id)
+}
+
 /**
  * The Modelfile that answers `requestedModel`, if any. An `ALIAS` answers
  * even for a real model id; a file's own name never replaces a real model:
- * when the live catalog has that id, the file is ignored (its status says
- * so).
+ * when the live catalog has that id, or is empty so it may, the file is
+ * ignored (its status says so).
  */
 function activeModelfile(
   requestedModel: string,
@@ -203,8 +210,7 @@ function activeModelfile(
   // Names are looked up in Copilot's form; a dash-date file name is its
   // dotted id.
   if (reverseId(modelfile.name) !== requestedModel) return modelfile
-  return models.some((candidate) => candidate.id === requestedModel) ? undefined
-    : modelfile
+  return mayBeRealModel(requestedModel, models) ? undefined : modelfile
 }
 
 function blockedResult(
@@ -234,7 +240,7 @@ function blockedModelfile(
 ): ModelMappingResult | undefined {
   const isReal = (id: string) => models.some((candidate) => candidate.id === id)
   const blocked = modelfiles?.blocked?.get(requestedModel)
-  if (blocked && (blocked.byAlias || !isReal(requestedModel))) {
+  if (blocked && (blocked.byAlias || !mayBeRealModel(requestedModel, models))) {
     return blockedResult(requestedModel, blocked)
   }
   const found = modelfiles?.get(requestedModel)

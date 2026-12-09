@@ -4,6 +4,14 @@ import consola from "consola"
 import type { Model } from "~/services/copilot/get-models"
 
 import {
+  __resetRefusedSettingsForTests,
+  recordRefusedSettings,
+} from "~/lib/models/modelfile-apply"
+import {
+  __setContextLookupForTests,
+  lookUpContextWindows,
+} from "~/lib/models/modelfile-context"
+import {
   __resetModelfileStatusesForTests,
   currentModelfileStatuses,
   modelfileStatuses,
@@ -79,6 +87,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  __resetRefusedSettingsForTests()
+  __setContextLookupForTests(undefined)
   __resetModelfileStatusesForTests()
   __setModelfileRegistryForTests(undefined)
   state.models = originalModels
@@ -225,6 +235,56 @@ describe("reportModelfileStatuses", () => {
     expect(info).not.toHaveBeenCalled()
   })
 
+  test("warns about settings off unless on_unsupported is drop", () => {
+    const active = {
+      file: "/m/a.Modelfile",
+      name: "a",
+      state: "active" as const,
+      warnings: [
+        "top_k is off (this route has no such field for the model) on /responses",
+      ],
+    }
+    reportModelfileStatuses([{ ...active, policy: "drop" }])
+    expect(warn).not.toHaveBeenCalled()
+    reportModelfileStatuses([
+      { ...active, file: "/m/b.Modelfile", policy: "warn" },
+    ])
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0]?.[0]).toBe(
+      "Modelfile /m/b.Modelfile has settings off: top_k is off (this route has no such field for the model) on /responses.",
+    )
+  })
+
+  test("a change of warnings on an active file isn't called usable again", () => {
+    const active = {
+      file: "/m/a.Modelfile",
+      name: "a",
+      state: "active" as const,
+      policy: "warn" as const,
+    }
+    reportModelfileStatuses([{ ...active, warnings: ["one"] }])
+    reportModelfileStatuses([{ ...active, warnings: ["two"] }])
+    expect(info).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  test("a deleted file that comes back broken is warned about again", () => {
+    const broken = modelfileStatuses(
+      modelfileSet([
+        {
+          file: "/m/x.Modelfile",
+          name: "x",
+          result: { ok: false, line: 1, message: "oops" },
+        },
+      ]),
+      CATALOG,
+    )
+    reportModelfileStatuses(broken)
+    reportModelfileStatuses([])
+    reportModelfileStatuses(broken)
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
   test("warns again when the reason changes", () => {
     reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
     reportModelfileStatuses(
@@ -250,3 +310,42 @@ describe("currentModelfileStatuses", () => {
 })
 
 const ghostSet = modelfileSet([ok("ghost", "claude-opus-5.5")])
+
+describe("currentModelfileStatuses re-checks", () => {
+  test("when a provider teaches a context window", async () => {
+    const blank = model("claude-blank")
+    blank.capabilities.limits = {}
+    const set = modelfileSet([
+      ok("big", "claude-blank", { contextWindow: 1_000_000 }),
+    ])
+    __setModelfileRegistryForTests({ current: () => set })
+    setModels({ object: "list", data: [blank] })
+    expect(currentModelfileStatuses()[0]?.state).toBe("unavailable")
+
+    __setContextLookupForTests({
+      refreshCatalog: () => Promise.resolve(),
+      anthropicWindow: () => Promise.resolve(1_000_000),
+    })
+    await lookUpContextWindows(() => ["claude-blank"])
+
+    expect(currentModelfileStatuses()[0]?.state).toBe("active")
+    expect(info).toHaveBeenCalledWith(
+      "Modelfile /m/big.Modelfile is usable again.",
+    )
+  })
+
+  test("when a refusal is learned", () => {
+    const entry = ok("hot", "claude-opus-5.5")
+    if (entry.result.ok) entry.result.modelfile.options = { temperature: 1 }
+    const set = modelfileSet([entry])
+    __setModelfileRegistryForTests({ current: () => set })
+    setModels({ object: "list", data: CATALOG })
+    expect(currentModelfileStatuses()[0]?.warnings).toBeUndefined()
+
+    recordRefusedSettings("claude-opus-5.5", ["temperature"])
+
+    expect(currentModelfileStatuses()[0]?.warnings).toEqual([
+      "temperature is off (claude-opus-5.5 refused it) on /v1/messages",
+    ])
+  })
+})
