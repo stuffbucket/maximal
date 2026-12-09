@@ -12,6 +12,12 @@ import { traceIdMiddleware } from "./lib/http/trace"
 import { staleRefreshMiddleware } from "./lib/models/refresh-models"
 import { cacheModels } from "./lib/platform/utils"
 import { onPluginsStopping } from "./lib/plugins/runtime"
+import {
+  buildHealth,
+  HEALTH_CONTENT_TYPE,
+  healthHttpStatus,
+  readiness,
+} from "./lib/runtime-state/health"
 import { getModelsLoadedAtMs } from "./lib/runtime-state/state"
 import { buildStatus } from "./lib/runtime-state/status"
 import { trackInFlight } from "./lib/token-usage/in-flight"
@@ -79,6 +85,9 @@ server.use(
     allowUnauthenticatedPaths: [
       "/",
       "/status",
+      "/healthz",
+      "/readyz",
+      "/health",
       ...Object.keys(LEGACY_REDIRECTS),
       "/_debug/state",
       "/setup-status",
@@ -141,6 +150,26 @@ server.get("/", (c) => c.text("Server running"))
 // contract. Safe-for-unauth only (booleans/tiers/counts, no secrets);
 // see src/lib/runtime-state/status.ts. Cheap: in-memory state, no upstream calls.
 server.get("/status", (c) => c.json(buildStatus(SERVER_START_MS)))
+
+// Standard health endpoints for generic tooling, from the same snapshot as
+// /status (which keeps its own shape for the shim). See
+// src/lib/runtime-state/health.ts.
+server.get("/healthz", (c) => {
+  c.header("Cache-Control", "no-store")
+  return c.text("ok")
+})
+server.get("/readyz", (c) => {
+  c.header("Cache-Control", "no-store")
+  const ready = readiness(buildStatus(SERVER_START_MS))
+  return ready.ready ? c.text("ok") : c.text(`not ready: ${ready.reason}`, 503)
+})
+server.get("/health", (c) => {
+  const health = buildHealth(buildStatus(SERVER_START_MS))
+  return c.body(JSON.stringify(health), healthHttpStatus(health.status), {
+    "Content-Type": HEALTH_CONTENT_TYPE,
+    "Cache-Control": "no-store",
+  })
+})
 // The query string carries over (the dashboard reads `?endpoint=…`).
 for (const [from, to] of Object.entries(LEGACY_REDIRECTS)) {
   server.get(from, (c) => c.redirect(`${to}${new URL(c.req.url).search}`, 301))
