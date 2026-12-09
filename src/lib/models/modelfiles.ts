@@ -280,7 +280,15 @@ export function createModelfileRegistry(options: {
     const next = rescan()
     if (next !== loaded) {
       loaded = next
-      for (const listener of listeners) listener()
+      for (const listener of listeners) {
+        // One listener's failure must not fail the request that read the
+        // folder, escape the watch's timer, or keep the others from hearing.
+        try {
+          listener()
+        } catch (error) {
+          consola.warn("A Modelfile listener failed:", error)
+        }
+      }
     }
     return loaded
   }

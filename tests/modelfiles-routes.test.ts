@@ -1345,6 +1345,11 @@ async function ask(model: string, sessionId: string): Promise<Response> {
   })
 }
 
+/** A Responses request in Codex conversation `key`. */
+async function respond(model: string, key: string): Promise<Response> {
+  return await send("/v1/responses", model, { prompt_cache_key: key })
+}
+
 describe("rereading the folder at natural moments", () => {
   beforeEach(() => {
     // A registry that never rereads by itself, as when the folder can't be
@@ -1352,6 +1357,20 @@ describe("rereading the folder at natural moments", () => {
     __setModelfileRegistryForTests(
       createModelfileRegistry({ dir: modelfileDir, minRescanMs: Infinity }),
     )
+  })
+
+  test("a new prompt_cache_key on /v1/responses picks up a file added since", async () => {
+    expect((await respond("gpt-test", "first")).status).toBe(200)
+    writeModelfile("late", "FROM gpt-test\n")
+
+    // The same key hasn't reread: the name isn't resolved.
+    sent = []
+    await respond("late", "first")
+    expect(sent.map((request) => request.body.model)).not.toContain("gpt-test")
+    sent = []
+    const response = await respond("late", "second")
+    expect(response.status).toBe(200)
+    expect(onlySent().body.model).toBe("gpt-test")
   })
 
   test("a new client session picks up a file added since", async () => {

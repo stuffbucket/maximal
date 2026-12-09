@@ -1,7 +1,7 @@
 /**
  * The Modelfile folder as the Settings API and its events show it, and the
- * one way Maximal itself changes it (a PUT): write a file's text, or move
- * it in or out of `models/disabled/`. Maximal never deletes a file.
+ * one way Maximal itself changes it (a PUT): move a file in or out of
+ * `models/disabled/`. Maximal never writes or deletes a Modelfile.
  */
 
 import fs from "node:fs"
@@ -52,14 +52,35 @@ function filesIn(dir: string): Array<{ name: string; file: string }> {
   })
 }
 
-/** `*` and `?` glob over names; anything else is literal. */
+/** `*` and `?` glob over names; anything else is literal. A linear
+ *  wildcard match, not a regular expression, so no glob can make it
+ *  backtrack for seconds. */
 function globMatcher(glob: string): (name: string) => boolean {
-  const source = glob
-    .replaceAll(/[\\^$.+()[\]{}|]/g, String.raw`\$&`)
-    .replaceAll("*", ".*")
-    .replaceAll("?", ".")
-  const pattern = new RegExp(`^${source}$`)
-  return (name) => pattern.test(name)
+  return (name) => {
+    let g = 0
+    let n = 0
+    let star = -1
+    let mark = 0
+    while (n < name.length) {
+      if (g < glob.length && (glob[g] === "?" || glob[g] === name[n])) {
+        g += 1
+        n += 1
+      } else if (g < glob.length && glob[g] === "*") {
+        star = g
+        g += 1
+        mark = n
+      } else if (star === -1) {
+        return false
+      } else {
+        // Let the last `*` take one more character and try again.
+        g = star + 1
+        mark += 1
+        n = mark
+      }
+    }
+    while (glob[g] === "*") g += 1
+    return g === glob.length
+  }
 }
 
 /** The names a file's `ALIAS` lines claim, whether or not it parses. */
@@ -126,41 +147,78 @@ function entryFor(name: string): ModelfileEntry | undefined {
   return listModelfiles(name).files.find((entry) => entry.name === name)
 }
 
-/** Names are compared ignoring case: on a case-insensitive disk (macOS,
- *  Windows) `Foo.Modelfile` and `foo.Modelfile` are the same file. */
-function sameName(a: string, b: string): boolean {
-  return a.toLowerCase() === b.toLowerCase()
-}
-
+/** The file in `dir` whose name matches ignoring case: on a case-insensitive
+ *  disk (macOS, Windows) `Foo.Modelfile` and `foo.Modelfile` are one file. */
 function fileNamed(
   dir: string,
   name: string,
 ): { name: string; file: string } | undefined {
-  return filesIn(dir).find((f) => sameName(f.name, name))
+  const lower = name.toLowerCase()
+  return filesIn(dir).find((f) => f.name.toLowerCase() === lower)
 }
 
-interface Place {
-  name: string
-  file: string
-  disabled: boolean
+/** Errors that mean the file system can't make a hard link here. */
+const NO_HARD_LINKS = new Set([
+  "EPERM",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EXDEV",
+  "ENOSYS",
+  "EMLINK",
+])
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | undefined)?.code
 }
 
-/** Where `name`'s file is now (ignoring case): enabled, disabled, or nowhere. */
-function locate(name: string): Place | undefined {
-  const enabled = fileNamed(modelfilesFolder(), name)
-  if (enabled) return { ...enabled, disabled: false }
-  const disabled = fileNamed(disabledFolder(), name)
-  return disabled ? { ...disabled, disabled: true } : undefined
+/**
+ * Moves `from` to `to` without ever replacing a file at `to`: a hard link
+ * then an unlink, which fails with EEXIST when `to` exists, however late it
+ * appeared. (A crash between the two leaves both names, never a loss.)
+ * Where hard links can't be made, and for a symbolic link (a hard link would
+ * follow it), it checks then renames. "exists" when `to` was there.
+ */
+export function moveWithoutReplacing(
+  from: string,
+  to: string,
+): "moved" | "exists" {
+  if (!fs.lstatSync(from).isSymbolicLink()) {
+    try {
+      fs.linkSync(from, to)
+      fs.unlinkSync(from)
+      return "moved"
+    } catch (error) {
+      if (errorCode(error) === "EEXIST") return "exists"
+      if (!NO_HARD_LINKS.has(errorCode(error) ?? "")) throw error
+    }
+  }
+  if (fs.existsSync(to)) return "exists"
+  fs.renameSync(from, to)
+  return "moved"
 }
 
-type Refusal = Extract<ModelfileUpdateResult, { ok: false }>
+/** Makes `dir`; false when something that isn't a folder has its name. */
+function ensureFolder(dir: string): boolean {
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error
+  }
+  return fs.statSync(dir).isDirectory()
+}
 
-/** Why `name` can't be written or moved as asked, before anything changes. */
-function refusal(
+/**
+ * Moves `name`'s file out of `models/disabled/` (`enabled: true`) or into it
+ * (`false`); already there is a no-op. Never replaces another file: a move
+ * onto a file of the same name, ignoring case, in the other folder is
+ * refused (409), even one that appears while it moves. Then rereads the
+ * folder, so the returned entry and every route see the change at once.
+ * Files are written by hand; this only moves them.
+ */
+export function updateModelfile(
   name: string,
-  place: Place | undefined,
-  update: { text?: string; enabled?: boolean },
-): Refusal | undefined {
+  { enabled }: { enabled: boolean },
+): ModelfileUpdateResult {
   if (modelfileName(`${name}.Modelfile`) !== name) {
     return {
       ok: false,
@@ -168,82 +226,39 @@ function refusal(
       message: `"${name}" isn't a valid Modelfile name: a letter or digit, then letters, digits, _, . or -, up to 80 characters`,
     }
   }
-  if (place && place.name !== name) {
-    return {
-      ok: false,
-      status: 409,
-      message: `A Modelfile named "${place.name}" already exists, and names that differ only in case can't both exist. Use "${place.name}".`,
-    }
-  }
-  if (update.enabled === undefined) return undefined
-  if (!place && update.text === undefined) {
-    return { ok: false, status: 404, message: `No Modelfile named "${name}".` }
-  }
-  if (place && place.disabled === update.enabled) {
-    const dir = update.enabled ? modelfilesFolder() : disabledFolder()
+  const inEnabled = filesIn(modelfilesFolder()).find((f) => f.name === name)
+  const inDisabled = filesIn(disabledFolder()).find((f) => f.name === name)
+  const from = enabled ? inDisabled : inEnabled
+  if (from) {
+    const dir = enabled ? modelfilesFolder() : disabledFolder()
+    const action = enabled ? "enabled" : "disabled"
     const there = fileNamed(dir, name)
     if (there) {
       return {
         ok: false,
         status: 409,
-        message: `"${name}" can't be ${update.enabled ? "enabled" : "disabled"}: ${there.file} is already there. Rename or remove one of them.`,
+        message: `"${name}" can't be ${action}: ${there.file} is already there. Rename or remove one of them.`,
       }
     }
-  }
-  return undefined
-}
-
-/**
- * Writes `text` to `name`'s file (creating it when missing, as enabled
- * unless `enabled` is false) after checking that it parses, and/or moves
- * the file in or out of `models/disabled/`. Never replaces another file:
- * a name that differs only in case, or a move onto a file already in the
- * other folder, is refused before anything changes. Then rereads the
- * folder, so the returned entry and every route see the change at once.
- */
-export function updateModelfile(
-  name: string,
-  update: { text?: string; enabled?: boolean },
-): ModelfileUpdateResult {
-  let place = locate(name)
-  const refused = refusal(name, place, update)
-  if (refused) return refused
-  if (update.text !== undefined) {
-    const target =
-      place?.file
-      ?? path.join(
-        update.enabled === false ? disabledFolder() : modelfilesFolder(),
-        `${name}.Modelfile`,
-      )
-    const parsed = parseModelfile(target, update.text)
-    if (!parsed.ok) {
-      const where = parsed.line === null ? "" : ` (line ${parsed.line})`
+    if (!ensureFolder(dir)) {
       return {
         ok: false,
-        status: 400,
-        message: `${parsed.message}${where}. Nothing was written.`,
+        status: 409,
+        message: `"${name}" can't be ${action}: ${dir} exists and isn't a folder.`,
       }
     }
-    fs.mkdirSync(path.dirname(target), { recursive: true })
-    fs.writeFileSync(target, update.text)
-    place = {
-      name,
-      file: target,
-      disabled: path.dirname(target) === disabledFolder(),
+    const to = path.join(dir, path.basename(from.file))
+    if (moveWithoutReplacing(from.file, to) === "exists") {
+      return {
+        ok: false,
+        status: 409,
+        message: `"${name}" can't be ${action}: ${to} is already there. Rename or remove one of them.`,
+      }
     }
   }
-  if (
-    place
-    && update.enabled !== undefined
-    && place.disabled === update.enabled
-  ) {
-    const dir = update.enabled ? modelfilesFolder() : disabledFolder()
-    fs.mkdirSync(dir, { recursive: true })
-    fs.renameSync(place.file, path.join(dir, path.basename(place.file)))
-  }
   refreshModelfiles()
-  // A change inside models/disabled/ doesn't change the loaded set, so the
-  // registry's subscribers don't hear of it; publish here as well.
+  // Publish here too: the registry only reports a change against what it
+  // last read, which may predate the move. Repeats are dropped in publish().
   publish()
   const entry = entryFor(name)
   return entry ?
@@ -255,10 +270,12 @@ let unsubscribe: Array<() => void> | undefined
 let lastPublished: string | undefined
 
 /** Sends the folder's current state, unless nobody listens or it is what
- *  was sent last (a catalog refresh that changed nothing, or a PUT the
+ *  was sent last (a catalog refresh that changed nothing, or a move the
  *  folder watch reports again). */
 function publish(): void {
   if (!unsubscribe || !settingsEventBus.hasSubscribers("modelfiles.changed")) {
+    // Whoever listens next hasn't seen the last event: send the next one.
+    lastPublished = undefined
     return
   }
   const list = listModelfiles()

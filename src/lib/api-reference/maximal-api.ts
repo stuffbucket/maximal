@@ -37,7 +37,7 @@ const SECTIONS: ReadonlyArray<Section> = [
   {
     name: "modelfiles",
     summary:
-      "Modelfiles: named model setups (FROM, ALIAS, parameters, SYSTEM) in Ollama's format. Read them with their status, and create, change, disable or enable them.",
+      "Modelfiles: named model setups (FROM, ALIAS, parameters, SYSTEM) in Ollama's format, written by hand in Maximal's models folder. Read them with their status, and disable or enable them.",
     docs: "docs/modelfiles.md in the Maximal repository",
     endpoints: [
       {
@@ -52,15 +52,15 @@ const SECTIONS: ReadonlyArray<Section> = [
         method: "PUT",
         path: "/settings/api/modelfiles/{name}",
         summary:
-          "text creates or overwrites the file (it must parse); enabled moves it in or out of models/disabled/ (disabling is how a file is removed). Replies with the file's new entry.",
+          "enabled: false moves the file into models/disabled/, and true moves it back; already there is a no-op. Never writes or replaces a file. Replies with the file's new entry.",
         body: ModelfileUpdateRequest,
         response: ModelfileEntry,
         errors: {
           "400":
-            "The text doesn't parse (the message names the line; nothing is written), the name isn't valid, or the body sets neither field.",
-          "404": "enabled was sent for a file that doesn't exist.",
+            "The name isn't a valid Modelfile name, or the body isn't exactly { enabled: boolean }.",
+          "404": "There is no file with exactly that name.",
           "409":
-            "Another file already has this name ignoring case, or moving the file would replace a file of the same name in the other folder. Nothing was changed.",
+            "The move would replace a file: one of the same name, ignoring case, is already in the other folder (or appeared there during the move), or models/disabled exists and isn't a folder. Nothing was changed.",
         },
       },
     ],
