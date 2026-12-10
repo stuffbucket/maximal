@@ -20,7 +20,10 @@
  * onAuthFatal: "throw" })` so a mint failure doesn't recurse the sweep.
  */
 
-import type { AccountRecord } from "~/lib/auth/github-token-store"
+import type {
+  AccountAuthError,
+  AccountRecord,
+} from "~/lib/auth/github-token-store"
 
 import { markSignedIn } from "~/lib/auth/auth-controller"
 import { preflightCopilotError } from "~/lib/auth/copilot-preflight"
@@ -32,6 +35,7 @@ import {
 } from "~/lib/auth/github-token-store"
 import { setupCopilotToken, stopCopilotRefreshLoop } from "~/lib/auth/token"
 import { emitAuthChanged } from "~/lib/config/settings-events"
+import { notifyUser } from "~/lib/notify/notify-user"
 import { createTeeLogger } from "~/lib/platform/logger"
 import { cacheModels } from "~/lib/platform/utils"
 import {
@@ -117,13 +121,17 @@ export async function switchActiveAccountLive(
  * the just-failed active one and isn't already flagged `needsReauth`, preflights
  * each, and live-switches to the first that passes. A candidate that fails
  * preflight or the live mint is itself flagged `needsReauth` and skipped.
- * Returns true if it recovered, false if no account worked.
+ * Returns true if it recovered, false if no account worked. `reason` is why
+ * the active account failed: on a switch it is recorded on that account
+ * (needs-reauth); otherwise the caller flags it.
  */
-export async function attemptAutoRecovery(): Promise<boolean> {
+export async function attemptAutoRecovery(
+  reason?: AccountAuthError,
+): Promise<boolean> {
   const reg = await readDefaultRegistry()
-  const candidates = listAccounts(reg).filter(
-    (a) => !a.active && !a.needsReauth,
-  )
+  const accounts = listAccounts(reg)
+  const previous = accounts.find((a) => a.active)
+  const candidates = accounts.filter((a) => !a.active && !a.needsReauth)
 
   for (const cand of candidates) {
     const preErr = await preflight(cand.token, cand.login)
@@ -133,8 +141,6 @@ export async function attemptAutoRecovery(): Promise<boolean> {
     }
     try {
       await switchActiveAccountLive(cand)
-      log.info(`Auto-recovery: switched to ${cand.login}.`)
-      return true
     } catch (err) {
       // Preflight passed but the live mint failed (TOCTOU). Flag + try next.
       log.warn(
@@ -142,7 +148,29 @@ export async function attemptAutoRecovery(): Promise<boolean> {
         err,
       )
       await flagBad(cand.key, err instanceof Error ? err.message : String(err))
+      continue
     }
+    log.info(`Auto-recovery: switched to ${cand.login}.`)
+    if (previous && reason) {
+      await markNeedsReauthInDefaultRegistry(previous.key, reason).catch(
+        (err: unknown) => {
+          log.warn(`Auto-recovery: couldn't flag ${previous.login}:`, err)
+        },
+      )
+    }
+    // Who Maximal acts as (and under which governance) just changed; say so
+    // every time. A sweep that finds nothing leaves the account flagged, and
+    // the shell's sign-in notification covers that.
+    notifyUser({
+      code: "account-switched",
+      params:
+        previous === undefined ?
+          { account: cand.login }
+        : { account: cand.login, previous: previous.login },
+      message: `GitHub Copilot stopped accepting ${previous?.login ?? "the account in use"}, so Maximal switched to ${cand.login}.`,
+      cooldownMs: 0,
+    })
+    return true
   }
 
   // No good account. A failed candidate may have populated in-memory token

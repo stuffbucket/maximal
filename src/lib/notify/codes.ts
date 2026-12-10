@@ -116,6 +116,42 @@ export const NOTICE_CODES = {
     identity: ["testId"],
     level: "informational",
   },
+  // GitHub sign-in and the Copilot token (src/lib/auth). Each opens Settings →
+  // Account, which shows the account in use and why it isn't working.
+  // `account` is a GitHub login.
+  // A device-code sign-in finished (auth-controller.ts); the person approved
+  // it in their browser, so the confirmation comes to them.
+  "signed-in": {
+    params: ["account"],
+    surface: "settings",
+    route: "account",
+    level: "none",
+  },
+  // A device-code sign-in ended without signing in (code expired or denied,
+  // account not verified). `account` is the one still in use, if any.
+  "sign-in-failed": {
+    params: ["account?"],
+    surface: "settings",
+    route: "account",
+    level: "informational",
+  },
+  // Copilot's token can't be minted or refreshed for a reason other than a
+  // rejection (offline, GitHub 5xx); Maximal keeps retrying
+  // (copilot-reachability.ts). Once per outage.
+  "copilot-unreachable": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    level: "informational",
+  },
+  // Auto-recovery (auth-recovery.ts, opt-in) moved the session to another
+  // signed-in account. `previous` is the one Copilot stopped accepting.
+  "account-switched": {
+    params: ["account", "previous?"],
+    surface: "settings",
+    route: "account",
+    level: "informational",
+  },
 } as const satisfies Record<string, NoticeCodeSpec>
 
 export type NoticeCode = keyof typeof NOTICE_CODES

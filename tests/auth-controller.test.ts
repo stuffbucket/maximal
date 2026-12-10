@@ -138,6 +138,7 @@ afterAll(async () => {
 })
 
 const {
+  cancelDeviceFlow,
   startDeviceFlow,
   getAuthStatus,
   signOut,
@@ -147,6 +148,11 @@ const {
   __setAuthControllerDepsForTests,
 } = await import("~/lib/auth/auth-controller")
 const { CopilotAuthFatalError } = await import("~/lib/errors/error")
+const { COPILOT_UNREACHABLE_MESSAGE } =
+  await import("~/lib/auth/auth-controller")
+const { takePluginNotices } = await import("~/lib/plugins/notices")
+const { useShellTakingNotices } = await import("./helpers/shell-notices")
+useShellTakingNotices()
 const { state } = await import("~/lib/runtime-state/state")
 
 beforeEach(() => {
@@ -749,32 +755,6 @@ describe("runPoller (driven by startDeviceFlow)", () => {
     expect(state.githubToken).toBe("ghu_success")
   })
 
-  test("proactive mint failure does NOT fail sign-in (token still set, status authenticated)", async () => {
-    const poll = deferred<string>()
-    harness.pollAccessTokenImpl = () => poll.promise
-    harness.setupCopilotTokenImpl = () =>
-      Promise.reject(new Error("no copilot license"))
-    const spy = spyConsola("warn")
-    try {
-      await startDeviceFlow()
-      poll.resolve("ghu_kept_despite_mint_fail")
-      await flushMicrotasks(20)
-
-      // githubToken still set, sign-in still authenticated.
-      expect(state.githubToken).toBe("ghu_kept_despite_mint_fail")
-      expect(getAuthStatus().state).toBe("authenticated")
-      // The warn surfaces the mint failure for diagnostics.
-      const hit = spy.calls.find(
-        (args) =>
-          typeof args[0] === "string"
-          && args[0].includes("failed to mint Copilot token"),
-      )
-      expect(hit).toBeDefined()
-    } finally {
-      spy.restore()
-    }
-  })
-
   test("abort before pollAccessToken rejects: lastError NOT recorded", async () => {
     const poll = deferred<string>()
     harness.pollAccessTokenImpl = () => poll.promise
@@ -788,5 +768,176 @@ describe("runPoller (driven by startDeviceFlow)", () => {
     const status = getAuthStatus()
     // signOut cleared everything; aborted catch returned early so no error.
     expect(status.state).toBe("unauthenticated")
+  })
+})
+
+async function finish(
+  poll: ReturnType<typeof deferred<string>>,
+  outcome: { token: string } | { error: Error },
+): Promise<void> {
+  if ("token" in outcome) poll.resolve(outcome.token)
+  else poll.reject(outcome.error)
+  await flushMicrotasks(20)
+}
+
+describe("how a device-code sign-in ended, told as a notice", () => {
+  test("a mint that can't reach Copilot keeps the account but doesn't claim signed-in", async () => {
+    // Offline or GitHub 5xx right after sign-in. Claiming signed-in would make
+    // every request fail with "Copilot token not found" and nothing would
+    // retry; the error state says why, and registry adoption retries the
+    // saved account.
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+    harness.setupCopilotTokenImpl = () =>
+      Promise.reject(new TypeError("fetch failed"))
+    const spy = spyConsola("warn")
+    try {
+      await startDeviceFlow()
+      poll.resolve("ghu_kept_despite_mint_fail")
+      await flushMicrotasks(20)
+
+      // The account is saved and still the live GitHub token.
+      expect(harness.addAccountCalls.length).toBe(1)
+      expect(state.githubToken).toBe("ghu_kept_despite_mint_fail")
+      const status = getAuthStatus()
+      assertError(status)
+      expect(status.error).toBe(COPILOT_UNREACHABLE_MESSAGE)
+      // The person hears it now, not "signed in".
+      expect(takePluginNotices().map((n) => n.code)).toEqual([
+        "copilot-unreachable",
+      ])
+      const hit = spy.calls.find(
+        (args) =>
+          typeof args[0] === "string"
+          && args[0].includes("failed to mint Copilot token"),
+      )
+      expect(hit).toBeDefined()
+    } finally {
+      spy.restore()
+    }
+  })
+
+  test("success: signed-in, naming the account, opening Account", async () => {
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+    harness.getGitHubUserImpl = () => Promise.resolve({ login: "alice" })
+
+    await startDeviceFlow()
+    await finish(poll, { token: "ghu_ok" })
+
+    const notices = takePluginNotices()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      code: "signed-in",
+      params: { account: "alice" },
+      level: "none",
+      target: { surface: "settings", path: "account" },
+    })
+  })
+
+  test("each flow is told, even for the same account", async () => {
+    for (let i = 0; i < 2; i++) {
+      const poll = deferred<string>()
+      harness.pollAccessTokenImpl = () => poll.promise
+      await signOut()
+      await startDeviceFlow()
+      await finish(poll, { token: `ghu_${i}` })
+    }
+    expect(takePluginNotices().map((n) => n.code)).toEqual([
+      "signed-in",
+      "signed-in",
+    ])
+  })
+
+  test("an expired or denied code: sign-in-failed", async () => {
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+
+    await startDeviceFlow()
+    await finish(poll, { error: new Error("access_denied") })
+
+    const notices = takePluginNotices()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({ code: "sign-in-failed", params: {} })
+  })
+
+  test("a failed switch names the account still in use", async () => {
+    markSignedIn("bob")
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+
+    await startDeviceFlow()
+    await finish(poll, { error: new Error("expired_token") })
+
+    expect(takePluginNotices()).toMatchObject([
+      { code: "sign-in-failed", params: { account: "bob" } },
+    ])
+    expect(getAuthStatus()).toMatchObject({ account_login: "bob" })
+  })
+
+  test("an account that can't be verified: sign-in-failed", async () => {
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+    harness.getGitHubUserImpl = () => Promise.reject(new Error("503"))
+
+    await startDeviceFlow()
+    await finish(poll, { token: "ghu_x" })
+
+    expect(takePluginNotices().map((n) => n.code)).toEqual(["sign-in-failed"])
+  })
+
+  test("Copilot rejects a first sign-in: sign-in-failed", async () => {
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+    const fatal = new CopilotAuthFatalError("no license", 403, null)
+    harness.setupCopilotTokenImpl = async () => {
+      await markAuthDegraded(fatal)
+      throw fatal
+    }
+
+    await startDeviceFlow()
+    await finish(poll, { token: "ghu_x" })
+
+    expect(takePluginNotices().map((n) => n.code)).toEqual(["sign-in-failed"])
+  })
+
+  test("Copilot rejects a switch: left to the shell's own sign-in notification", async () => {
+    // The new account is active and flagged, so the shell drops to signed
+    // out and says "Sign in to GitHub"; a second notice would repeat it.
+    // Signed in as bob through a flow (markSignedIn would open the degrade
+    // grace window).
+    const first = deferred<string>()
+    harness.pollAccessTokenImpl = () => first.promise
+    harness.getGitHubUserImpl = () => Promise.resolve({ login: "bob" })
+    await startDeviceFlow()
+    await finish(first, { token: "ghu_bob" })
+    expect(getAuthStatus()).toMatchObject({ account_login: "bob" })
+    takePluginNotices()
+
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+    harness.getGitHubUserImpl = () => Promise.resolve({ login: "carol" })
+    const fatal = new CopilotAuthFatalError("no license", 403, null)
+    harness.setupCopilotTokenImpl = async () => {
+      await markAuthDegraded(fatal)
+      throw fatal
+    }
+
+    await startDeviceFlow()
+    await finish(poll, { token: "ghu_carol" })
+
+    expect(getAuthStatus().state).toBe("error")
+    expect(takePluginNotices()).toEqual([])
+  })
+
+  test("a cancelled flow says nothing", async () => {
+    const poll = deferred<string>()
+    harness.pollAccessTokenImpl = () => poll.promise
+
+    await startDeviceFlow()
+    cancelDeviceFlow()
+    await finish(poll, { error: new Error("aborted") })
+
+    expect(takePluginNotices()).toEqual([])
   })
 })

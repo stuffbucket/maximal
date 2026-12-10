@@ -20,6 +20,7 @@ import consola from "consola"
 
 import {
   markAuthDegraded,
+  markCopilotUnreachable,
   markSignedIn,
   markSignedOut,
   registerAutoRecovery,
@@ -58,14 +59,18 @@ import { emitBootStatus } from "./boot-status"
 export async function bootstrapUpstream(
   githubTokenOverride: string | undefined,
 ): Promise<void> {
-  await bootAuth(githubTokenOverride)
+  const unreachable = await bootAuth(githubTokenOverride)
   // A --github-token run is pinned to that token; accounts.json doesn't own it.
-  if (!githubTokenOverride) await startRegistryAdoption()
+  if (!githubTokenOverride) {
+    await startRegistryAdoption({ retryActive: unreachable })
+  }
 }
 
+/** Resolves true when a saved sign-in couldn't reach Copilot (offline, GitHub
+ *  5xx), so the adoption watcher should retry it. */
 async function bootAuth(
   githubTokenOverride: string | undefined,
-): Promise<void> {
+): Promise<boolean> {
   // Wire the auto-recovery sweep ONLY when the user has opted in
   // (config.autoRecoverAccount, default OFF). Their opt-in is the prior
   // authorization to treat stored accounts as interchangeable; otherwise the
@@ -123,14 +128,14 @@ async function bootAuth(
       // under an unknown identity.
       if (state.userName) {
         markSignedIn(state.userName, avatarUrl)
-        return
+        return false
       }
       consola.warn(
         "Bootstrap: logUser succeeded but state.userName is empty; degrading to unauthenticated.",
       )
       clearTokenTrio({ github: true, copilot: true })
       markSignedOut()
-      return
+      return false
     } catch (error) {
       // A *fatal* Copilot error (license revoked, TOS not accepted, not
       // entitled) is actionable — but only if we preserve its message +
@@ -145,23 +150,30 @@ async function bootAuth(
           error.message,
         )
         await markAuthDegraded(error)
-        return
+        return false
       }
       consola.warn(
-        "GitHub token present but Copilot bootstrap failed; serving in unauthenticated mode.",
+        "GitHub token present but Copilot bootstrap failed; retrying in the background.",
         error,
       )
-      // Clear the in-memory token but keep the on-disk record for a
-      // next-restart retry, and set the union explicitly (signed-out) so
-      // every bootstrap exit makes its own auth-status statement.
+      // Clear the in-memory token but keep the on-disk record. A saved
+      // account is retried by the adoption watcher, so say why it isn't
+      // signed in yet; a --github-token run has no watcher and stays signed
+      // out until a restart.
       clearTokenTrio({ github: true })
-      markSignedOut()
+      if (githubTokenOverride) {
+        markSignedOut()
+        return false
+      }
+      markCopilotUnreachable()
+      return true
     }
   }
 
   consola.warn(
     "No GitHub token; proxy is up in unauthenticated mode — sign in via /settings or run `maximal auth`.",
   )
+  return false
 }
 
 export function bootSecrets(): void {

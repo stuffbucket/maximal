@@ -50,13 +50,16 @@ const {
   readDefaultRegistry,
   writeDefaultRegistry,
 } = await import("~/lib/auth/github-token-store")
-const { __resetAuthControllerForTests } =
+const { __resetAuthControllerForTests, getAuthStatus } =
   await import("~/lib/auth/auth-controller")
+const { __resetCopilotReachabilityForTests, noteCopilotUnreachable } =
+  await import("~/lib/auth/copilot-reachability")
 
 beforeEach(async () => {
   // Reset the auth state machine (so markAuthDegraded's idempotency guard
   // doesn't dedupe across cases) and the temp registry between tests.
   __resetAuthControllerForTests()
+  __resetCopilotReachabilityForTests()
   await writeDefaultRegistry(emptyRegistry())
   unlinkCalls.length = 0
   state.githubToken = undefined
@@ -172,6 +175,36 @@ describe("forwardError", () => {
     expect(unlinkCalls).not.toContain(PATHS.GITHUB_TOKEN_PATH)
     // Live in-memory token is still dropped (fail fast).
     expect(state.githubToken).toBeUndefined()
+  })
+
+  test("while the Copilot token can't be refreshed, a 401 leaves the sign-in alone", async () => {
+    // An outage: the refresh loop failed, so the Copilot token this request
+    // carried may simply have expired. The 401 still reaches the client, but
+    // the account isn't flagged (which would make the shell ask for a new
+    // sign-in) and the session isn't torn down; the next refresh decides.
+    await addAccountToDefaultRegistry(
+      makeAccountRecord({
+        login: "alice",
+        host: "github.com",
+        token: "ghu_seed_credential",
+        addedVia: "device-code",
+      }),
+    )
+    state.githubToken = "ghu_seed_credential"
+    noteCopilotUnreachable()
+    const { ctx, captured } = makeContextStub()
+
+    await forwardError(
+      ctx as unknown as Parameters<typeof forwardError>[0],
+      new CopilotAuthFatalError("expired", 401, null),
+    )
+
+    expect(captured.status).toBe(401)
+    const reg = await readDefaultRegistry()
+    const key = accountKey("alice", "github.com")
+    expect(reg.accounts[key].needsReauth ?? false).toBe(false)
+    expect(state.githubToken).toBe("ghu_seed_credential")
+    expect(getAuthStatus().state).not.toBe("error")
   })
 
   test("HTTPError: leaves githubToken untouched and forwards upstream status", async () => {

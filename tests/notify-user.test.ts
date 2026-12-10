@@ -245,19 +245,21 @@ describe("targets", () => {
   test("a missing param is a compile error, not a wrong destination", () => {
     const error = spyOn(consola, "error").mockImplementation(quiet)
     try {
+      // The error lands on the whole argument: with codes whose params are
+      // all optional in the union, TypeScript can't pin it on `params`.
       expect(
+        // @ts-expect-error connectorId is required: it names the page.
         notifyUser({
           code: "connected",
           message: "m",
-          // @ts-expect-error connectorId is required: it names the page.
           params: { connector: "Work IQ" },
         }),
       ).toBe("invalid")
       expect(
+        // @ts-expect-error rule is required: it names the row.
         notifyUser({
           code: "rule-limit",
           message: "m",
-          // @ts-expect-error rule is required: it names the row.
           params: { label: "D", used: "$4", limit: "$4" },
         }),
       ).toBe("invalid")
