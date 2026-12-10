@@ -60,6 +60,8 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+import type { ShellNoticesResponse } from "~/lib/config/settings-types"
+
 import { getConfig, writeConfig } from "~/lib/config/config"
 import { PATHS } from "~/lib/platform/paths"
 import { entryName } from "~/lib/plugins/clients/claude-code"
@@ -418,8 +420,14 @@ async function bootAndSetUp(run: Run): Promise<string> {
     const status = await harness.waitForStatus(ID, "ready")
     expect(harness.opened).toEqual([BROWSER_URL])
     // Working after a sign-in: one notice, which the desktop shell takes.
+    // Only this connector's: the server's boot may also report problems it
+    // finds in state other tests left in the shared sandbox (a Claude
+    // Desktop profile, a Modelfile).
     const notices = await run.api("POST", "/notices/plugins")
-    expect(notices.response).toEqual({
+    const ours = (notices.response as ShellNoticesResponse).notices.filter(
+      (notice) => notice.plugin === ID,
+    )
+    expect({ notices: ours }).toEqual({
       notices: [
         {
           plugin: ID,
