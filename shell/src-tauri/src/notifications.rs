@@ -157,6 +157,16 @@ impl Delivery {
         use tauri_plugin_native_notify::Delivery as Os;
         !matches!(self, Self::Off | Self::Os(Os::Failed { .. }))
     }
+
+    /// The OS's id for the notification, which a click reports back
+    /// (macOS; the other platforms don't report clicks).
+    pub(super) fn id(&self) -> Option<&str> {
+        use tauri_plugin_native_notify::Delivery as Os;
+        match self {
+            Self::Os(Os::Shown { id } | Os::Quiet { id, .. }) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 /// A test notification's report to the sidecar: status and, for `failed`,
@@ -182,7 +192,85 @@ pub(super) fn section_for_kind(kind: &str) -> Option<&'static str> {
         "sign-in" | "rejection" => Some("account"),
         "plugin" => Some("connectors"),
         "update" => Some("system"),
+        // Maximal restarted after crashes: the logs say why.
+        "restarted" => Some("diagnostics"),
+        // Claude Code is still set to use a stopped Maximal.
+        "claude-code-revert" => Some("apps/claude-code"),
         _ => None,
+    }
+}
+
+/// The main-window surface a notification opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Surface {
+    Settings,
+    Rules,
+}
+
+/// Where a click on one notification leads: a surface, and a path inside it
+/// (a Settings section, with a sub-page after a slash: `connectors/figjam`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct NoticeTarget {
+    pub(super) surface: Surface,
+    pub(super) path: String,
+}
+
+impl NoticeTarget {
+    pub(super) fn settings(path: impl Into<String>) -> Self {
+        Self {
+            surface: Surface::Settings,
+            path: path.into(),
+        }
+    }
+
+    pub(super) fn rules() -> Self {
+        Self {
+            surface: Surface::Rules,
+            path: String::new(),
+        }
+    }
+
+    /// The main window's location hash for it, as `open_settings_window`
+    /// takes it.
+    pub(super) fn hash(&self) -> String {
+        match (self.surface, self.path.as_str()) {
+            (Surface::Settings, path) => path.to_owned(),
+            (Surface::Rules, "") => "rules".to_owned(),
+            (Surface::Rules, path) => format!("rules/{path}"),
+        }
+    }
+
+    /// Where a request from a tray attention source is answered: the Rules
+    /// surface for budget approvals, else the plugin's Connectors page.
+    pub(super) fn for_attention_source(source: &str) -> Self {
+        match source {
+            "budget" => Self::rules(),
+            plugin => Self::settings(format!("connectors/{plugin}")),
+        }
+    }
+}
+
+/// How many notifications' own targets are kept for a later click.
+const NOTICE_TARGETS_KEPT: usize = 32;
+
+/// Targets of the notifications that carry their own (`show_os_notification_at`),
+/// by the OS's notification id, so a click opens exactly that place. Bounded:
+/// the oldest are forgotten, and a click on one falls back to its kind's
+/// section.
+#[derive(Debug, Default)]
+pub(super) struct NoticeTargets(std::collections::VecDeque<(String, NoticeTarget)>);
+
+impl NoticeTargets {
+    pub(super) fn remember(&mut self, id: &str, target: NoticeTarget) {
+        if self.0.len() == NOTICE_TARGETS_KEPT {
+            self.0.pop_front();
+        }
+        self.0.push_back((id.to_owned(), target));
+    }
+
+    pub(super) fn take(&mut self, id: &str) -> Option<NoticeTarget> {
+        let index = self.0.iter().position(|(known, _)| known == id)?;
+        self.0.remove(index).map(|(_, target)| target)
     }
 }
 
@@ -236,8 +324,9 @@ pub(super) fn attention_for_kind(kind: &str) -> NoticeAttention {
         // The person just started Maximal, or it only confirms that apps
         // were set up: the banner is enough.
         "startup" | "working" => NoticeAttention::level(Attention::None),
-        // Maximal can't run at all until the person looks.
-        "failed-start" => NoticeAttention::level(Attention::Critical),
+        // Maximal can't run at all until the person looks: it couldn't
+        // start, or it kept stopping and the shell stopped restarting it.
+        "failed-start" | "stopped" => NoticeAttention::level(Attention::Critical),
         // A connector or a FigJam panel may need an answer.
         "plugin" => NoticeAttention {
             level: Attention::Informational,
@@ -477,8 +566,58 @@ mod tests {
         assert_eq!(section_for_kind("rejection"), Some("account"));
         assert_eq!(section_for_kind("plugin"), Some("connectors"));
         assert_eq!(section_for_kind("update"), Some("system"));
+        assert_eq!(section_for_kind("restarted"), Some("diagnostics"));
+        assert_eq!(
+            section_for_kind("claude-code-revert"),
+            Some("apps/claude-code")
+        );
+        assert_eq!(section_for_kind("stopped"), None);
         assert_eq!(section_for_kind("startup"), None);
         assert_eq!(section_for_kind(""), None);
+    }
+
+    #[test]
+    fn a_notice_s_own_target_wins_until_it_is_clicked_or_forgotten() {
+        let mut targets = NoticeTargets::default();
+        targets.remember(
+            "action-failed-1",
+            NoticeTarget::for_attention_source("figjam"),
+        );
+        targets.remember(
+            "action-failed-2",
+            NoticeTarget::for_attention_source("budget"),
+        );
+        assert_eq!(
+            targets.take("action-failed-1").map(|target| target.hash()),
+            Some("connectors/figjam".to_owned())
+        );
+        assert_eq!(targets.take("action-failed-1"), None);
+        assert_eq!(
+            targets.take("action-failed-2"),
+            Some(NoticeTarget {
+                surface: Surface::Rules,
+                path: String::new()
+            })
+        );
+        assert_eq!(NoticeTarget::rules().hash(), "rules");
+        for i in 0..=NOTICE_TARGETS_KEPT {
+            targets.remember(&format!("n-{i}"), NoticeTarget::settings("apps"));
+        }
+        assert_eq!(targets.take("n-0"), None, "the oldest is forgotten");
+        assert!(targets.take(&format!("n-{NOTICE_TARGETS_KEPT}")).is_some());
+    }
+
+    #[test]
+    fn a_stopped_sidecar_asks_for_critical_attention() {
+        assert_eq!(attention_for_kind("stopped").level, Attention::Critical);
+        assert_eq!(
+            attention_for_kind("failed-start").level,
+            Attention::Critical
+        );
+        assert_eq!(
+            attention_for_kind("restarted").level,
+            Attention::Informational
+        );
     }
 
     #[test]
