@@ -18,13 +18,17 @@ import { removeLegacyShimIfPresent } from "~/apps/claude-code/detect"
 import { runAppBootHooks } from "~/apps/registry"
 import { type AccountType } from "~/lib/auth/auth-types"
 import { refreshAllowanceAtStartup } from "~/lib/budget/runtime"
-import { mergeConfigWithDefaults } from "~/lib/config/config"
+import {
+  configUnreadableReason,
+  mergeConfigWithDefaults,
+} from "~/lib/config/config"
 import { figjamRelay } from "~/lib/figjam/relay"
 import { initProxyFromEnv } from "~/lib/http/proxy"
 import { startModelfileEvents } from "~/lib/models/modelfile-api"
 import { currentModelfileStatuses } from "~/lib/models/modelfile-status"
+import { notifyUser } from "~/lib/notify/notify-user"
 import { initOpencodeVersion } from "~/lib/platform/opencode"
-import { ensurePaths } from "~/lib/platform/paths"
+import { PATHS, ensurePaths } from "~/lib/platform/paths"
 import { writePidfile } from "~/lib/platform/replace-running"
 import {
   cacheMacMachineId,
@@ -71,6 +75,22 @@ export interface RunServerOptions {
   pluginGateway?: PluginGateway
 }
 
+/** Tell the person when config.json couldn't be read at boot: Maximal runs
+ *  on the defaults and Settings can't save until the file is fixed. (A file
+ *  that reads but fails validation stops Maximal instead, which the shell
+ *  reports as a failed start.) */
+export function noticeUnreadableConfig(): void {
+  const reason = configUnreadableReason()
+  if (reason === undefined) return
+  notifyUser({
+    code: "config-unreadable",
+    params: {},
+    message: `${PATHS.CONFIG_PATH} isn't valid JSON (${reason}), so Maximal is using its default settings and can't save changes. Fix or remove the file, then restart Maximal.`,
+    // Reading the file logged it.
+    alreadyLogged: true,
+  })
+}
+
 export async function runServer(options: RunServerOptions): Promise<void> {
   // The profile's FigJam relay key, kept across restarts so an open Figma
   // panel reconnects on its own. Set before plugin generations spawn so every
@@ -99,6 +119,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
 
   // Ensure config is merged with defaults at startup
   mergeConfigWithDefaults()
+  noticeUnreadableConfig()
 
   const git = getGitVersion()
   consola.info(

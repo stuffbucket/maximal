@@ -82,7 +82,7 @@ use sidecar_runtime::{
     parse_update_status, profile_data_override, read_preferred_port, runtime_event_channel,
     spawn_sidecar, update_status_endpoint, AppDataDir, AppProfile, AppStatus, AttentionEntry,
     CrashSupervisor, LastRejection, LastSidecarError, LatestUpdate, ManagedEndpoint, ManualCheck,
-    PluginAttention, RejectionSnapshot, RejectionTransition, RuntimeEvent, RuntimeExiting,
+    PluginAttention, RejectionSnapshot, RuntimeEvent, RuntimeExiting,
     SetupStatusResponse, ShellApiKey, Sidecar, SidecarEndpoint, SidecarFailureStop, SidecarHandoff,
     SidecarRestarting, SidecarState, TokenUsageEvent, UpdateCheck, UpdateSnapshot,
     DASHBOARD_WINDOW_LABEL, LOOPBACK_HOST, SETTINGS_WINDOW_LABEL, UPDATE_PAGE_URL,
@@ -1222,18 +1222,12 @@ async fn poll_sidecar_status(app: AppHandle, endpoint: SidecarEndpoint) {
 }
 
 /// Applies a fetched rejection snapshot to the LastRejection managed
-/// state. On state-entering transitions, fires a single OS notification.
-/// On any change (entered, cleared, or content change), refreshes the
-/// tray so the icon and tooltip reflect the new condition.
+/// state and, on any change, refreshes the tray so the icon and tooltip
+/// reflect it. The sidecar raises the notification itself
+/// (`copilot-quota`, `copilot-rate-limited`, `copilot-unavailable`).
 fn apply_rejection(app: &AppHandle, next: Option<RejectionSnapshot>) {
-    let entered_message = next.as_ref().map(|r| r.message.clone()).unwrap_or_default();
-    let transition = app.state::<LastRejection>().set(next);
-    match transition {
-        RejectionTransition::Unchanged => return,
-        RejectionTransition::Entered => {
-            fire_rejection_notification(app, &entered_message);
-        }
-        RejectionTransition::Cleared | RejectionTransition::Changed => {}
+    if !app.state::<LastRejection>().set(next) {
+        return;
     }
     let current_state = app.state::<AppStatus>().get();
     if let Err(err) = refresh_tray(app, current_state) {
@@ -1805,25 +1799,6 @@ fn refresh_tray_now(app: &AppHandle) {
     }
 }
 
-/// One-shot banner notification on rejection-state entry, through
-/// `show_os_notification`. Best-effort: a permission denial or backend
-/// failure must not block the poll loop. macOS needs the bundled app; an
-/// unbundled dev run (`cargo run`) posts nothing and logs why.
-fn fire_rejection_notification(app: &AppHandle, message: &str) {
-    let locale = app.state::<LocaleState>().get();
-    let title = native_i18n::tr(&locale, "native-notify-rejection-title");
-    let body = if message.is_empty() {
-        native_i18n::tr(&locale, "native-notify-rejection-body")
-    } else {
-        native_i18n::t(
-            &locale,
-            "native-notify-rejection-body-detail",
-            &[("message", message)],
-        )
-    };
-    show_os_notification(app, notifications::OsNotice::of_kind("rejection", title, body));
-}
-
 /// Update check: GET `/settings/api/update-status` against the sidecar and
 /// hand the result to `apply_update`, which updates the "Update to X.Y.Z…"
 /// tray item and fires a single OS notification when a newer version first
@@ -1933,9 +1908,10 @@ fn apply_update(app: &AppHandle, next: Option<UpdateSnapshot>) {
     }
 }
 
-/// One-shot banner notification when a newer release is available. Same
-/// best-effort caveats as `fire_rejection_notification` (an unbundled dev
-/// run posts nothing). The body names the download page;
+/// One-shot banner notification when a newer release is available, through
+/// `show_os_notification`. Best-effort: a permission denial or backend
+/// failure must not block the poll loop, and an unbundled dev run (`cargo
+/// run`) posts nothing. The body names the download page;
 /// Settings → System → Version and updates carries the clickable link.
 fn fire_update_notification(app: &AppHandle, latest: &str, url: &str) {
     let locale = app.state::<LocaleState>().get();
@@ -2255,7 +2231,7 @@ fn startup_notification_body_key(is_macos: bool, is_windows: bool) -> &'static s
 }
 
 /// One-shot "we're up" notification so users know it's running and where to
-/// find it. Same best-effort caveats as `fire_rejection_notification`: a
+/// find it. Same best-effort caveats as `fire_update_notification`: a
 /// permission denial or a dev (`cargo run`) no-op must not matter.
 fn fire_startup_notification(app: &AppHandle) {
     let locale = app.state::<LocaleState>().get();

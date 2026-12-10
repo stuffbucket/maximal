@@ -18,6 +18,8 @@ import type { ChatCompletionsPayload } from "~/services/copilot/create-chat-comp
 import type { ResponsesPayload } from "~/services/copilot/create-responses"
 
 import { CopilotAuthFatalError, HTTPError } from "~/lib/errors/error"
+import { __resetNotifyUserForTests } from "~/lib/notify/notify-user"
+import { takePluginNotices } from "~/lib/plugins/notices"
 import { state } from "~/lib/runtime-state/state"
 import { createChatCompletions } from "~/services/copilot/create-chat-completions"
 import { createMessages } from "~/services/copilot/create-messages"
@@ -291,5 +293,69 @@ describe("createResponses", () => {
     expect(caught).toBeInstanceOf(HTTPError)
     expect(caught).not.toBeInstanceOf(CopilotAuthFatalError)
     expect(state.lastUpstreamRejection?.status).toBe(403)
+  })
+})
+
+async function request(
+  status: number,
+  body: Record<string, unknown> = quotaBody,
+): Promise<void> {
+  installFetchMock(status, body)
+  await createMessages(messagesPayload, undefined, messagesOpts).catch(
+    () => undefined,
+  )
+}
+
+const codes = () => takePluginNotices().map((notice) => notice.code)
+
+describe("rejection notices", () => {
+  let now = 1_000_000
+  const shellKey = state.shellApiKey
+
+  beforeEach(() => {
+    now = 1_000_000
+    __resetNotifyUserForTests(() => now)
+    takePluginNotices()
+    state.shellApiKey = "completion-rejection-shell"
+  })
+
+  afterEach(() => {
+    __resetNotifyUserForTests()
+    takePluginNotices()
+    state.shellApiKey = shellKey
+  })
+
+  test("each kind has its own notice, opening the Account banner", async () => {
+    await request(402)
+    const [quota] = takePluginNotices()
+    expect(quota).toMatchObject({
+      code: "copilot-quota",
+      target: {
+        surface: "settings",
+        path: "account",
+        focus: "upstream-rejection",
+      },
+    })
+    await request(429)
+    await request(503)
+    expect(codes()).toEqual(["copilot-rate-limited", "copilot-unavailable"])
+  })
+
+  test("a refusal about the one request isn't a notice", async () => {
+    await request(403, modelDenialBody)
+    await request(400)
+    expect(state.lastUpstreamRejection?.status).toBe(400)
+    expect(codes()).toEqual([])
+  })
+
+  test("flapping between refusals and successes notifies once per 10 minutes", async () => {
+    await request(429)
+    await request(200, { id: "ok" })
+    expect(state.lastUpstreamRejection).toBeUndefined()
+    await request(429)
+    expect(codes()).toEqual(["copilot-rate-limited"])
+    now += 10 * 60_000
+    await request(429)
+    expect(codes()).toEqual(["copilot-rate-limited"])
   })
 })

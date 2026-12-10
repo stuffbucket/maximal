@@ -193,6 +193,18 @@ describe("without a shell", () => {
     }
   })
 
+  test("a caller that logs the condition itself isn't logged twice", () => {
+    state.shellApiKey = undefined
+    const warn = spyOn(consola, "warn").mockImplementation(quiet)
+    try {
+      expect(rule("daily", { alreadyLogged: true })).toBe("logged")
+      expect(warn).not.toHaveBeenCalled()
+      expect(takePluginNotices()).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   test("a shell that takes notices counts, even if it didn't start the sidecar", async () => {
     state.shellApiKey = undefined
     await noticesRoutes.request("/plugins", { method: "POST" })

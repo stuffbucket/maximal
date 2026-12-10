@@ -17,7 +17,8 @@
  *
  * **No shell.** Without a menu-bar shell (a headless `maximal start`, the Linux
  * service) nothing would take the queue, so the message is logged at warn
- * level instead, under the same dedupe.
+ * level instead, under the same dedupe, unless the caller logs the condition
+ * itself (`alreadyLogged`).
  */
 
 import type { PluginGatewayEvent } from "@stuffbucket/maximal-plugin-sdk/gateway"
@@ -69,6 +70,9 @@ export type NotifyUserOptions = {
     dedupeKey?: string
     /** Who raises it. Default: Maximal itself. */
     source?: { id: string; name: string }
+    /** The caller logs the condition itself, so without a shell nothing
+     *  more is logged. */
+    alreadyLogged?: boolean
   }
 }[NoticeCode]
 
@@ -122,15 +126,20 @@ function claim(key: string, cooldownMs: number, now: number): boolean {
 
 function deliver(
   notice: ShellNotice,
-  key: string,
-  cooldownMs: number,
+  {
+    key,
+    cooldownMs,
+    alreadyLogged = false,
+  }: { key: string; cooldownMs: number; alreadyLogged?: boolean },
 ): NotifyOutcome {
   const now = clock()
   if (!claim(key, cooldownMs, now)) return "deduped"
   if (!shellIsTaking(now)) {
-    consola.warn(
-      `Notice for the person (no Maximal app is running to show it): ${notice.message}`,
-    )
+    if (!alreadyLogged) {
+      consola.warn(
+        `Notice for the person (no Maximal app is running to show it): ${notice.message}`,
+      )
+    }
     return "logged"
   }
   queueNotice(notice)
@@ -170,8 +179,11 @@ export function notifyUser(options: NotifyUserOptions): NotifyOutcome {
       level: options.level ?? spec.level,
       target,
     },
-    options.dedupeKey ?? keyFor(code, spec, params),
-    options.cooldownMs ?? DEFAULT_COOLDOWN_MS,
+    {
+      key: options.dedupeKey ?? keyFor(code, spec, params),
+      cooldownMs: options.cooldownMs ?? DEFAULT_COOLDOWN_MS,
+      alreadyLogged: options.alreadyLogged,
+    },
   )
 }
 
@@ -238,8 +250,10 @@ export function notifyFromPlugin(
       level: spec.level,
       target,
     },
-    `${event.pluginId}:${code}:${sortedParams}`,
-    PLUGIN_COOLDOWN_MS,
+    {
+      key: `${event.pluginId}:${code}:${sortedParams}`,
+      cooldownMs: PLUGIN_COOLDOWN_MS,
+    },
   )
 }
 

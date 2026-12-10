@@ -1,9 +1,10 @@
 /**
  * Bring a deep link's item into view: the element on the target's page that
  * carries `data-focus-key="<focus>"` is scrolled to, focused and briefly
- * highlighted with the focus ring (`.deep-link-target`). Items render as their
- * data arrives, so this waits a few seconds for one to appear; an item that
- * never does (resolved, deleted) leaves the person on its page, with no error.
+ * highlighted with the focus ring (`.deep-link-target`). Items render, or are
+ * unhidden, as their data arrives, so this waits a few seconds for one to
+ * appear; an item that never does (resolved, deleted) leaves the person on its
+ * page, with no error.
  * Smooth scrolling only without `prefers-reduced-motion: reduce`. The element
  * last revealed keeps `data-deep-link-revealed` until the next reveal, so a
  * test can see where a link landed after the highlight has gone.
@@ -24,7 +25,10 @@ function findItem(root: ParentNode, link: DeepLink): HTMLElement | null {
   if (link.focus === null) return null;
   const key = CSS.escape(link.focus);
   const section = CSS.escape(link.section);
-  return root.querySelector<HTMLElement>(`[data-section="${section}"] [data-focus-key="${key}"]`);
+  const item = root.querySelector<HTMLElement>(`[data-section="${section}"] [data-focus-key="${key}"]`);
+  // An item that is there but hidden (a banner with nothing to say yet) can't
+  // take focus: wait for it to show.
+  return item?.closest("[hidden]") ? null : item;
 }
 
 function prefersReducedMotion(): boolean {
@@ -74,6 +78,6 @@ export function revealDeepLink(link: DeepLink, root: Document = document): void 
     window.clearTimeout(timer);
     if (cancelPending === stop) cancelPending = null;
   };
-  observer.observe(root.body, { childList: true, subtree: true });
+  observer.observe(root.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
   cancelPending = stop;
 }

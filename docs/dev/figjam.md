@@ -78,12 +78,22 @@ build embeds them (text imports, so a compiled Maximal can write the plugin with
    the name reduced to `a-z0-9-` plus a short hash of the exact name), so a
    menu item that has gone stale still targets the right panel.
 
+   A request nobody answers expires after five minutes, and the panel sends
+   it once more by itself. When that one expires too (no new request from the
+   panel within five seconds), Maximal raises `figjam-pair-expired` (param
+   `name`): "FigJam panel “grumpy-lynx” wasn’t approved in time", saying to
+   choose **Ask again** in the panel's Settings; a click opens FigJam's page.
+
 If the preferred port is taken (for example by `bun run figjam:bridge`), the
 bridge uses the next free port above it and the status shows both (**Port** and
 **Preferred port (in use)**). The Figma plugin doesn't change: the panel
 reaches the bridge through Maximal, which follows the bridge to its new port.
 Only when 64 ports in a row are taken is the status an error that names the
-port, with **Try again**. Point the `figjam` CLI at the port the status shows
+port, with **Try again**. When that happens as the plugin starts (or the
+bridge fails to start for another reason), Maximal raises
+`figjam-bridge-failed`, "FigJam connection didn’t start"; a click opens
+FigJam's page with the error and **Try again**. A failed **Try again** says so
+on the page only. Point the `figjam` CLI at the port the status shows
 (`--port`). The plugin is
 `packages/plugin-figjam`; it's a thin shell over `startBridge` and the
 figjam-plugin build (see Embedding). It declares the bridge as the exclusive
@@ -396,6 +406,7 @@ const bridge = await startBridge({
   hostname: "127.0.0.1",
   dataDir, // default: the data directory described below
   relayKey, // default: createRelayKey(), new for this start
+  pairTtlS: 300, // seconds a pairing request waits (default: FIGJAM_PAIR_TTL_S, else 300)
   onEvent: (e) => { /* BridgeEvent */ },
 })
 bridge.port // the port actually bound

@@ -22,6 +22,8 @@ import {
   type ModelfileFile,
   modelfileSet,
 } from "~/lib/models/modelfiles"
+import { __resetNotifyUserForTests } from "~/lib/notify/notify-user"
+import { takePluginNotices } from "~/lib/plugins/notices"
 import { setModels, state } from "~/lib/runtime-state/state"
 
 function model(id: string, type = "chat", window = 200_000): Model {
@@ -77,6 +79,7 @@ const CATALOG = [model("claude-opus-5.5"), model("text-embed", "embeddings")]
 let warn: ReturnType<typeof spyOn<typeof consola, "warn">>
 let info: ReturnType<typeof spyOn<typeof consola, "info">>
 const originalModels = state.models
+const originalShellKey = state.shellApiKey
 
 beforeEach(() => {
   // The preload restores the spies.
@@ -84,9 +87,15 @@ beforeEach(() => {
   warn = spyOn(consola, "warn").mockImplementation(silent)
   info = spyOn(consola, "info").mockImplementation(silent)
   __resetModelfileStatusesForTests()
+  // A shell takes notices, so they are queued rather than logged.
+  state.shellApiKey = "modelfile-status-shell"
+  __resetNotifyUserForTests()
+  takePluginNotices()
 })
 
 afterEach(() => {
+  state.shellApiKey = originalShellKey
+  takePluginNotices()
   __resetRefusedSettingsForTests()
   __setContextLookupForTests(undefined)
   __resetModelfileStatusesForTests()
@@ -283,6 +292,29 @@ describe("reportModelfileStatuses", () => {
     reportModelfileStatuses([])
     reportModelfileStatuses(broken)
     expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  test("tells the person once per problem, landing on the Modelfile's row", () => {
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    const notices = takePluginNotices()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      code: "modelfile-problem",
+      params: { name: "ghost" },
+      message: `The Modelfile "ghost" isn't being used: FROM "claude-opus-5.5" isn't in the model catalog.`,
+      target: {
+        surface: "settings",
+        path: "models",
+        focus: "ghost",
+        open: "detail",
+      },
+    })
+    // Usable again: nothing to say. Broken again: told again.
+    reportModelfileStatuses(modelfileStatuses(ghost, CATALOG))
+    expect(takePluginNotices()).toEqual([])
+    reportModelfileStatuses(modelfileStatuses(ghost, [model("other")]))
+    expect(takePluginNotices()).toHaveLength(1)
   })
 
   test("warns again when the reason changes", () => {

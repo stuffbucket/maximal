@@ -62,6 +62,14 @@ const ruleFixture = <C extends NoticeCode>(
   gone: { params: gone, lands: { page: "rules" } },
 })
 
+/** Copilot refusals open the Account banner that shows Copilot's message. */
+const copilotFixture: Fixture<"copilot-quota"> = {
+  scenario: "upstream-rejection",
+  params: {},
+  lands: { item: { section: "account", key: "upstream-rejection" } },
+  gone: null,
+}
+
 const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
   connected: {
     scenario: "connectors-detail-ready",
@@ -177,6 +185,40 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
     lands: { item: { section: "apps", key: "claude-desktop" } },
     gone: null,
   },
+  // Background failures: FigJam, Modelfiles, config.json, Copilot.
+  "figjam-pair-expired": {
+    scenario: "figjam-ready",
+    params: { connectorId: "figjam", name: "Roadmap workshop" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", name: "Roadmap workshop" },
+      lands: { page: "connectors" },
+    },
+  },
+  "figjam-bridge-failed": {
+    scenario: "figjam-port-in-use",
+    params: { connectorId: "figjam" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired" },
+      lands: { page: "connectors" },
+    },
+  },
+  "modelfile-problem": {
+    scenario: "signed-in",
+    params: { name: "local-llama" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: { params: { name: "deleted-modelfile" }, lands: { page: "models" } },
+  },
+  "config-unreadable": {
+    scenario: "signed-in",
+    params: {},
+    lands: { item: { section: "diagnostics", key: "config" } },
+    gone: null,
+  },
+  "copilot-quota": copilotFixture,
+  "copilot-rate-limited": copilotFixture,
+  "copilot-unavailable": copilotFixture,
   "notification-test": {
     scenario: "signed-in",
     params: { testId: "t1" },

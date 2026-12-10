@@ -129,7 +129,7 @@ describe("every notice code leads somewhere the page resolves", () => {
   test("the page refuses what it can't open", () => {
     expect(resolveDeepLink({ surface: "settings", path: "nowhere" })).toBeNull()
     expect(
-      resolveDeepLink({ surface: "settings", path: "account", focus: "x" }),
+      resolveDeepLink({ surface: "settings", path: "connectors", focus: "x" }),
     ).toBeNull()
     expect(
       resolveDeepLink({
@@ -211,6 +211,8 @@ describe("every notice code a plugin sends is registered", () => {
         "connected",
         "connector-error",
         "connector-sign-in-needed",
+        "figjam-bridge-failed",
+        "figjam-pair-expired",
         "figjam-pair-requested",
         "images-approval-requested",
         "sign-in-not-saved",

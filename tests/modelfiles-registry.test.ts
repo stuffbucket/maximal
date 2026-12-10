@@ -178,14 +178,27 @@ describe("createModelfileRegistry", () => {
   })
 
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "logs a file it can't read once, until it can",
+    "lists a file it can't read as invalid, and logs it once, until it can",
     () => {
       const warn = silentWarn()
       const file = write("locked.Modelfile", "FROM claude-opus-5.5\n")
       fs.chmodSync(file, 0o000)
       const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
-      expect(registry.current().size).toBe(0)
-      registry.refresh?.()
+      const locked = registry.current()
+      expect(locked.size).toBe(0)
+      expect(locked.files).toEqual([
+        {
+          file,
+          name: "locked",
+          result: {
+            ok: false,
+            line: null,
+            message: "the file can't be read (EACCES)",
+          },
+        },
+      ])
+      // Still unreadable: the same set, so nothing downstream reworks it.
+      expect(registry.refresh?.()).toBe(locked)
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]?.[0])).toContain(file)
 

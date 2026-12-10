@@ -714,8 +714,8 @@ impl Drop for Sidecar {
 /// Snapshot of the last non-fatal upstream rejection (quota exhausted,
 /// model not on plan, transient upstream error). Pulled from the
 /// sidecar's `/settings/api/auth/github/status` endpoint and used to
-/// drive the ATTENTION tray icon and a one-shot OS notification on
-/// rejection-state entry.
+/// drive the ATTENTION tray icon and tooltip. The sidecar raises the
+/// notification for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RejectionSnapshot {
     pub(super) message: String,
@@ -738,32 +738,16 @@ impl LastRejection {
         self.0.lock().expect("rejection mutex poisoned").clone()
     }
 
-    /// Returns true if the state transitioned from None → Some. Callers
-    /// use that signal to fire the one-shot OS notification.
-    pub(super) fn set(&self, next: Option<RejectionSnapshot>) -> RejectionTransition {
+    /// Stores `next`; true when it differs from what was stored, so the
+    /// tray needs refreshing.
+    pub(super) fn set(&self, next: Option<RejectionSnapshot>) -> bool {
         let mut guard = self.0.lock().expect("rejection mutex poisoned");
-        let prev = guard.clone();
-        if prev == next {
-            return RejectionTransition::Unchanged;
+        if *guard == next {
+            return false;
         }
-        *guard = next.clone();
-        match (prev, next) {
-            (None, Some(_)) => RejectionTransition::Entered,
-            (Some(_), None) => RejectionTransition::Cleared,
-            _ => RejectionTransition::Changed,
-        }
+        *guard = next;
+        true
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RejectionTransition {
-    Unchanged,
-    /// None → Some: notification fires here.
-    Entered,
-    /// Some → None: tray icon restores to NORMAL.
-    Cleared,
-    /// Some → Some(different): tray stays in ATTENTION, no re-notify.
-    Changed,
 }
 
 /// The latest available release, as last reported by the sidecar's

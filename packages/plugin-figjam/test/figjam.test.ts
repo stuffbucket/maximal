@@ -479,6 +479,38 @@ describe("FigJam plugin: pairing", () => {
     )
   })
 
+  test("an expired request is told about once the panel stops asking", async () => {
+    const loaded = await load({}, undefined, { pairTtlS: 1 })
+    await waitFor(statusIs(loaded, "plugin-not-built"))
+    await loaded.runAction("setup")
+    await waitFor(statusIs(loaded, "ready"))
+    const key = await generatedRelayKey()
+    const codes = () =>
+      loaded.testbed.events
+        .filter((event) => event.type === "notice")
+        .map((event) => event.notice?.code)
+
+    // The panel re-sends an expired request once by itself: not a lapse.
+    const first = openPanel("late-lynx", { protocols: [key] })
+    await first.next("pair-expired")
+    const again = openPanel("late-lynx", { protocols: [key] })
+    await again.next("pair-pending")
+    // Its second request expires too, and it stops asking.
+    await again.next("pair-expired")
+    await waitFor(() => codes().includes("figjam-pair-expired"), {
+      timeoutMs: 8000,
+    })
+    expect(codes()).toEqual([
+      "figjam-pair-requested",
+      "figjam-pair-requested",
+      "figjam-pair-expired",
+    ])
+    const expired = loaded.testbed.events.find(
+      (event) => event.notice?.code === "figjam-pair-expired",
+    )
+    expect(expired?.notice?.params).toEqual({ name: "late-lynx" })
+  }, 20_000)
+
   test("a forged Origin: null panel without the generated key raises no request", async () => {
     const loaded = await loadBuilt()
     const key = await generatedRelayKey()
@@ -671,6 +703,19 @@ describe("FigJam plugin: the port", () => {
       summary: `No free port from ${port} up`,
       actions: [{ id: "retry", label: "Try again" }],
     })
+    // Starting on its own, it says so; a Try again answers on the page.
+    const notices = () =>
+      loaded.testbed.events
+        .filter((event) => event.type === "notice")
+        .map((event) => event.notice)
+    expect(notices()).toEqual([
+      {
+        code: "figjam-bridge-failed",
+        message: `The FigJam bridge didn't start: No free port from ${port} up.`,
+      },
+    ])
+    await loaded.runAction("retry").catch(() => undefined)
+    expect(notices()).toHaveLength(1)
 
     blocker.stop(true)
     await loaded.runAction("retry")
