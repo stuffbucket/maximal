@@ -504,6 +504,7 @@ exports[`Work IQ end to end: boot → setup → tools → calls → config → s
               "params": {
                 "account": "e2e@contoso.com",
                 "connector": "Work IQ",
+                "connectorId": "workiq",
               },
               "plugin": "workiq",
               "target": {

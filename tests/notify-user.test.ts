@@ -12,14 +12,16 @@ import {
   ShellNotice,
   ShellNoticesResponse,
 } from "~/lib/config/settings-types"
+import { noticeTargetFor } from "~/lib/notify/codes"
 import {
   DEFAULT_COOLDOWN_MS,
   __resetNotifyUserForTests,
+  dedupeKeyFor,
   notifyFromPlugin,
   notifyUser,
   resolveNotice,
 } from "~/lib/notify/notify-user"
-import { noticeTargets, parseTargetHash, targetHash } from "~/lib/notify/target"
+import { parseTargetHash, targetHash } from "~/lib/notify/target"
 import { __resetOsNotificationsForTests } from "~/lib/os-notifications"
 import { MAX_QUEUED_NOTICES, takePluginNotices } from "~/lib/plugins/notices"
 import { state } from "~/lib/runtime-state/state"
@@ -33,15 +35,16 @@ function ok(target: unknown): boolean {
 }
 const originalShellKey = state.shellApiKey
 
-function rule(
-  id: string,
-  extra: Partial<Parameters<typeof notifyUser>[0]> = {},
-) {
+type RuleLimitOptions = Extract<
+  Parameters<typeof notifyUser>[0],
+  { code: "rule-limit" }
+>
+
+function rule(id: string, extra: Partial<RuleLimitOptions> = {}) {
   return notifyUser({
     code: "rule-limit",
     message: `Rule "${id}" reached its limit.`,
     params: { rule: id, label: id, used: "$4", limit: "$4" },
-    target: noticeTargets.rule(id),
     ...extra,
   })
 }
@@ -81,10 +84,52 @@ describe("dedupe and cooldown", () => {
   })
 
   test("a resolved condition that comes back notifies at once", () => {
-    expect(rule("daily", { dedupeKey: "rule:daily" })).toBe("queued")
-    expect(rule("daily", { dedupeKey: "rule:daily" })).toBe("deduped")
-    resolveNotice("rule:daily")
-    expect(rule("daily", { dedupeKey: "rule:daily" })).toBe("queued")
+    expect(rule("daily")).toBe("queued")
+    expect(rule("daily")).toBe("deduped")
+    resolveNotice("rule-limit", {
+      rule: "daily",
+      label: "other words",
+      used: "$5",
+      limit: "$4",
+    })
+    expect(rule("daily")).toBe("queued")
+    // An explicit key is resolved by the key.
+    expect(rule("daily", { dedupeKey: "custom" })).toBe("queued")
+    expect(rule("daily", { dedupeKey: "custom" })).toBe("deduped")
+    resolveNotice("custom")
+    expect(rule("daily", { dedupeKey: "custom" })).toBe("queued")
+  })
+
+  test("the default key is the code and its identifying params", () => {
+    expect(
+      dedupeKeyFor("rule-limit", {
+        rule: "daily",
+        label: "D",
+        used: "$1",
+        limit: "$4",
+      }),
+    ).toBe("rule-limit:daily")
+    expect(
+      dedupeKeyFor("connected", {
+        connectorId: "workiq",
+        connector: "Work IQ",
+      }),
+    ).toBe("connected:workiq")
+    expect(
+      dedupeKeyFor("figjam-pair-requested", {
+        connectorId: "figjam",
+        name: "Board A",
+      }),
+    ).toBe("figjam-pair-requested:figjam:Board A")
+    // Changing figures don't make a new condition.
+    expect(rule("daily")).toBe("queued")
+    expect(
+      notifyUser({
+        code: "rule-limit",
+        message: "m",
+        params: { rule: "daily", label: "Daily", used: "$9", limit: "$4" },
+      }),
+    ).toBe("deduped")
   })
 
   test("Infinity holds until resolved", () => {
@@ -102,11 +147,15 @@ describe("dedupe and cooldown", () => {
     ])
   })
 
-  test("the default key is the source, the code and the target", () => {
+  test("the code is part of the key", () => {
     expect(rule("daily")).toBe("queued")
-    expect(rule("daily", { source: { id: "other", name: "Other" } })).toBe(
-      "queued",
-    )
+    expect(
+      notifyUser({
+        code: "rule-ask",
+        message: "m",
+        params: { rule: "daily", label: "Daily", used: "$4", limit: "$4" },
+      }),
+    ).toBe("queued")
   })
 })
 
@@ -152,24 +201,83 @@ describe("without a shell", () => {
 })
 
 describe("targets", () => {
-  test("a target that doesn't fit the code's route is refused", () => {
+  test("each code's destination comes from its params", () => {
+    expect(
+      noticeTargetFor("rule-ask", {
+        rule: "daily",
+        label: "D",
+        used: "$4",
+        limit: "$4",
+      }),
+    ).toEqual({ surface: "rules", path: "rules", focus: "daily" })
+    expect(
+      noticeTargetFor("figjam-pair-requested", {
+        connectorId: "figjam",
+        name: "Board A",
+      }),
+    ).toEqual({
+      surface: "settings",
+      path: "connectors/figjam",
+      open: "request",
+    })
+    expect(
+      noticeTargetFor("connected", {
+        connectorId: "workiq",
+        connector: "Work IQ",
+      }),
+    ).toEqual({
+      surface: "settings",
+      path: "connectors/workiq",
+    })
+    expect(noticeTargetFor("notification-test", { testId: "t1" })).toEqual({
+      surface: "settings",
+      path: "appearance",
+      focus: "notifications",
+    })
+    rule("daily")
+    expect(takePluginNotices()[0].target).toEqual({
+      surface: "rules",
+      path: "rules",
+      focus: "daily",
+    })
+  })
+
+  test("a missing param is a compile error, not a wrong destination", () => {
     const error = spyOn(consola, "error").mockImplementation(quiet)
     try {
-      // rule-limit needs `rules` with a focus.
-      expect(rule("daily", { target: noticeTargets.settings("account") })).toBe(
-        "invalid",
-      )
       expect(
-        rule("daily", { target: { surface: "rules", path: "rules" } }),
+        notifyUser({
+          code: "connected",
+          message: "m",
+          // @ts-expect-error connectorId is required: it names the page.
+          params: { connector: "Work IQ" },
+        }),
       ).toBe("invalid")
-      // A surface that doesn't own the path.
       expect(
-        rule("daily", {
-          target: { surface: "settings", path: "rules", focus: "daily" },
+        notifyUser({
+          code: "rule-limit",
+          message: "m",
+          // @ts-expect-error rule is required: it names the row.
+          params: { label: "D", used: "$4", limit: "$4" },
         }),
       ).toBe("invalid")
       expect(takePluginNotices()).toEqual([])
-      expect(error).toHaveBeenCalledTimes(3)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  test("a param that can't be a path segment is refused", () => {
+    const error = spyOn(consola, "error").mockImplementation(quiet)
+    try {
+      expect(
+        notifyUser({
+          code: "connected",
+          message: "m",
+          params: { connectorId: "a/b", connector: "X" },
+        }),
+      ).toBe("invalid")
+      expect(error).toHaveBeenCalledTimes(1)
     } finally {
       error.mockRestore()
     }
@@ -180,9 +288,8 @@ describe("targets", () => {
       code: "rule-ask",
       message: "m",
       params: { rule: "daily", label: "Daily", used: "$4", limit: "$4" },
-      target: noticeTargets.rule("daily"),
     })
-    rule("daily", { level: "none" })
+    rule("weekly", { level: "none" })
     expect(takePluginNotices().map((n) => n.level)).toEqual([
       "critical",
       "none",
@@ -191,17 +298,30 @@ describe("targets", () => {
 
   test("the hash: segments and focus escaped like encodeURIComponent", () => {
     // The same cases as notifications.rs → a_target_becomes_the_hash_the_page_routes_on.
-    expect(targetHash(noticeTargets.connector("figjam", "request"))).toBe(
-      "connectors/figjam?open=request",
-    )
-    expect(targetHash(noticeTargets.rule("daily cap/€"))).toBe(
-      "rules?focus=daily%20cap%2F%E2%82%AC",
-    )
-    expect(targetHash(noticeTargets.modelfile("my-model:v1"))).toBe(
-      "models?focus=my-model%3Av1&open=detail",
-    )
     expect(
-      targetHash(noticeTargets.settings("appearance", "notifications")),
+      targetHash({
+        surface: "settings",
+        path: "connectors/figjam",
+        open: "request",
+      }),
+    ).toBe("connectors/figjam?open=request")
+    expect(
+      targetHash({ surface: "rules", path: "rules", focus: "daily cap/€" }),
+    ).toBe("rules?focus=daily%20cap%2F%E2%82%AC")
+    expect(
+      targetHash({
+        surface: "settings",
+        path: "models",
+        focus: "my-model:v1",
+        open: "detail",
+      }),
+    ).toBe("models?focus=my-model%3Av1&open=detail")
+    expect(
+      targetHash({
+        surface: "settings",
+        path: "appearance",
+        focus: "notifications",
+      }),
     ).toBe("appearance?focus=notifications")
   })
 
@@ -308,7 +428,11 @@ describe("plugin notices", () => {
       open: "request",
     })
     expect(pair.level).toBe("informational")
-    expect(pair.params).toEqual({ connector: "FigJam", name: "Board A" })
+    expect(pair.params).toEqual({
+      connector: "FigJam",
+      name: "Board A",
+      connectorId: "figjam",
+    })
     expect(other.target).toEqual({
       surface: "settings",
       path: "connectors/acme",

@@ -4,7 +4,9 @@
  * highlighted with the focus ring (`.deep-link-target`). Items render as their
  * data arrives, so this waits a few seconds for one to appear; an item that
  * never does (resolved, deleted) leaves the person on its page, with no error.
- * Smooth scrolling only without `prefers-reduced-motion: reduce`.
+ * Smooth scrolling only without `prefers-reduced-motion: reduce`. The element
+ * last revealed keeps `data-deep-link-revealed` until the next reveal, so a
+ * test can see where a link landed after the highlight has gone.
  */
 
 import type { DeepLink } from "../deep-link";
@@ -14,6 +16,7 @@ const WAIT_MS = 5_000;
 /** How long the highlight stays. */
 const HIGHLIGHT_MS = 2_000;
 const HIGHLIGHT_CLASS = "deep-link-target";
+const REVEALED_ATTRIBUTE = "data-deep-link-revealed";
 
 let cancelPending: (() => void) | null = null;
 
@@ -28,7 +31,13 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
 
-function highlight(element: HTMLElement): void {
+/** Scroll `element` into view, focus it and show the focus ring on it for a
+ *  moment. */
+export function revealElement(element: HTMLElement): void {
+  for (const previous of element.ownerDocument.querySelectorAll(`[${REVEALED_ATTRIBUTE}]`)) {
+    previous.removeAttribute(REVEALED_ATTRIBUTE);
+  }
+  element.setAttribute(REVEALED_ATTRIBUTE, "");
   element.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
   const madeFocusable = element.tabIndex < 0 && !element.hasAttribute("tabindex");
   if (madeFocusable) element.setAttribute("tabindex", "-1");
@@ -36,7 +45,9 @@ function highlight(element: HTMLElement): void {
   element.classList.add(HIGHLIGHT_CLASS);
   window.setTimeout(() => {
     element.classList.remove(HIGHLIGHT_CLASS);
-    if (madeFocusable) element.removeAttribute("tabindex");
+    if (madeFocusable && element.ownerDocument.activeElement !== element) {
+      element.removeAttribute("tabindex");
+    }
   }, HIGHLIGHT_MS);
 }
 
@@ -48,14 +59,14 @@ export function revealDeepLink(link: DeepLink, root: Document = document): void 
   if (link.focus === null) return;
   const now = findItem(root, link);
   if (now) {
-    highlight(now);
+    revealElement(now);
     return;
   }
   const observer = new MutationObserver(() => {
     const item = findItem(root, link);
     if (!item) return;
     stop();
-    highlight(item);
+    revealElement(item);
   });
   const timer = window.setTimeout(() => stop(), WAIT_MS);
   const stop = (): void => {

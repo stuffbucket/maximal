@@ -51,14 +51,15 @@ export function isSectionId(value: string): value is SectionId {
 export interface DeepLinkRoute {
   surface: NoticeSurface;
   path: string;
-  focus?: "rule" | "modelfile" | "api-key" | "card";
+  focus?: "rule" | "modelfile" | "api-key" | "app" | "card";
   open?: ReadonlyArray<NoticeOpen>;
 }
 
 export const DEEP_LINK_ROUTES: ReadonlyArray<DeepLinkRoute> = [
   { surface: "settings", path: "account" },
   { surface: "settings", path: "integrations" },
-  { surface: "settings", path: "apps" },
+  // An app's row in Apps (HarnessRow).
+  { surface: "settings", path: "apps", focus: "app" },
   { surface: "settings", path: "connectors" },
   // The connector's page (ConnectorsPanel); `request` opens the question it
   // is waiting on (ConnectorStatusBlock).

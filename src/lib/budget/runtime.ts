@@ -14,7 +14,6 @@ import { getConfig } from "~/lib/config/config"
 import { settingsEventBus } from "~/lib/config/settings-events"
 import { requestContext } from "~/lib/http/request-context"
 import { notifyUser } from "~/lib/notify/notify-user"
-import { noticeTargets } from "~/lib/notify/target"
 import { createCopilotProvider } from "~/lib/plugins/providers/copilot"
 import { currentPresence } from "~/lib/presence"
 import { state } from "~/lib/runtime-state/state"
@@ -151,10 +150,7 @@ export function getApprovalCenter(): ApprovalCenter {
     overrides: getOverrideRegistry(),
     notice: (notice) => {
       notifyUser({
-        code: notice.code,
-        message: notice.message,
-        params: notice.params,
-        target: noticeTargets.rule(notice.params.rule),
+        ...notice,
         source: { id: ATTENTION_SOURCE_ID, name: "Rules" },
         // The center notes each rule's event once per period already.
         cooldownMs: 0,

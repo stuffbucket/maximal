@@ -12,11 +12,7 @@
  * Pure and import-free at runtime, so the Settings bundle can use it too.
  */
 
-import type {
-  NoticeOpen,
-  NoticeSurface,
-  NoticeTarget,
-} from "../config/settings-types"
+import type { NoticeOpen, NoticeTarget } from "../config/settings-types"
 
 /** The hash, without its `#`, that opens `target`. */
 export function targetHash(target: NoticeTarget): string {
@@ -71,41 +67,3 @@ export function parseTargetHash(hash: string): ParsedTargetHash {
   }
   return { segments, focus, open }
 }
-
-/** Convenience builders for the targets most notices use. */
-export const noticeTargets = {
-  /** A Settings section, optionally an item on it
-   *  (`settings("appearance", "notifications")`). */
-  settings(section: string, focus?: string): NoticeTarget {
-    return {
-      surface: "settings",
-      path: section,
-      ...(focus === undefined ? {} : { focus }),
-    }
-  },
-  /** A connector's page; `open: "request"` opens the request it is waiting
-   *  on (a FigJam panel asking to pair). */
-  connector(id: string, open?: NoticeOpen): NoticeTarget {
-    return {
-      surface: "settings",
-      path: `connectors/${id}`,
-      ...(open === undefined ? {} : { open }),
-    }
-  },
-  /** A Modelfile in Models, its detail dialog open. */
-  modelfile(name: string): NoticeTarget {
-    return { surface: "settings", path: "models", focus: name, open: "detail" }
-  },
-  /** An API key in Integrations → API clients. */
-  apiKey(id: string): NoticeTarget {
-    return { surface: "settings", path: "api-clients", focus: id }
-  },
-  /** A rule in the Rules window. */
-  rule(id: string): NoticeTarget {
-    return { surface: "rules", path: "rules", focus: id }
-  },
-  /** A whole surface (`dashboard`, `sessions`, `rules`). */
-  surface(surface: Exclude<NoticeSurface, "settings">): NoticeTarget {
-    return { surface, path: surface }
-  },
-} as const

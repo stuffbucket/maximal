@@ -11,7 +11,12 @@ import { describe, expect, test } from "bun:test"
 import { readFileSync, readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 
-import { NOTICE_CODES, type NoticeCodeSpec } from "~/lib/notify/codes"
+import { NoticeTarget } from "~/lib/config/settings-types"
+import {
+  NOTICE_CODES,
+  type NoticeCodeSpec,
+  deriveTarget,
+} from "~/lib/notify/codes"
 
 import {
   DEEP_LINK_ROUTES,
@@ -99,25 +104,16 @@ describe("every notice code is worded in every locale", () => {
 describe("every notice code leads somewhere the page resolves", () => {
   for (const [code, spec] of codes) {
     test(code, () => {
-      const path = spec.route
-        .split("/")
-        .map((part) => (part.startsWith(":") ? "sample-id" : part))
-        .join("/")
-      const section = path.split("/")[0]
-      const surface =
-        (
-          section === "rules"
-          || section === "dashboard"
-          || section === "sessions"
-        ) ?
-          section
-        : "settings"
-      const route = resolveDeepLink({
-        surface,
-        path,
-        ...(spec.focus ? { focus: "sample-item" } : {}),
-        ...(spec.open === undefined ? {} : { open: spec.open }),
-      })
+      const params = Object.fromEntries(
+        spec.params.map((name) => [name.replace(/\?$/, ""), "sample-id"]),
+      )
+      const target = deriveTarget(spec, params)
+      expect(target, `${code} derives a target`).not.toBeNull()
+      expect(
+        NoticeTarget.safeParse(target).success,
+        `${code}'s target parses`,
+      ).toBe(true)
+      const route = target && resolveDeepLink(target)
       expect(route, `${code} → ${spec.route}`).not.toBeNull()
     })
   }
@@ -161,17 +157,20 @@ describe("every notice code leads somewhere the page resolves", () => {
       "utf8",
     )
     const body = rust.slice(rust.indexOf("pub(super) fn target_for_kind"))
-    const paths = [
+    const targets = [
       ...body
         .slice(0, body.indexOf("\n}\n"))
-        .matchAll(/NoticeTarget::settings\("([^"]+)"\)/g),
-    ].map((match) => match[1])
-    expect(paths.length).toBeGreaterThan(0)
-    for (const path of paths) {
-      expect(
-        resolveDeepLink({ surface: "settings", path }),
-        path,
-      ).not.toBeNull()
+        .matchAll(
+          /NoticeTarget::settings\("([^"]+)"\)(?:\.focused\("([^"]+)"\))?/g,
+        ),
+    ].map(([, path, focus]) => ({
+      surface: "settings" as const,
+      path,
+      ...(focus ? { focus } : {}),
+    }))
+    expect(targets.length).toBeGreaterThan(0)
+    for (const target of targets) {
+      expect(resolveDeepLink(target), JSON.stringify(target)).not.toBeNull()
     }
   })
 })

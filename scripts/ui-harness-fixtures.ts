@@ -1147,6 +1147,55 @@ export function figjamDetail(stage?: FigjamStage): PluginDetailView {
   }
 }
 
+/**
+ * Images (packages/plugin-images/src/approval.ts) after Claude Code first
+ * asked for image tools: it asks through its status's attention and its
+ * "Allow image tools" action, not a request dialog.
+ */
+export function imagesAwaitingApproval(): PluginDetailView {
+  const manifest: PluginDetailView["manifest"] = {
+    id: "images",
+    kind: "extension",
+    displayName: "Images",
+    description: "Lets Claude Code generate and edit images, billed to your account within your Rules.",
+  }
+  const allow = {
+    id: "allow-image-tools",
+    label: "Allow image tools",
+    kind: "primary" as const,
+    confirm:
+      "Allow Claude Code to generate and edit images? Each image is billed to your account, within your Budget limits.",
+  }
+  const summary = "Claude Code wants to generate images. Each image is billed to your account."
+  return {
+    id: manifest.id,
+    kind: manifest.kind,
+    source: "built-in",
+    displayName: manifest.displayName,
+    description: manifest.description,
+    manifest,
+    enabled: true,
+    lifecycle: "active",
+    status: {
+      state: "needs-setup",
+      code: "approval-needed",
+      summary: "Waiting for your approval",
+      detail: summary,
+      actions: [allow],
+      attention: { summary, actions: [allow] },
+    },
+    toolCounts: toolCounts([]),
+    toolsSource: "none",
+    clients: [],
+    access: [],
+    endpoint: "",
+    settingsVersion: 1,
+    config: {},
+    configSchema: { type: "object", properties: {} },
+    tools: [],
+  }
+}
+
 /** `GET /settings/api/plugins/attention`: each enabled, running plugin whose status asks for the person. */
 export function pluginAttentionItems(plugins: ReadonlyArray<PluginDetailView>): PluginsAttentionResponse["attention"] {
   return plugins.flatMap((p) =>
@@ -2103,6 +2152,11 @@ export const SCENARIOS = {
   "figjam-pairing": {
     ...healthy("FigJam · a panel is waiting for approval (review dialog, tray Approve / Deny)"),
     connectors: [workiqDetail({ stage: "ready" }), figjamDetail("pairing")],
+  },
+
+  "images-approval": {
+    ...healthy("Images · Claude Code asked for image tools (Allow image tools)"),
+    connectors: [workiqDetail({ stage: "ready" }), imagesAwaitingApproval()],
   },
 
   "figjam-pairing-two": {
