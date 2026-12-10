@@ -942,6 +942,12 @@
   "native-notice-rule-ask-body": "{used} of {limit} used. Requests are refused until you allow more. Click to choose.",
   "native-notice-rule-paused-title": "Rule “{label}” paused requests",
   "native-notice-rule-paused-body": "{used} of {limit} used. Requests waiting: {count}. Click to resume them, allow more or cancel them.",
+  "native-notice-app-conflict-title": "Maximal couldn’t update {app}",
+  "native-notice-app-conflict-body": "{app} may not be going through Maximal. Click to see what’s in the way and how to fix it.",
+  "native-notice-app-owned-elsewhere-title": "Another Maximal now routes {app}",
+  "native-notice-app-owned-elsewhere-body": "Another Maximal profile on this computer took over {app}, so this one switched it off. Click to connect {app} here again.",
+  "native-notice-restart-claude-desktop-title": "Restart {app}",
+  "native-notice-restart-claude-desktop-body": "Maximal updated {app}’s settings. If {app} is open, quit and reopen it to keep using Maximal.",
 
   "native-quit-title": "Quit Maximal?",
   "native-quit-body": "Any apps connected to Maximal will be disconnected.",
