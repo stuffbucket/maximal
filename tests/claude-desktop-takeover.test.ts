@@ -719,10 +719,9 @@ describe("a person's own gateway on the marker's maximal entry stays theirs", ()
     const catalog = readJson(
       path.join(import.meta.dir, "..", "shell", "src", "i18n", "en.json"),
     )
-    // Asserted against the restore above: the other gateway is kept and
-    // turning routing off switches back to it.
     expect(catalog["apps-takeover-body"]).toBe(
-      "Maximal found another gateway in {appName} and didn’t change it. Take over switches {appName} to Maximal and keeps the other gateway, so turning routing off switches back to it.",
+      "An existing gateway configuration was found. Use Maximal instead?",
     )
+    expect(catalog["apps-profile-name"]).toBe("Profile: {name}")
   })
 })

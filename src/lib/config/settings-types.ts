@@ -489,6 +489,8 @@ export const AppEntry = z.object({
   install: AppInstallHint.nullable(),
   /** Pi agent directory currently selected by this profile. */
   config_directory: z.string().optional(),
+  /** Claude Desktop's selected profile, when it has a safe display name. */
+  profile_name: z.string().nullable().optional(),
   /** Non-null when enabling was refused because the app's config already
    *  has a setting we don't own (e.g. a user-set ANTHROPIC_BASE_URL or
    *  apiKeyHelper). The UI surfaces this so the user knows why the toggle

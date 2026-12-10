@@ -65,6 +65,7 @@ const DESKTOP_ENTRY = {
   status: "ready",
   installs: [],
   install: null,
+  profile_name: "Default",
 }
 
 test("after enabling: a restart dialog with the sign-in note; Got it dismisses and returns focus", async ({
@@ -452,8 +453,9 @@ test("another gateway: Take over on the left, Close on the right and focused", a
   const takeOver = dialog(page)
 
   await expect(takeOver).toContainText(
-    "Maximal found another gateway in Claude and didn’t change it.",
+    "An existing gateway configuration was found. Use Maximal instead?",
   )
+  await expect(takeOver).toContainText("Profile: Default")
   await expect(takeOver).not.toContainText("Cowork")
   await expect(takeOver.getByRole("button")).toHaveText(["Take over", "Close"])
   await expect(takeOver.getByRole("button", { name: "Close" })).toBeFocused()

@@ -1,5 +1,6 @@
 import type { AppEntry } from "~/lib/config/settings-types"
 
+import { appliedProfileDisplayName } from "~/apps/claude-desktop/profile-display"
 import { claudeDesktopPluginClient } from "~/lib/plugins/clients/claude-desktop"
 import { removePluginClientEntries } from "~/lib/plugins/clients/sync"
 import { notifyPluginsChanged, syncPluginClients } from "~/lib/plugins/runtime"
@@ -10,6 +11,7 @@ import { claudeDesktopCli } from "./cli"
 import {
   configLibraryConflict,
   DESKTOP_KEY_LABEL,
+  getClaude3pDir,
   isConfigLibraryApplied,
 } from "./config"
 import { claudeAppInstalled, detectClaudeAppInstallations } from "./detect"
@@ -44,6 +46,7 @@ export const claudeDesktopApp: ClientApp = {
         ...installation,
       })),
       install: null,
+      profile_name: appliedProfileDisplayName(getClaude3pDir()),
       conflict: conflict ?? configLibraryConflict(),
     })
   },

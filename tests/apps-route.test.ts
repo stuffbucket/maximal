@@ -781,9 +781,11 @@ describe("POST /apps/claude-desktop/toggle: another gateway", () => {
     const body = (await res.json()) as {
       enabled: boolean
       conflict: string | null
+      profile_name?: string | null
     }
     expect(body.enabled).toBe(false)
     expect(body.conflict).toBe("foreign-gateway-profile")
+    expect(body.profile_name).toBe("Work")
     // The refused enable isn't recorded as the user's intent.
     expect(getConfig().apps?.claudeDesktop?.enabled).not.toBe(true)
   })

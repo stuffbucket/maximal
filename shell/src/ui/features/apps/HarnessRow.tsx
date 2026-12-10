@@ -275,6 +275,11 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
         </Callout>
       )}
       <p>{connectBody}</p>
+      {canTakeOver && app.profile_name && (
+        <p className="form__hint">
+          {t("apps-profile-name", { name: app.profile_name })}
+        </p>
+      )}
       {canConfigure && app.config_directory && (
         <details>
           <summary>{t("connectors-config-advanced")}</summary>
