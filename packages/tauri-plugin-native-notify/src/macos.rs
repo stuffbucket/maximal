@@ -94,7 +94,16 @@ define_class!(
             response: &UNNotificationResponse,
             completion_handler: &block2::DynBlock<dyn Fn()>,
         ) {
-            activation::dispatch(activation_from(response));
+            // A panic must not unwind through UserNotifications' Objective-C
+            // frames: the shell's handler can open windows inline here.
+            let activation = activation_from(response);
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                activation::dispatch(activation)
+            }))
+            .is_err()
+            {
+                eprintln!("[native-notify] notification click handler panicked");
+            }
             completion_handler.call(());
         }
     }
