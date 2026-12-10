@@ -105,6 +105,13 @@ impl AppProfile {
 
 pub(super) struct AppDataDir(pub(super) PathBuf);
 
+/// The profile's app-data root. Setup resolves it and manages `AppDataDir`
+/// before anything spawns, so `None` means setup never got that far; callers
+/// treat it as a failure instead of panicking.
+pub(super) fn app_data_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.try_state::<AppDataDir>().map(|dir| dir.0.clone())
+}
+
 pub(super) struct RuntimeExiting(std::sync::atomic::AtomicBool);
 
 impl RuntimeExiting {
@@ -235,15 +242,26 @@ impl ManagedEndpoint {
         }))
     }
 
+    /// Every endpoint operation is a short field update that leaves the state
+    /// consistent even if a holder panicked, so a poisoned lock is recovered
+    /// instead of turning one panic into a panic on every later `current()`.
+    fn lock(&self) -> std::sync::MutexGuard<'_, EndpointState> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub(super) fn set_preferred_port(&self, port: Option<u16>) {
-        let mut state = self.0.lock().expect("endpoint mutex poisoned");
+        let mut state = self.lock();
         if state.generation == 0 {
             state.selected_port = port;
         }
     }
 
     fn begin_generation(&self, profile: AppProfile) -> SpawnGeneration {
-        let mut state = self.0.lock().expect("endpoint mutex poisoned");
+        // Generate before locking: nothing that can panic runs under the lock.
+        let nonce = generate_nonce();
+        let mut state = self.lock();
         state.generation = state.generation.wrapping_add(1);
         state.current = None;
         SpawnGeneration {
@@ -251,21 +269,21 @@ impl ManagedEndpoint {
             requested_port: state
                 .selected_port
                 .unwrap_or_else(|| profile.initial_port()),
-            nonce: generate_nonce(),
+            nonce,
         }
     }
 
     pub(super) fn current(&self) -> Option<SidecarEndpoint> {
-        self.0.lock().expect("endpoint mutex poisoned").current
+        self.lock().current
     }
 
     fn is_pending(&self, generation: u64) -> bool {
-        let state = self.0.lock().expect("endpoint mutex poisoned");
+        let state = self.lock();
         state.generation == generation && state.current.is_none()
     }
 
     fn expire_pending(&self, generation: u64) -> bool {
-        let mut state = self.0.lock().expect("endpoint mutex poisoned");
+        let mut state = self.lock();
         if state.generation != generation || state.current.is_some() {
             return false;
         }
@@ -274,7 +292,7 @@ impl ManagedEndpoint {
     }
 
     fn clear_generation(&self, generation: u64) {
-        let mut state = self.0.lock().expect("endpoint mutex poisoned");
+        let mut state = self.lock();
         if state.generation == generation {
             state.current = None;
         }
@@ -284,7 +302,7 @@ impl ManagedEndpoint {
     /// allowed only before any remote capability exists; after that, changing
     /// ports would leave a capability behind that Tauri cannot revoke.
     fn prepare_dynamic_retry(&self, generation: u64, requested_port: u16) -> bool {
-        let mut state = self.0.lock().expect("endpoint mutex poisoned");
+        let mut state = self.lock();
         if state.generation != generation
             || state.current.is_some()
             || requested_port == 0
@@ -298,23 +316,15 @@ impl ManagedEndpoint {
     }
 
     fn has_capability(&self, port: u16) -> bool {
-        self.0
-            .lock()
-            .expect("endpoint mutex poisoned")
-            .capability_ports
-            .contains(&port)
+        self.lock().capability_ports.contains(&port)
     }
 
     fn mark_capability(&self, port: u16) {
-        self.0
-            .lock()
-            .expect("endpoint mutex poisoned")
-            .capability_ports
-            .insert(port);
+        self.lock().capability_ports.insert(port);
     }
 
     fn activate(&self, generation: u64, port: u16) -> bool {
-        let mut state = self.0.lock().expect("endpoint mutex poisoned");
+        let mut state = self.lock();
         if state.generation != generation || state.current.is_some() {
             return false;
         }
@@ -988,6 +998,9 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
     // Windows, and the `maximal` package's /usr/bin/maximal for the Linux
     // maximal-desktop package (which bundles no sidecar).
     let profile = *app.state::<AppProfile>();
+    let data_dir = app_data_dir(app).ok_or_else(|| {
+        tauri::Error::Anyhow(std::io::Error::other("the app-data directory is not resolved").into())
+    })?;
     let spawn = app.state::<ManagedEndpoint>().begin_generation(profile);
     let port = spawn.requested_port.to_string();
     let identifier = app.config().identifier.clone();
@@ -1011,7 +1024,7 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
         .env("MAXIMAL_APP_PROFILE", profile.as_env())
         .env("MAXIMAL_INSTANCE_ID", &identifier)
         .env("MAXIMAL_INSTANCE_NONCE", &spawn.nonce)
-        .env("COPILOT_API_HOME", app.state::<AppDataDir>().0.as_os_str());
+        .env("COPILOT_API_HOME", data_dir.as_os_str());
     if profile != AppProfile::Production {
         cmd = cmd.env("MAXIMAL_UPDATE_POLICY", "disabled");
     }
@@ -1112,10 +1125,13 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
                             "[shell] preferred port {} failed before readiness; retrying with a kernel-selected port",
                             event_spawn.requested_port
                         );
-                        let preferred_file = preferred_port_file(&handle.state::<AppDataDir>().0);
-                        if let Err(err) = std::fs::remove_file(preferred_file) {
-                            if err.kind() != std::io::ErrorKind::NotFound {
-                                eprintln!("[shell] could not clear failed preferred port: {err}");
+                        if let Some(data_dir) = app_data_dir(&handle) {
+                            if let Err(err) = std::fs::remove_file(preferred_port_file(&data_dir)) {
+                                if err.kind() != std::io::ErrorKind::NotFound {
+                                    eprintln!(
+                                        "[shell] could not clear failed preferred port: {err}"
+                                    );
+                                }
                             }
                         }
                         send_event(&handle, RuntimeEvent::State(SidecarState::Starting));
@@ -1210,7 +1226,10 @@ fn handle_sidecar_stdout(app: &AppHandle, spawn: &SpawnGeneration, identifier: &
             return;
         }
         if *app.state::<AppProfile>() != AppProfile::Production {
-            if let Err(err) = write_preferred_port(&app.state::<AppDataDir>().0, ready.port) {
+            let persisted = app_data_dir(app)
+                .ok_or_else(|| std::io::Error::other("the app-data directory is not resolved"))
+                .and_then(|data_dir| write_preferred_port(&data_dir, ready.port));
+            if let Err(err) = persisted {
                 let reason = format!("could not persist preferred sidecar port: {err}");
                 eprintln!("[shell] {reason}");
                 app.state::<LastSidecarError>().set(Some(reason));
@@ -1277,13 +1296,20 @@ fn register_remote_capability(app: &AppHandle, port: u16) -> tauri::Result<()> {
 /// the Terminated handler stays synchronous. Development waits for this
 /// one-shot before exiting, allowing app:dev to replace the failed shell.
 fn reconcile_claude_code_revert(app: &AppHandle, exit_after: bool) {
-    let command = match app.shell().sidecar("maximal") {
-        Ok(c) => c
+    let command = match (app.shell().sidecar("maximal"), app_data_dir(app)) {
+        (Ok(c), Some(data_dir)) => c
             .args(["app", "claude-code", "--disable"])
             .set_process_group(true)
             .env("HOST", LOOPBACK_HOST)
-            .env("COPILOT_API_HOME", app.state::<AppDataDir>().0.as_os_str()),
-        Err(err) => {
+            .env("COPILOT_API_HOME", data_dir.as_os_str()),
+        (Ok(_), None) => {
+            eprintln!("[shell] could not build claude-code revert command: the app-data directory is not resolved");
+            if exit_after {
+                send_event(app, RuntimeEvent::Exit(1));
+            }
+            return;
+        }
+        (Err(err), _) => {
             eprintln!("[shell] could not build claude-code revert command: {err}");
             if exit_after {
                 send_event(app, RuntimeEvent::Exit(1));

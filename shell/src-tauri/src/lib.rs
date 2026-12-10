@@ -192,6 +192,11 @@ fn main_window_constraints(surface: &str) -> WindowSizeConstraints {
     }
 }
 
+fn is_usable_scale_factor(scale_factor: f64) -> bool {
+    scale_factor.is_finite() && scale_factor > 0.0
+}
+
+/// `scale_factor` must satisfy `is_usable_scale_factor`.
 fn fitted_main_window_inner_size(
     work_area_size: PhysicalSize<u32>,
     scale_factor: f64,
@@ -276,6 +281,12 @@ fn normalize_restored_main_window_geometry(window: &WebviewWindow) -> tauri::Res
     let Some(monitor) = monitor else {
         return Ok(());
     };
+    // `LogicalSize::to_physical` asserts a finite, positive scale. A monitor
+    // reporting anything else leaves the restored geometry as it is.
+    let scale_factor = monitor.scale_factor();
+    if !is_usable_scale_factor(scale_factor) {
+        return Ok(());
+    }
     let work_area = monitor.work_area();
     let inner_size = window.inner_size()?;
     let outer_size = window.outer_size()?;
@@ -284,7 +295,7 @@ fn normalize_restored_main_window_geometry(window: &WebviewWindow) -> tauri::Res
         outer_size.height.saturating_sub(inner_size.height),
     );
     let margin = LogicalSize::new(MAIN_WINDOW_WORK_AREA_MARGIN, MAIN_WINDOW_WORK_AREA_MARGIN)
-        .to_physical::<u32>(monitor.scale_factor());
+        .to_physical::<u32>(scale_factor);
     let available_outer = PhysicalSize::new(
         work_area.size.width.saturating_sub(margin.width),
         work_area.size.height.saturating_sub(margin.height),
@@ -295,8 +306,7 @@ fn normalize_restored_main_window_geometry(window: &WebviewWindow) -> tauri::Res
     );
 
     if inner_size.width > available_inner.width || inner_size.height > available_inner.height {
-        let fitted =
-            fitted_main_window_inner_size(work_area.size, monitor.scale_factor(), frame_size);
+        let fitted = fitted_main_window_inner_size(work_area.size, scale_factor, frame_size);
         let fitted_outer = outer_size_for_inner(fitted, frame_size);
         window.set_size(fitted)?;
         window.set_position(centered_main_window_position(fitted_outer, work_area))?;
@@ -2485,12 +2495,16 @@ fn install_dock_menu(app: &AppHandle) {
     if let Some(delegate) = ns_app.delegate() {
         unsafe {
             let cls: *const objc2::runtime::AnyClass = objc2::msg_send![&*delegate, class];
-            let _ = class_addMethod(
+            // False means the delegate class already implements the method,
+            // so the right-click Dock menu would not be Maximal's.
+            if !class_addMethod(
                 cls.cast(),
                 sel!(applicationDockMenu:),
                 application_dock_menu,
                 c"@@:@".as_ptr(),
-            );
+            ) {
+                eprintln!("[shell] could not add applicationDockMenu: to the app delegate; the Dock menu is unavailable");
+            }
         }
     }
 }
@@ -3567,7 +3581,7 @@ fn ensure_windows_taskbar_window(app: &AppHandle) {
 /// The profile-specific app-data root resolved once during setup and passed
 /// explicitly to every sidecar as `COPILOT_API_HOME`.
 fn maximal_data_dir(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.state::<AppDataDir>().0.clone())
+    sidecar_runtime::app_data_dir(app)
 }
 
 fn do_reveal_config_dir(app: &AppHandle) {
@@ -3770,7 +3784,7 @@ fn close_window_action(is_windows: bool) -> CloseWindowAction {
 fn attach_main_window_behavior(app: &AppHandle, window: &tauri::WebviewWindow) {
     let window_clone = window.clone();
     let app_clone = app.clone();
-    let was_maximized = Mutex::new(window.is_maximized().unwrap_or(false));
+    let was_maximized = std::sync::atomic::AtomicBool::new(window.is_maximized().unwrap_or(false));
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -3786,14 +3800,9 @@ fn attach_main_window_behavior(app: &AppHandle, window: &tauri::WebviewWindow) {
             let Ok(is_maximized) = window_clone.is_maximized() else {
                 return;
             };
-            let returned_to_normal = {
-                let mut previous = was_maximized
-                    .lock()
-                    .expect("main window maximized mutex poisoned");
-                let returned_to_normal = *previous && !is_maximized;
-                *previous = is_maximized;
-                returned_to_normal
-            };
+            let returned_to_normal = was_maximized
+                .swap(is_maximized, std::sync::atomic::Ordering::SeqCst)
+                && !is_maximized;
             if returned_to_normal {
                 let surface = app_clone.state::<MainSurfaceState>().get();
                 let _ = apply_main_surface_constraints(&window_clone, &surface);
@@ -4279,7 +4288,12 @@ async fn uninstall_maximal(app: AppHandle, purge: bool) -> Result<(), String> {
         .map_err(|err| format!("could not build uninstall command: {err}"))?
         .args(args)
         .env("HOST", LOOPBACK_HOST)
-        .env("COPILOT_API_HOME", app.state::<AppDataDir>().0.as_os_str());
+        .env(
+            "COPILOT_API_HOME",
+            maximal_data_dir(&app)
+                .ok_or_else(|| "the app-data directory is not resolved".to_string())?
+                .as_os_str(),
+        );
     let output = command
         .output()
         .await
@@ -4674,6 +4688,18 @@ mod tests {
             })
             .count();
         assert!(adaptable * 100 >= opaque.len() * 35);
+    }
+
+    #[test]
+    fn accepts_only_finite_positive_scale_factors() {
+        use super::is_usable_scale_factor;
+
+        assert!(is_usable_scale_factor(1.0));
+        assert!(is_usable_scale_factor(2.0));
+        assert!(!is_usable_scale_factor(0.0));
+        assert!(!is_usable_scale_factor(-1.0));
+        assert!(!is_usable_scale_factor(f64::NAN));
+        assert!(!is_usable_scale_factor(f64::INFINITY));
     }
 
     #[test]
