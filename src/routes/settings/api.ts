@@ -2,7 +2,7 @@
  * Settings data API — `/settings/api/*`.
  *
  * Distinct from `/_debug/state`:
- * - Stable, schema-validated contract (src/lib/settings-types.ts).
+ * - Stable, schema-validated contract (src/lib/config/settings-types.ts).
  * - Always auth-gated (NOT in allowUnauthenticatedPaths); see the
  *   note in server.ts. The static Settings bundle, when/if mounted
  *   under `/settings/*`, can be unauthenticated for HTML/CSS/JS, but

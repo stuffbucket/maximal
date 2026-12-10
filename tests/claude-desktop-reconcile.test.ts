@@ -131,6 +131,16 @@ describe("keys", () => {
     expect(key).not.toBe("")
   })
 
+  test("an unreadable index doesn't mint a key", () => {
+    writeConfig({})
+    const lib = path.join(getClaude3pDir(home), "configLibrary")
+    fs.mkdirSync(lib, { recursive: true })
+    fs.writeFileSync(path.join(lib, "_meta.json"), "not-json")
+
+    expect(() => enableClaudeDesktopRouting(home)).toThrow(/isn't readable/)
+    expect(getConfig().auth?.apiKeyEntries ?? []).toEqual([])
+  })
+
   test("a refused enable doesn't mint a key", () => {
     writeConfig({})
     const lib = path.join(getClaude3pDir(home), "configLibrary")

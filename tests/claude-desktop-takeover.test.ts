@@ -410,10 +410,12 @@ describe("The marker's own stale entry with a Maximal key", () => {
 
 /** Another profile holds the marker; the person then picked their own
  *  gateway in Desktop. */
-function seedOtherMarkerWithCorpApplied(): string {
+function seedOtherMarkerWithCorpApplied(baseUrl?: string): string {
   fs.mkdirSync(getClaude3pDir(home), { recursive: true })
   fs.writeFileSync(topPath(), JSON.stringify({ unrelated: 1 }))
-  const { profileId } = applyConfigLibraryProfile(home)
+  const values =
+    baseUrl === undefined ? gatewayProfile(home) : gatewayProfile(home, baseUrl)
+  const { profileId } = applyConfigLibraryProfile(home, values)
   const state = readJson(statePath())
   state.ownerProfileId = profileIdForDirectory(path.join(home, "other"))
   fs.writeFileSync(statePath(), JSON.stringify(state))
@@ -484,17 +486,16 @@ describe("Take over does not bypass validation or other profiles", () => {
     expect(snapshotTree()).toEqual(before)
   })
 
-  test("another Maximal profile's routing needs its own transfer", () => {
-    applyConfigLibraryProfile(home)
+  test("another owner at this endpoint is reclaimed without transfer", () => {
+    const { profileId } = applyConfigLibraryProfile(home)
     const state = readJson(statePath())
     state.ownerProfileId = profileIdForDirectory(path.join(home, "other"))
     fs.writeFileSync(statePath(), JSON.stringify(state))
-    const before = snapshotTree()
 
     expect(
       applyConfigLibraryProfile(home, gatewayProfile(home), TAKE_OVER),
-    ).toMatchObject({ wrote: false, conflict: "other-maximal-config" })
-    expect(snapshotTree()).toEqual(before)
+    ).toMatchObject({ wrote: true, conflict: null, profileId })
+    expect(readJson(statePath()).ownerProfileId).toBe(currentProfileId())
   })
 
   test("another profile's marker whose profile was edited needs cleanup", () => {
@@ -515,28 +516,11 @@ describe("Take over does not bypass validation or other profiles", () => {
     expect(snapshotTree()).toEqual(before)
   })
 
-  test("Take over alone never takes another profile's marker, even with its gateway off", () => {
-    seedOtherMarkerWithCorpApplied()
-    const before = snapshotTree()
-
-    expect(configLibraryConflict(home)).toBe("other-maximal-config")
-    expect(enableClaudeDesktopRouting(home, TAKE_OVER)).toMatchObject({
-      wrote: false,
-      conflict: "other-maximal-config",
-    })
-    expect(
-      enableClaudeDesktopRouting(home, { overrideOtherMaximal: true }),
-    ).toMatchObject({ wrote: false, conflict: "foreign-gateway-profile" })
-    expect(snapshotTree()).toEqual(before)
-  })
-
-  test("both explicit overrides reuse the other profile's entry and keep its snapshot", () => {
+  test("Take over also reclaims a matching marker from another owner", () => {
     const otherEntry = seedOtherMarkerWithCorpApplied()
 
-    const result = enableClaudeDesktopRouting(home, {
-      overrideOtherMaximal: true,
-      overrideForeignGateway: true,
-    })
+    expect(configLibraryConflict(home)).toBe("foreign-gateway-profile")
+    const result = enableClaudeDesktopRouting(home, TAKE_OVER)
 
     expect(result).toMatchObject({
       wrote: true,
@@ -550,6 +534,28 @@ describe("Take over does not bypass validation or other profiles", () => {
     disableClaudeDesktopRouting(home)
     expect(readJson(metaPath()).appliedId).toBe("corp")
     expect(readJson(topPath())).toEqual({ unrelated: 1 })
+  })
+
+  test("a different endpoint still needs transfer before Take over", () => {
+    const otherEntry = seedOtherMarkerWithCorpApplied("http://127.0.0.1:6002")
+    const before = snapshotTree()
+
+    expect(configLibraryConflict(home)).toBe("other-maximal-config")
+    expect(enableClaudeDesktopRouting(home, TAKE_OVER)).toMatchObject({
+      wrote: false,
+      conflict: "other-maximal-config",
+    })
+    expect(
+      enableClaudeDesktopRouting(home, { overrideOtherMaximal: true }),
+    ).toMatchObject({ wrote: false, conflict: "foreign-gateway-profile" })
+    expect(snapshotTree()).toEqual(before)
+
+    expect(
+      enableClaudeDesktopRouting(home, {
+        overrideOtherMaximal: true,
+        overrideForeignGateway: true,
+      }),
+    ).toMatchObject({ wrote: true, conflict: null, profileId: otherEntry })
   })
 
   test("an ownerless marker from another copy isn't taken silently either", () => {
@@ -619,13 +625,15 @@ describe("boot keeps the marker owner's intent", () => {
     expect(snapshotTree()).toEqual(before)
   })
 
-  test("another profile's marker still clears this profile's stale intent", () => {
+  test("another owner at this endpoint is reclaimed on boot", () => {
     seedOtherMarkerWithCorpAppliedForBoot()
     writeConfig({ ...getConfig(), apps: { claudeDesktop: { enabled: true } } })
 
     reconcileClaudeDesktopOnBoot(true, home)
 
-    expect(getConfig().apps?.claudeDesktop?.enabled).toBe(false)
+    expect(getConfig().apps?.claudeDesktop?.enabled).toBe(true)
+    expect(isConfigLibraryApplied(home)).toBe(true)
+    expect(readJson(statePath()).ownerProfileId).toBe(currentProfileId())
   })
 })
 
@@ -711,10 +719,11 @@ describe("a person's own gateway on the marker's maximal entry stays theirs", ()
     const catalog = readJson(
       path.join(import.meta.dir, "..", "shell", "src", "i18n", "en.json"),
     )
-    // Asserted against the restore above: the other gateway is kept and
-    // turning routing off switches back to it.
     expect(catalog["apps-takeover-body"]).toBe(
-      "Maximal found another gateway in {appName} and didn’t change it. Take over switches {appName} to Maximal and keeps the other gateway, so turning routing off switches back to it.",
+      "An existing gateway configuration was found.",
     )
+    expect(catalog["apps-profile-name"]).toBe("Profile name: {name}")
+    expect(catalog["apps-takeover-question"]).toBe("Use Maximal instead?")
+    expect(catalog["apps-take-over"]).toBe("OK")
   })
 })

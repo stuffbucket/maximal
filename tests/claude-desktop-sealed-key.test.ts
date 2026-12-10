@@ -17,7 +17,6 @@ import {
   configLibraryConflict,
   getClaude3pDir,
   isConfigLibraryApplied,
-  revertConfigLibraryProfile,
 } from "~/apps/claude-desktop/config"
 import { isClaudeSealedKey } from "~/apps/claude-desktop/marker-evidence"
 import {
@@ -379,26 +378,21 @@ function sealedForOtherProfile(): string {
   return id
 }
 
-describe("another profile's sealed profile stays theirs", () => {
-  test("only the explicit transfer may take it, and it is repaired in place", () => {
+describe("another profile's sealed profile at this endpoint", () => {
+  test("is reclaimed and repaired in place without a transfer prompt", () => {
     const id = sealedForOtherProfile()
     writeConfig({ ...getConfig(), apps: { claudeDesktop: { enabled: true } } })
-    const before = snapshotTree()
 
-    expect(configLibraryConflict(home)).toBe("other-maximal-config")
+    expect(configLibraryConflict(home)).toBeNull()
     expect(isConfigLibraryApplied(home)).toBe(false)
-    expect(applyConfigLibraryProfile(home).wrote).toBe(false)
-    expect(
-      enableClaudeDesktopRouting(home, { overrideForeignGateway: true }).wrote,
-    ).toBe(false)
-    expect(revertConfigLibraryProfile(home).reverted).toBe(false)
-    reconcileClaudeDesktopOnBoot(true, home)
-    expect(getConfig().apps?.claudeDesktop?.enabled).toBe(false)
-    expect(snapshotTree()).toEqual(before)
-
-    expect(
-      enableClaudeDesktopRouting(home, { overrideOtherMaximal: true }),
-    ).toMatchObject({ wrote: true, conflict: null, profileId: id })
+    expect(enableClaudeDesktopRouting(home)).toMatchObject({
+      wrote: true,
+      conflict: null,
+      profileId: id,
+    })
+    expect(isConfigLibraryApplied(home)).toBe(true)
+    expect(getConfig().apps?.claudeDesktop?.enabled).toBe(true)
+    expect(readJson(statePath()).ownerProfileId).toBe(currentProfileId())
     expect(readJson(profilePath(id)).inferenceGatewayApiKey).toBe(key)
     expect(readJson(metaPath()).entries).toEqual([{ id, name: "maximal" }])
   })
@@ -479,18 +473,29 @@ describe("upgrading: an older marker over a current profile gets the evidence", 
     expect(isConfigLibraryApplied(home)).toBe(true)
   })
 
-  test("another profile's older marker is never backfilled", () => {
-    enableWithTop({})
+  test("another owner's older marker at this endpoint is reclaimed", () => {
+    const id = enableWithTop({})
     makeMarkerPreEvidence()
     const marker = readJson(statePath())
     marker.ownerProfileId = profileIdForDirectory(path.join(home, "other"))
     fs.writeFileSync(statePath(), JSON.stringify(marker))
-    const before = snapshotTree()
+    const profileBefore = fs.readFileSync(profilePath(id), "utf8")
+    const metaBefore = fs.readFileSync(metaPath(), "utf8")
+    const topBefore = fs.readFileSync(topPath(), "utf8")
 
     reconcileClaudeDesktopOnBoot(true, home)
-    applyConfigLibraryProfile(home)
 
-    expect(snapshotTree()).toEqual(before)
+    const reclaimed = readJson(statePath())
+    expect(reclaimed).toMatchObject({
+      version: 2,
+      ownerProfileId: currentProfileId(),
+      profileId: id,
+    })
+    expect(reclaimed.managedFingerprint).toMatch(/^[0-9a-f]{64}$/)
+    expect(reclaimed.keyFingerprint).toMatch(/^[0-9a-f]{64}$/)
+    expect(fs.readFileSync(profilePath(id), "utf8")).toBe(profileBefore)
+    expect(fs.readFileSync(metaPath(), "utf8")).toBe(metaBefore)
+    expect(fs.readFileSync(topPath(), "utf8")).toBe(topBefore)
   })
 
   test("an older marker over a profile the person edited is never backfilled", () => {

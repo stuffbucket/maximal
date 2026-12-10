@@ -22,6 +22,13 @@ export function currentProxyPort(): number {
   return listeningPort ?? runningSessionPort() ?? DEFAULT_PROXY_PORT
 }
 
+/** The endpoint this process has actually bound, never a sentinel or fallback. */
+export function boundProxyBaseUrl(): string | undefined {
+  return listeningPort === undefined ? undefined : (
+      `http://127.0.0.1:${listeningPort}`
+    )
+}
+
 /** The base URL clients are pointed at. `127.0.0.1` rather than `localhost`
  *  so a client never resolves it to `::1`, which the proxy doesn't bind. */
 export function proxyBaseUrl(): string {

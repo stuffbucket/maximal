@@ -34,6 +34,8 @@ import { subscribeBrowserEvents } from "./browser-events";
 
 import type {
   AccountsListResponse,
+  AppEntry,
+  AppsListResponse,
   ApiKeyEntry,
   ApiKeysListResponse,
   AuthStatus,
@@ -69,7 +71,7 @@ import type {
 } from "../../../src/lib/config/settings-types";
 
 // Re-export so existing shell call sites that pull the type from
-// "./api" keep working. AuthStatus is owned by src/lib/settings-types
+// "./api" keep working. AuthStatus is owned by src/lib/config/settings-types
 // (ADR-0005/0006) — the shell does NOT redeclare it. The plugin
 // (Connectors) contract is owned there too.
 export type { AuthStatus, ClaudeCodeInstallStatus, UpstreamRejection };
@@ -104,7 +106,7 @@ interface AuthSignOutResponse {
   ok: true;
 }
 
-/** Local GitHub CLI status — mirrors GhCliStatus in src/services/gh-cli.ts
+/** Local GitHub CLI status — mirrors GhCliStatus in src/lib/system/gh-cli.ts
  *  (mirror by name, not import; see the note below). */
 export interface GhCliStatus {
   installed: boolean;
@@ -151,68 +153,9 @@ interface ActiveApiClientsResponse {
   total: number;
 }
 
-/**
- * App integrations shown as harnesses in Settings. Contract is jointly owned
- * with `/settings/api/apps` on the proxy side; if the
- * server-side route ships under a different shape, update both ends.
- * Kept LOCAL to this file on purpose — the backend's new `src/`
- * settings-types are not present in this worktree, so importing them
- * would break the typecheck. Mirror by name, not by import.
- */
-export type AppId =
-  | "chatgpt"
-  | "claude-code"
-  | "claude-desktop"
-  | "codex"
-  | "copilot-cli"
-  | "pi";
-export type AppKind = "config" | "coming-soon";
-export type AppStatus = "ready" | "not-installed" | "coming-soon";
-
-/** Why enabling was refused. The app's config already carries a routing
- *  setting we don't own, so we backed off rather than clobber it. */
-export type AppConflict =
-  | "existing-provider"
-  | "foreign-base-url"
-  | "foreign-api-key-helper"
-  | "foreign-gateway-profile"
-  | "unreadable-profile"
-  | "other-maximal-config"
-  | "invalid-config"
-  | "cleanup-required";
-
-export interface AppInstall {
-  kind?: "cli" | "desktop";
-  path: string;
-  version: string | null;
-  source: string;
-}
-
-export interface AppInstallHint {
-  method: "curl" | "npm" | "powershell";
-  command: string;
-  /** `winget`: Maximal can run this install itself after the user clicks. */
-  automatic: "winget" | null;
-}
-
-export interface AppEntry {
-  id: AppId;
-  name: string;
-  kind: AppKind;
-  enabled: boolean;
-  status: AppStatus;
-  installs: Array<AppInstall>;
-  config_directory?: string;
-  /** Non-null only when claude-code has no installs (offer to install). */
-  install: AppInstallHint | null;
-  /** Non-null when the last enable attempt was refused. The card surfaces this
-   *  so the user knows why the toggle didn't take and how to resolve it. */
-  conflict: AppConflict | null;
-}
-
-interface AppsListResponse {
-  apps: Array<AppEntry>;
-}
+/** App integration wire types are owned by the shared runtime schema. */
+export type { AppEntry };
+export type AppId = AppEntry["id"];
 
 /** Endpoint catalog — adding a new call means adding a member here
  *  plus a `ResponseFor` mapping. Splitting the request shape from

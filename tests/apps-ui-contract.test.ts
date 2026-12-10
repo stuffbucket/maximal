@@ -13,6 +13,7 @@ function source(relativePath: string): string {
 describe("Apps shell contract", () => {
   test("routes Apps rows through typed toggle endpoints and override bodies", () => {
     const client = source("shell/src/proxy/client.ts")
+    const wire = source("src/lib/config/settings-types.ts")
     const hook = source("shell/src/ui/features/apps/useApps.ts")
     const panel = source("shell/src/ui/features/apps/AppsPanel.tsx")
 
@@ -24,8 +25,12 @@ describe("Apps shell contract", () => {
       "copilot-cli",
       "pi",
     ]) {
-      expect(client).toContain(`| "${appId}"`)
+      expect(wire).toContain(`"${appId}",`)
     }
+    expect(client).toContain("AppEntry,")
+    expect(client).toContain("AppsListResponse,")
+    expect(client).toContain('export type AppId = AppEntry["id"]')
+    expect(client).not.toContain("export interface AppEntry")
     expect(client).toContain('kind: "codex-toggle"')
     expect(client).toContain('path: "/settings/api/apps/codex/toggle"')
     expect(client).toContain('"codex-toggle": AppEntry')

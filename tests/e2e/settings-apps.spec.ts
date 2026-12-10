@@ -65,6 +65,7 @@ const DESKTOP_ENTRY = {
   status: "ready",
   installs: [],
   install: null,
+  profile_name: "Default",
 }
 
 test("after enabling: a restart dialog with the sign-in note; Got it dismisses and returns focus", async ({
@@ -152,6 +153,41 @@ test("no dialog when enabling is refused", async ({ page }) => {
   await expect(desktop.getByRole("checkbox")).toHaveCount(0)
   await expect(dialog(page)).toHaveCount(0)
   await expect(page.getByText(RELAUNCH)).toHaveCount(0)
+
+  // A later list refresh must preserve the conflict instead of recreating the
+  // v0.5.2 one-second warning followed by a phantom Off switch.
+  await page.route("**/settings/api/apps", (route) =>
+    route.request().method() === "GET" ?
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          apps: [
+            {
+              ...DESKTOP_ENTRY,
+              enabled: false,
+              conflict: "foreign-gateway-profile",
+            },
+          ],
+        }),
+      })
+    : route.fallback(),
+  )
+  const refreshed = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET"
+      && response.url().endsWith("/settings/api/apps"),
+  )
+  await page.evaluate("window.dispatchEvent(new Event('maximal:apps-refresh'))")
+  await refreshed
+  await page.waitForTimeout(1_250)
+
+  await expect(desktop.getByRole("button", { name: "Connect" })).toBeVisible()
+  await expect(desktop.getByRole("checkbox")).toHaveCount(0)
+  await expect(dialog(page)).toHaveCount(0)
+  await desktop.getByRole("button", { name: "Connect" }).click()
+  await expect(dialog(page).getByRole("button", { name: "OK" })).toBeVisible()
+  await page.screenshot({ path: "test-results/desktop-refusal-stable.png" })
 })
 
 /**
@@ -287,7 +323,7 @@ test("a refused transfer keeps the dialog open and the next step carries both co
   await expect(page.getByText(RELAUNCH)).toHaveCount(0)
 
   const applied = page.waitForResponse(DESKTOP_TOGGLE)
-  await dialog(page).getByRole("button", { name: "Take over" }).click()
+  await dialog(page).getByRole("button", { name: "OK" }).click()
   await applied
   expect(sent).toEqual([
     { enabled: true, overrideOtherMaximal: true },
@@ -296,7 +332,7 @@ test("a refused transfer keeps the dialog open and the next step carries both co
   await expect(dialog(page)).toHaveAccessibleName(TITLE)
 })
 
-test("a failed Take over keeps the dialog open with the error", async ({
+test("a failed gateway confirmation keeps the dialog open with the error", async ({
   page,
 }) => {
   await page.route("**/settings/api/apps", (route) =>
@@ -322,16 +358,14 @@ test("a failed Take over keeps the dialog open with the error", async ({
 
   await desktop.getByRole("button", { name: "Connect" }).click()
   const failed = page.waitForResponse(DESKTOP_TOGGLE)
-  await dialog(page).getByRole("button", { name: "Take over" }).click()
+  await dialog(page).getByRole("button", { name: "OK" }).click()
   await failed
 
   await expect(dialog(page)).toHaveAccessibleName("Connect Claude")
   await expect(dialog(page).getByRole("alert")).toContainText(
     "Couldn’t connect Claude",
   )
-  await expect(
-    dialog(page).getByRole("button", { name: "Take over" }),
-  ).toBeEnabled()
+  await expect(dialog(page).getByRole("button", { name: "OK" })).toBeEnabled()
   await expect(page.getByText(RELAUNCH)).toHaveCount(0)
 })
 
@@ -408,21 +442,23 @@ async function openTakeOver(page: Page) {
   return { desktop, sent }
 }
 
-test("another gateway: Take over on the left, Close on the right and focused", async ({
+test("another gateway: OK on the left, Cancel on the right and focused", async ({
   page,
 }) => {
   await openTakeOver(page)
   const takeOver = dialog(page)
 
   await expect(takeOver).toContainText(
-    "Maximal found another gateway in Claude and didn’t change it.",
+    "An existing gateway configuration was found.",
   )
+  await expect(takeOver).toContainText("Profile name: Default")
+  await expect(takeOver).toContainText("Use Maximal instead?")
   await expect(takeOver).not.toContainText("Cowork")
-  await expect(takeOver.getByRole("button")).toHaveText(["Take over", "Close"])
-  await expect(takeOver.getByRole("button", { name: "Close" })).toBeFocused()
+  await expect(takeOver.getByRole("button")).toHaveText(["OK", "Cancel"])
+  await expect(takeOver.getByRole("button", { name: "Cancel" })).toBeFocused()
   const [left, right] = await Promise.all([
-    takeOver.getByRole("button", { name: "Take over" }).boundingBox(),
-    takeOver.getByRole("button", { name: "Close" }).boundingBox(),
+    takeOver.getByRole("button", { name: "OK" }).boundingBox(),
+    takeOver.getByRole("button", { name: "Cancel" }).boundingBox(),
   ])
   expect(left?.x ?? Number.POSITIVE_INFINITY).toBeLessThan(right?.x ?? 0)
   await page.screenshot({ path: "test-results/desktop-take-over-dialog.png" })
@@ -444,12 +480,12 @@ test("another gateway: Enter and Escape close without taking over", async ({
   await expect(desktop.getByRole("button", { name: "Connect" })).toBeVisible()
 })
 
-test("another gateway: Take over asks for exactly that override and the restart dialog follows", async ({
+test("another gateway: OK asks for exactly that override and the restart dialog follows", async ({
   page,
 }) => {
   const { desktop, sent } = await openTakeOver(page)
   const applied = page.waitForResponse(DESKTOP_TOGGLE)
-  await dialog(page).getByRole("button", { name: "Take over" }).click()
+  await dialog(page).getByRole("button", { name: "OK" }).click()
   await applied
 
   expect(sent).toEqual([{ enabled: true, overrideForeignGateway: true }])

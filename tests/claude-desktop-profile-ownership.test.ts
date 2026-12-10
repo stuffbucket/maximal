@@ -74,12 +74,61 @@ describe("Claude Desktop Maximal profile ownership", () => {
     expect(configLibraryConflict(home)).toBeNull()
   })
 
-  test("another profile is reported and normal apply performs no write", () => {
+  test("another owner at this endpoint is reclaimed without a prompt", () => {
     applyConfigLibraryProfile(home)
     markAsOtherProfile()
-    const before = snapshotTree()
 
     expect(isConfigLibraryApplied(home)).toBe(false)
+    expect(configLibraryConflict(home)).toBeNull()
+    expect(applyConfigLibraryProfile(home)).toMatchObject({
+      wrote: true,
+      conflict: null,
+    })
+    expect(isConfigLibraryApplied(home)).toBe(true)
+    expect(configLibraryConflict(home)).toBeNull()
+  })
+})
+
+describe("Claude Desktop ownership reclaim safeguards", () => {
+  test("a matching URL without a live endpoint still requires transfer", () => {
+    const values = gatewayProfile(home, "http://127.0.0.1:4141")
+    applyConfigLibraryProfile(home, values)
+    markAsOtherProfile()
+    setListeningPort(undefined)
+    const before = snapshotTree()
+
+    expect(configLibraryConflict(home, values)).toBe("other-maximal-config")
+    expect(applyConfigLibraryProfile(home, values)).toMatchObject({
+      wrote: false,
+      conflict: "other-maximal-config",
+    })
+    expect(snapshotTree()).toEqual(before)
+  })
+
+  test("a matching marker does not absorb another applied Maximal entry", () => {
+    const { profileId } = applyConfigLibraryProfile(home)
+    markAsOtherProfile()
+    const library = path.join(getClaude3pDir(home), "configLibrary")
+    const otherId = "other-maximal"
+    fs.writeFileSync(
+      path.join(library, `${otherId}.json`),
+      JSON.stringify({
+        ...gatewayProfile(home, "http://127.0.0.1:6002"),
+        inferenceGatewayApiKey: `mxl_${"b".repeat(32)}`,
+      }),
+    )
+    fs.writeFileSync(
+      path.join(library, "_meta.json"),
+      JSON.stringify({
+        appliedId: otherId,
+        entries: [
+          { id: profileId, name: "maximal" },
+          { id: otherId, name: "maximal" },
+        ],
+      }),
+    )
+    const before = snapshotTree()
+
     expect(configLibraryConflict(home)).toBe("other-maximal-config")
     expect(applyConfigLibraryProfile(home)).toMatchObject({
       wrote: false,
@@ -88,6 +137,33 @@ describe("Claude Desktop Maximal profile ownership", () => {
     expect(snapshotTree()).toEqual(before)
   })
 
+  test("an edited other-owner profile is not reclaimed by URL alone", () => {
+    const oldValues = {
+      ...gatewayProfile(home, "http://127.0.0.1:5252"),
+      inferenceGatewayApiKey: `mxl_${"a".repeat(32)}`,
+    }
+    const { profileId } = applyConfigLibraryProfile(home, oldValues)
+    markAsOtherProfile()
+    const profilePath = path.join(
+      getClaude3pDir(home),
+      "configLibrary",
+      `${profileId}.json`,
+    )
+    const profile = readJsonObject(profilePath)
+    profile.inferenceGatewayBaseUrl = "http://127.0.0.1:5151"
+    fs.writeFileSync(profilePath, JSON.stringify(profile))
+    const before = snapshotTree()
+
+    expect(configLibraryConflict(home)).toBe("other-maximal-config")
+    expect(applyConfigLibraryProfile(home)).toMatchObject({
+      wrote: false,
+      conflict: "other-maximal-config",
+    })
+    expect(snapshotTree()).toEqual(before)
+  })
+})
+
+describe("Claude Desktop ownership refusal states", () => {
   test("missing profile from another owner fails closed", () => {
     const { profileId } = applyConfigLibraryProfile(home)
     markAsOtherProfile()
@@ -109,10 +185,69 @@ describe("Claude Desktop Maximal profile ownership", () => {
     expect(snapshotTree()).toEqual(before)
   })
 
-  test("explicit override transfers another Maximal profile", () => {
+  test("an unreadable top-level config blocks reclaim without writes", () => {
     applyConfigLibraryProfile(home)
     markAsOtherProfile()
+    const topPath = path.join(
+      getClaude3pDir(home),
+      "claude_desktop_config.json",
+    )
+    fs.writeFileSync(topPath, "not-json")
+    const before = snapshotTree()
 
+    expect(configLibraryConflict(home)).toBe("cleanup-required")
+    expect(applyConfigLibraryProfile(home)).toMatchObject({
+      wrote: false,
+      conflict: "cleanup-required",
+    })
+    expect(snapshotTree()).toEqual(before)
+  })
+
+  test("disable keeps the restoration marker while top-level config is unreadable", () => {
+    applyConfigLibraryProfile(home)
+    const topPath = path.join(
+      getClaude3pDir(home),
+      "claude_desktop_config.json",
+    )
+    fs.writeFileSync(topPath, "not-json")
+    const before = snapshotTree()
+
+    expect(revertConfigLibraryProfile(home)).toMatchObject({ reverted: false })
+    expect(snapshotTree()).toEqual(before)
+  })
+
+  test("an unreadable applied profile is distinct from a malformed marker", () => {
+    const directory = getClaude3pDir(home)
+    const library = path.join(directory, "configLibrary")
+    fs.mkdirSync(library, { recursive: true })
+    fs.writeFileSync(path.join(library, "broken.json"), "not-json")
+    fs.writeFileSync(
+      path.join(library, "_meta.json"),
+      JSON.stringify({
+        appliedId: "broken",
+        entries: [{ id: "broken", name: "Work" }],
+      }),
+    )
+
+    expect(configLibraryConflict(home)).toBe("unreadable-profile")
+    expect(applyConfigLibraryProfile(home)).toMatchObject({
+      wrote: false,
+      conflict: "unreadable-profile",
+    })
+  })
+
+  test("a different endpoint still requires explicit transfer", () => {
+    applyConfigLibraryProfile(
+      home,
+      gatewayProfile(home, "http://127.0.0.1:5252"),
+    )
+    markAsOtherProfile()
+
+    expect(configLibraryConflict(home)).toBe("other-maximal-config")
+    expect(applyConfigLibraryProfile(home)).toMatchObject({
+      wrote: false,
+      conflict: "other-maximal-config",
+    })
     expect(
       applyConfigLibraryProfile(home, gatewayProfile(home), {
         overrideOtherMaximal: true,
@@ -191,15 +326,15 @@ describe("Claude Desktop Maximal profile ownership", () => {
     expect(fs.readFileSync(victimPath, "utf8")).toBe(victim)
   })
 
-  test("boot reconciliation clears stale intent without flapping the owner", () => {
+  test("boot reclaims another owner already targeting this endpoint", () => {
     applyConfigLibraryProfile(home)
     markAsOtherProfile()
-    const before = snapshotTree()
     writeConfig({ apps: { claudeDesktop: { enabled: true } } })
 
     reconcileClaudeDesktopOnBoot(true, home)
 
-    expect(getConfig().apps?.claudeDesktop?.enabled).toBe(false)
-    expect(snapshotTree()).toEqual(before)
+    expect(getConfig().apps?.claudeDesktop?.enabled).toBe(true)
+    expect(isConfigLibraryApplied(home)).toBe(true)
+    expect(configLibraryConflict(home)).toBeNull()
   })
 })

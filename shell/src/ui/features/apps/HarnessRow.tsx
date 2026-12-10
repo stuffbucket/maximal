@@ -275,6 +275,12 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
         </Callout>
       )}
       <p>{connectBody}</p>
+      {canTakeOver && app.profile_name && (
+        <p className="form__hint">
+          {t("apps-profile-name", { name: app.profile_name })}
+        </p>
+      )}
+      {canTakeOver && <p>{t("apps-takeover-question")}</p>}
       {canConfigure && app.config_directory && (
         <details>
           <summary>{t("connectors-config-advanced")}</summary>
@@ -353,13 +359,12 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
         )}
 
         {!comingSoon && needsConnection && canTakeOver && (
-          // Maximal left the other gateway alone; Close (the default, first
-          // focus, Escape and the backdrop) keeps it that way. Take over is
-          // the explicit alternative.
+          // Cancel is the safe default for focus, Escape and the backdrop;
+          // OK is the explicit alternative that applies Maximal.
           <NoticeDialog
             open={connectOpen}
             title={connectTitle}
-            actionLabel={t("common-close")}
+            actionLabel={t("common-cancel")}
             onDismiss={() => setConnectOpen(false)}
             secondaryAction={{
               label: t("apps-take-over"),
