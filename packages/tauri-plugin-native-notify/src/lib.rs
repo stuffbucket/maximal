@@ -25,6 +25,7 @@ mod other;
 
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::plugin::Plugin;
 use tauri::{AppHandle, Manager, Runtime};
@@ -38,6 +39,11 @@ pub use model::{
     Activation, ActivationAction, AlertStyle, Authorization, Availability, Delivery, Notice,
     Permission, QuietReason, Setting,
 };
+
+/// The longest `show` waits for its bounded OS reads and post acknowledgement.
+/// The macOS backend performs two sequential ten-second operations; other
+/// platforms complete sooner.
+pub const MAX_SHOW_WAIT: Duration = Duration::from_secs(20);
 
 /// The plugin. Register it with `tauri::Builder::plugin`; it does its setup
 /// while the app is built, before the app finishes launching.

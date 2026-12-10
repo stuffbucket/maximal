@@ -51,11 +51,12 @@ pub(super) fn enabled_in_config(data_dir: &Path) -> bool {
 
 /// Marks, in Maximal's data directory, that Maximal has asked the OS for
 /// permission, so a person who never answers the prompt isn't asked again at
-/// every launch. Settings' "Allow" asks regardless.
+/// every launch. The first notification remains pending for a late answer in
+/// this process. Settings' "Allow" asks regardless.
 pub(super) const PERMISSION_ASKED_FILE: &str = "notification-permission-asked";
 
-/// How long a notification waits for the person to answer the OS's
-/// permission prompt before it is posted anyway (and, unanswered, refused).
+/// When to log that the first notification is still waiting. The shared OS
+/// request and that one pending delivery stay alive after this threshold.
 pub(super) const PERMISSION_ANSWER_WAIT: Duration = Duration::from_secs(120);
 
 /// Whether a notification about to be shown first asks the OS for
@@ -65,6 +66,13 @@ pub(super) const PERMISSION_ANSWER_WAIT: Duration = Duration::from_secs(120);
 /// post waits for the answer, so the prompt never swallows it.
 pub(super) fn should_ask_first(authorization: Authorization, asked_before: bool) -> bool {
     authorization == Authorization::NotDetermined && !asked_before
+}
+
+/// A real notice may be held for the first-run permission answer. A Settings
+/// test has its own settlement deadline, so it must report the permission it
+/// sees now rather than appear after that test has already settled.
+pub(super) fn waits_for_permission(kind: &str) -> bool {
+    kind != "test"
 }
 
 /// The choke point's decision: with the switch off nothing reaches the OS
@@ -504,8 +512,22 @@ impl RememberedTarget {
     }
 }
 
-/// A test notice's id, if it is one and the id is safe in a URL path.
-pub(super) fn test_notice_id(notice: &serde_json::Value) -> Option<&str> {
+/// Time reserved after native delivery for the result request to the sidecar.
+pub(super) const TEST_REPORT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// One extra second covers task scheduling and constructing the result request.
+const TEST_HANDOFF_RESERVE: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TestNotice<'a> {
+    pub(super) id: &'a str,
+    /// The sidecar's one absolute settlement deadline. Missing or malformed
+    /// means the shell recognises the test but refuses to show it.
+    pub(super) expires_at_ms: Option<u64>,
+}
+
+/// A test notice, if it is one and the id is safe in a URL path.
+pub(super) fn test_notice(notice: &serde_json::Value) -> Option<TestNotice<'_>> {
     let field = |name: &str| notice.get(name).and_then(serde_json::Value::as_str);
     if field("plugin") != Some(TEST_NOTICE_SOURCE) || field("code") != Some(TEST_NOTICE_CODE) {
         return None;
@@ -514,7 +536,27 @@ pub(super) fn test_notice_id(notice: &serde_json::Value) -> Option<&str> {
     let safe = !id.is_empty()
         && id.len() <= 64
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    safe.then_some(id)
+    safe.then(|| TestNotice {
+        id,
+        expires_at_ms: notice
+            .pointer("/params/expiresAtMs")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| value.parse().ok()),
+    })
+}
+
+/// Whether there is enough of the sidecar's deadline left to complete the
+/// plugin's bounded native delivery and report its result. If not, no OS post
+/// starts, so a banner cannot arrive after the test has settled.
+pub(super) fn test_has_delivery_budget(
+    now_ms: u64,
+    expires_at_ms: Option<u64>,
+    max_show_wait: Duration,
+) -> bool {
+    let needed = max_show_wait + TEST_REPORT_TIMEOUT + TEST_HANDOFF_RESERVE;
+    expires_at_ms.is_some_and(|expires| {
+        u128::from(expires.saturating_sub(now_ms)) >= needed.as_millis()
+    })
 }
 
 /// How much a notification asks of the person beyond its banner (macOS).
@@ -722,6 +764,14 @@ mod tests {
     }
 
     #[test]
+    fn a_test_never_outlives_its_deadline_waiting_for_permission() {
+        assert!(!waits_for_permission("test"));
+        for kind in ["sign-in", "started", "stopped", "plugin"] {
+            assert!(waits_for_permission(kind), "{kind}");
+        }
+    }
+
+    #[test]
     fn the_choke_point_honours_the_switch() {
         use tauri_plugin_native_notify::Delivery as Os;
         let shown = || Os::Shown { id: "a".into() };
@@ -833,25 +883,51 @@ mod tests {
 
     #[test]
     fn recognises_only_well_formed_test_notices() {
-        let notice = |plugin: &str, code: &str, id: &str| serde_json::json!({ "plugin": plugin, "code": code, "params": { "testId": id } });
+        let notice = |plugin: &str, code: &str, id: &str, expires: &str| serde_json::json!({
+            "plugin": plugin,
+            "code": code,
+            "params": { "testId": id, "expiresAtMs": expires },
+        });
         let id = "0b6f6c1e-5d1c-4a59-9a53-0c5f5d1f2a10";
         assert_eq!(
-            test_notice_id(&notice("maximal", "notification-test", id)),
-            Some(id)
+            test_notice(&notice("maximal", "notification-test", id, "31000")),
+            Some(TestNotice {
+                id,
+                expires_at_ms: Some(31_000),
+            })
         );
         assert_eq!(
-            test_notice_id(&notice("figjam", "notification-test", id)),
-            None
-        );
-        assert_eq!(test_notice_id(&notice("maximal", "connected", id)), None);
-        assert_eq!(
-            test_notice_id(&notice("maximal", "notification-test", "../x")),
-            None
+            test_notice(&notice("maximal", "notification-test", id, "bad")),
+            Some(TestNotice {
+                id,
+                expires_at_ms: None,
+            })
         );
         assert_eq!(
-            test_notice_id(&notice("maximal", "notification-test", "")),
+            test_notice(&notice("figjam", "notification-test", id, "31000")),
             None
         );
+        assert_eq!(
+            test_notice(&notice("maximal", "connected", id, "31000")),
+            None
+        );
+        assert_eq!(
+            test_notice(&notice("maximal", "notification-test", "../x", "31000")),
+            None
+        );
+        assert_eq!(
+            test_notice(&notice("maximal", "notification-test", "", "31000")),
+            None
+        );
+    }
+
+    #[test]
+    fn a_test_starts_only_with_the_full_delivery_and_report_budget() {
+        let max_show = tauri_plugin_native_notify::MAX_SHOW_WAIT;
+        assert!(test_has_delivery_budget(1_000, Some(27_000), max_show));
+        assert!(!test_has_delivery_budget(1_000, Some(26_999), max_show));
+        assert!(!test_has_delivery_budget(1_000, Some(900), max_show));
+        assert!(!test_has_delivery_budget(1_000, None, max_show));
     }
 
     #[test]
