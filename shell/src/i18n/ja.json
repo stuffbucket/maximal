@@ -942,6 +942,12 @@
   "native-notice-rule-ask-body": "{limit} のうち {used} を使用しました。追加を許可するまで、リクエストは拒否されます。クリックして選択してください。",
   "native-notice-rule-paused-title": "ルール「{label}」がリクエストを一時停止しました",
   "native-notice-rule-paused-body": "{limit} のうち {used} を使用しました。待機中のリクエスト: {count} 件。クリックして再開、追加の許可、またはキャンセルを選んでください。",
+  "native-notice-app-conflict-title": "Maximal が {app} を更新できませんでした",
+  "native-notice-app-conflict-body": "{app} が Maximal を経由していない可能性があります。クリックして原因と解決方法を確認してください。",
+  "native-notice-app-owned-elsewhere-title": "別の Maximal が {app} をルーティングしています",
+  "native-notice-app-owned-elsewhere-body": "このコンピュータの別の Maximal プロファイルが {app} を引き継いだため、このプロファイルではオフにしました。クリックしてこちらで {app} を再接続します。",
+  "native-notice-restart-claude-desktop-title": "{app} を再起動してください",
+  "native-notice-restart-claude-desktop-body": "Maximal が {app} の設定を更新しました。{app} を開いている場合は、終了してから開き直すと引き続き Maximal を使えます。",
 
   "native-quit-title": "Maximal を終了しますか？",
   "native-quit-body": "Maximal に接続しているすべてのアプリが切断されます。",

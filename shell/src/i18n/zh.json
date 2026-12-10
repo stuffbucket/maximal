@@ -942,6 +942,12 @@
   "native-notice-rule-ask-body": "已使用 {used}，上限 {limit}。在你允许更多用量之前，请求将被拒绝。点击进行选择。",
   "native-notice-rule-paused-title": "规则“{label}”已暂停请求",
   "native-notice-rule-paused-body": "已使用 {used}，上限 {limit}。等待中的请求：{count} 个。点击以恢复、允许更多用量或取消。",
+  "native-notice-app-conflict-title": "Maximal 无法更新 {app}",
+  "native-notice-app-conflict-body": "{app} 可能没有通过 Maximal。点击查看是什么阻碍了它以及如何修复。",
+  "native-notice-app-owned-elsewhere-title": "另一个 Maximal 正在为 {app} 路由",
+  "native-notice-app-owned-elsewhere-body": "这台电脑上的另一个 Maximal 配置文件接管了 {app}，因此当前配置文件已将其关闭。点击可在这里重新连接 {app}。",
+  "native-notice-restart-claude-desktop-title": "重新启动 {app}",
+  "native-notice-restart-claude-desktop-body": "Maximal 已更新 {app} 的设置。如果 {app} 已打开，请退出并重新打开，以继续使用 Maximal。",
 
   "native-quit-title": "退出 Maximal?",
   "native-quit-body": "所有连接到 Maximal 的应用都将断开连接。",

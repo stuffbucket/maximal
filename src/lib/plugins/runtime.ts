@@ -16,7 +16,6 @@ import { pluginClientDriver } from "./clients/drivers"
 import { syncPluginClient } from "./clients/sync"
 import { composePluginGateway, reloadComposedPluginInventory } from "./compose"
 import { getPluginGateway, setPluginGateway } from "./gateway"
-import { takePluginNotices } from "./notices"
 import { productionGenerationManagerOf } from "./runner/generation-manager"
 import {
   isPackagedPluginRuntime,
@@ -164,8 +163,6 @@ export async function startPlugins(
   }
   unsubscribeGateway?.()
   setPluginGateway(gateway)
-  // Notices belong to the gateway that raised them.
-  takePluginNotices()
   // Every event (lifecycle, status, tools, settings) changes what Settings
   // shows; bursts collapse into one `plugins.changed`.
   unsubscribeGateway = gateway.subscribe((event) => {

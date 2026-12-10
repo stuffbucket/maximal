@@ -107,6 +107,38 @@ export const NOTICE_CODES = {
     focusParam: "rule",
     level: "critical",
   },
+  // ── Client apps (src/apps/notices.ts, src/apps/claude-desktop/restart-
+  // notice.ts). Each lands on the app's row in Integrations → Apps.
+  // `appId` is the row (`AppEntry.id`), `app` the app's name.
+  // Routing the person turned on couldn't be applied (a setting Maximal
+  // doesn't own, an edited Maximal block, a file it can't read or write).
+  "app-conflict": {
+    params: ["appId", "app"],
+    surface: "settings",
+    route: "apps",
+    focusParam: "appId",
+    level: "informational",
+  },
+  // Another Maximal profile took the app over, so this one switched its own
+  // routing off.
+  "app-owned-elsewhere": {
+    params: ["appId", "app"],
+    surface: "settings",
+    route: "apps",
+    focusParam: "appId",
+    level: "informational",
+  },
+  // Maximal rewrote Claude Desktop's gateway profile in the background (a
+  // new port, key or MCP set); Desktop reads it only at launch. `app` is
+  // Desktop's name as its row shows it.
+  "restart-claude-desktop": {
+    params: ["app"],
+    surface: "settings",
+    route: "apps",
+    focusValue: "claude-desktop",
+    level: "informational",
+  },
+  // ── End of client apps.
   // Settings → Appearance → Notifications → Send test notification.
   "notification-test": {
     params: ["testId"],

@@ -126,6 +126,30 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
     { rule: "everything", ...RULE, count: "3" },
     { rule: "deleted-rule", ...RULE, count: "3" },
   ),
+  "app-conflict": {
+    scenario: "signed-in",
+    params: { appId: "claude-code", app: "Claude Code" },
+    lands: { item: { section: "apps", key: "claude-code" } },
+    gone: {
+      params: { appId: "retired-app", app: "Retired" },
+      lands: { page: "apps" },
+    },
+  },
+  "app-owned-elsewhere": {
+    scenario: "signed-in",
+    params: { appId: "codex", app: "Codex CLI" },
+    lands: { item: { section: "apps", key: "codex" } },
+    gone: {
+      params: { appId: "retired-app", app: "Retired" },
+      lands: { page: "apps" },
+    },
+  },
+  "restart-claude-desktop": {
+    scenario: "signed-in",
+    params: { app: "Claude" },
+    lands: { item: { section: "apps", key: "claude-desktop" } },
+    gone: null,
+  },
   "notification-test": {
     scenario: "signed-in",
     params: { testId: "t1" },

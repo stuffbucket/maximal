@@ -942,6 +942,12 @@
   "native-notice-rule-ask-body": "Usado: {used} de {limit}. Las solicitudes se rechazan hasta que permita más. Haga clic para elegir.",
   "native-notice-rule-paused-title": "La regla «{label}» pausó solicitudes",
   "native-notice-rule-paused-body": "Usado: {used} de {limit}. Solicitudes en espera: {count}. Haga clic para reanudarlas, permitir más o cancelarlas.",
+  "native-notice-app-conflict-title": "Maximal no pudo actualizar {app}",
+  "native-notice-app-conflict-body": "Es posible que {app} no esté pasando por Maximal. Haga clic para ver qué lo impide y cómo solucionarlo.",
+  "native-notice-app-owned-elsewhere-title": "Otro Maximal enruta ahora {app}",
+  "native-notice-app-owned-elsewhere-body": "Otro perfil de Maximal en este equipo tomó el control de {app}, así que este lo desactivó. Haga clic para volver a conectar {app} aquí.",
+  "native-notice-restart-claude-desktop-title": "Reinicie {app}",
+  "native-notice-restart-claude-desktop-body": "Maximal actualizó la configuración de {app}. Si {app} está abierto, ciérrelo y vuelva a abrirlo para seguir usando Maximal.",
 
   "native-quit-title": "¿Salir de Maximal?",
   "native-quit-body": "Las aplicaciones conectadas a Maximal se desconectarán.",

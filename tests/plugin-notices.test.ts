@@ -11,7 +11,7 @@ import path from "node:path"
 
 import { writeConfig } from "~/lib/config/config"
 import { ShellNoticesResponse } from "~/lib/config/settings-types"
-import { __resetNotifyUserForTests } from "~/lib/notify/notify-user"
+import { __resetNotifyUserForTests, notifyUser } from "~/lib/notify/notify-user"
 import { composePluginGateway } from "~/lib/plugins/compose"
 import { takePluginNotices } from "~/lib/plugins/notices"
 import { startPlugins, stopPlugins } from "~/lib/plugins/runtime"
@@ -99,4 +99,22 @@ test("an invalid notice is refused and nothing is queued", async () => {
   })
   expect(gateway.get("bad")?.lifecycle).toBe("failed")
   expect(await take()).toEqual([])
+})
+
+test("notices raised at boot before the plugins start still reach the shell", async () => {
+  // runAppBootHooks runs before startPlugins (run-server.ts).
+  notifyUser({
+    code: "app-conflict",
+    message: "Maximal couldn't update Claude Code's settings.",
+    params: { appId: "claude-code", app: "Claude Code" },
+  })
+  const gateway = composePluginGateway({ plugins: [], storageRoot })
+  await startPlugins({ gateway })
+
+  expect(await take()).toEqual([
+    expect.objectContaining({
+      code: "app-conflict",
+      target: { surface: "settings", path: "apps", focus: "claude-code" },
+    }),
+  ])
 })

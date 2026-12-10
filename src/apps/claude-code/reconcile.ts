@@ -2,6 +2,11 @@ import consola from "consola"
 
 import type { ClaudeAutoTier } from "~/lib/models/claude-auto-models"
 
+import {
+  clearAppConflict,
+  reportAppConflict,
+  reportAppOwnedElsewhere,
+} from "~/apps/notices"
 import { getConfig, writeConfig } from "~/lib/config/config"
 import { subscribeModelCatalogChanged } from "~/lib/runtime-state/state"
 
@@ -103,7 +108,10 @@ export function reconcileClaudeCodeOnBoot(
   filePath: string = getClaudeCodeSettingsPath(),
 ): void {
   ensureCatalogSubscription(filePath)
-  if (!intended) return
+  if (!intended) {
+    clearAppConflict("claude-code")
+    return
+  }
   try {
     const inspection = inspectClaudeCodeRoutingFile(filePath)
     if (inspection.conflict === "other-maximal-config") {
@@ -111,6 +119,7 @@ export function reconcileClaudeCodeOnBoot(
       consola.warn(
         "claude-code: another Maximal profile owns routing; disabled stale local intent",
       )
+      reportAppOwnedElsewhere("claude-code")
       return
     }
     const result = applyProxyBaseUrl(filePath)
@@ -118,19 +127,26 @@ export function reconcileClaudeCodeOnBoot(
       consola.info(
         "claude-code: re-applied proxy base URL on boot (routing intent is on)",
       )
-    } else if (result.skippedReason === "foreign-base-url") {
-      consola.warn(
-        "claude-code: routing intent is on, but a non-proxy ANTHROPIC_BASE_URL"
-          + " is present — left it untouched",
-      )
-    } else if (result.skippedReason === "foreign-api-key-helper") {
-      consola.warn(
-        "claude-code: routing intent is on, but a custom apiKeyHelper"
-          + " is present — left it untouched",
-      )
     }
+    if (!result.skippedReason || result.skippedReason === "already-ours") {
+      clearAppConflict("claude-code")
+      return
+    }
+    consola.warn(
+      `claude-code: routing intent is on, but ${filePath} wasn't updated (${result.skippedReason}); left it untouched`,
+    )
+    reportAppConflict(
+      "claude-code",
+      result.skippedReason,
+      `${result.skippedReason} in ${filePath}`,
+    )
   } catch (err) {
     consola.warn("claude-code: failed to reconcile base URL on boot", err)
+    reportAppConflict(
+      "claude-code",
+      "error",
+      err instanceof Error ? err.message : String(err),
+    )
   }
 }
 

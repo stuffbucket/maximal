@@ -1,11 +1,19 @@
 import consola from "consola"
 
-import { CodexOtherMaximalConfigError } from "~/apps/codex/config"
+import {
+  CodexConfigConflictError,
+  CodexOtherMaximalConfigError,
+} from "~/apps/codex/config"
 import {
   applyCodexProvider,
   getCodexConfigPath,
   revertCodexProvider,
 } from "~/apps/codex/provider"
+import {
+  clearAppConflict,
+  reportAppConflict,
+  reportAppOwnedElsewhere,
+} from "~/apps/notices"
 import { getConfig, writeConfig } from "~/lib/config/config"
 
 export function codexRoutingIntended(): boolean {
@@ -47,7 +55,10 @@ export function reconcileCodexOnBoot(
   filePath: string = getCodexConfigPath(),
   execPath: string = process.execPath,
 ): void {
-  if (!intended) return
+  if (!intended) {
+    clearAppConflict("codex")
+    return
+  }
   try {
     const result = applyCodexProvider({ filePath, execPath })
     if (result.wrote) {
@@ -55,15 +66,22 @@ export function reconcileCodexOnBoot(
         "codex: applied provider routing on boot" + " (routing intent is on)",
       )
     }
+    clearAppConflict("codex")
   } catch (error) {
     if (error instanceof CodexOtherMaximalConfigError) {
       setCodexRoutingIntent(false)
       consola.warn(
         "codex: another Maximal profile owns routing; disabled stale local intent",
       )
+      reportAppOwnedElsewhere("codex")
       return
     }
     consola.warn("codex: failed to reconcile provider routing on boot", error)
+    reportAppConflict(
+      "codex",
+      error instanceof CodexConfigConflictError ? "cleanup-required" : "error",
+      error instanceof Error ? error.message : String(error),
+    )
   }
 }
 

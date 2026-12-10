@@ -942,6 +942,12 @@
   "native-notice-rule-ask-body": "Использовано {used} из {limit}. Запросы отклоняются, пока вы не разрешите больше. Нажмите, чтобы выбрать.",
   "native-notice-rule-paused-title": "Правило «{label}» приостановило запросы",
   "native-notice-rule-paused-body": "Использовано {used} из {limit}. Ожидающих запросов: {count}. Нажмите, чтобы возобновить их, разрешить больше или отменить.",
+  "native-notice-app-conflict-title": "Maximal не удалось обновить {app}",
+  "native-notice-app-conflict-body": "Возможно, {app} не работает через Maximal. Нажмите, чтобы узнать, что мешает и как это исправить.",
+  "native-notice-app-owned-elsewhere-title": "Теперь {app} направляет другой Maximal",
+  "native-notice-app-owned-elsewhere-body": "Другой профиль Maximal на этом компьютере взял {app} на себя, поэтому этот профиль его отключил. Нажмите, чтобы снова подключить {app} здесь.",
+  "native-notice-restart-claude-desktop-title": "Перезапустите {app}",
+  "native-notice-restart-claude-desktop-body": "Maximal обновил настройки {app}. Если {app} открыт, закройте и снова откройте его, чтобы продолжить работу через Maximal.",
 
   "native-quit-title": "Выйти из Maximal?",
   "native-quit-body": "Все приложения, подключённые к Maximal, будут отключены.",
