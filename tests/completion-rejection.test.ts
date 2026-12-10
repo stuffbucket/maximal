@@ -17,6 +17,11 @@ import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import type { ChatCompletionsPayload } from "~/services/copilot/create-chat-completions"
 import type { ResponsesPayload } from "~/services/copilot/create-responses"
 
+import {
+  NOTICE_AFTER_FAILURES,
+  __resetCopilotReachabilityForTests,
+  noteCopilotUnreachable,
+} from "~/lib/auth/copilot-reachability"
 import { CopilotAuthFatalError, HTTPError } from "~/lib/errors/error"
 import { __resetNotifyUserForTests } from "~/lib/notify/notify-user"
 import { takePluginNotices } from "~/lib/plugins/notices"
@@ -308,6 +313,11 @@ async function request(
 
 const codes = () => takePluginNotices().map((notice) => notice.code)
 
+/** Token refreshes fail long enough to count as an outage. */
+function refreshOutage(): void {
+  for (let i = 0; i < NOTICE_AFTER_FAILURES; i++) noteCopilotUnreachable()
+}
+
 describe("rejection notices", () => {
   let now = 1_000_000
   const shellKey = state.shellApiKey
@@ -357,5 +367,24 @@ describe("rejection notices", () => {
     now += 10 * 60_000
     await request(429)
     expect(codes()).toEqual(["copilot-rate-limited"])
+  })
+
+  describe("one notice per Copilot outage", () => {
+    afterEach(() => __resetCopilotReachabilityForTests())
+
+    test("a server error during a refresh outage isn't told again", async () => {
+      refreshOutage()
+      expect(codes()).toEqual(["copilot-unreachable"])
+      await request(503)
+      await request(429)
+      expect(codes()).toEqual(["copilot-rate-limited"])
+    })
+
+    test("a refresh outage after a server error isn't told again", async () => {
+      await request(503)
+      expect(codes()).toEqual(["copilot-server-error"])
+      refreshOutage()
+      expect(codes()).toEqual([])
+    })
   })
 })

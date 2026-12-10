@@ -5,6 +5,7 @@ import type { CompactType } from "~/lib/models/compact"
 import type { State } from "~/lib/runtime-state/state"
 import type { SubagentMarker } from "~/lib/runtime-state/subagent"
 
+import { isCopilotOutage } from "~/lib/auth/copilot-reachability"
 import { observeCopilotQuotaHeaders } from "~/lib/budget/copilot-windows"
 import {
   copilotHeaders,
@@ -105,6 +106,9 @@ function rejectionNotice(status: number) {
 function notifyRejection(status: number, message: string): void {
   const code = rejectionNotice(status)
   if (code === undefined) return
+  // Refreshes are failing too: that outage has one notice, told there
+  // (copilot-reachability.ts).
+  if (code === "copilot-server-error" && isCopilotOutage()) return
   notifyUser({
     code,
     params: {},
