@@ -6,6 +6,7 @@ import {
   type NotificationPermission,
   checkNoticesNow,
   getNotificationPermission,
+  onNotificationPermissionChange,
   openNotificationSettings,
   requestNotificationPermission,
 } from "../../../tauri/shell";
@@ -94,6 +95,21 @@ export function useNotifications(): UseNotifications {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [load]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten = (): void => undefined;
+    void onNotificationPermissionChange(() => void readPermission()).then(
+      (stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      },
+    );
+    return () => {
+      disposed = true;
+      unlisten();
+    };
+  }, [readPermission]);
 
   // A test's result describes the permission it ran under: when that
   // changes (allowed or blocked in the OS's settings, or "Allow"), the

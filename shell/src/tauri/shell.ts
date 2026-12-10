@@ -176,6 +176,17 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
+/** Re-read permission when a shared OS request finishes after Allow timed out. */
+export async function onNotificationPermissionChange(
+  onChange: () => void,
+): Promise<() => void> {
+  try {
+    return await listen("notification:permission", onChange);
+  } catch {
+    return () => undefined;
+  }
+}
+
 /** Open the OS page where Maximal's notifications are allowed or blocked. */
 export async function openNotificationSettings(): Promise<boolean> {
   try {

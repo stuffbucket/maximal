@@ -113,6 +113,10 @@ const UPDATE_FORCE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Event the shell sends the Settings window after it ran an update check, so
 /// the topbar button and System update rows re-read the status right away.
 const UPDATE_STATUS_EVENT: &str = "update:status";
+
+/// The permission request completed after Settings' Allow command may already
+/// have timed out. An open Appearance page re-reads the OS state on this event.
+const NOTIFICATION_PERMISSION_EVENT: &str = "notification:permission";
 /// Event the shell sends the Settings window when the tray asks it to run the
 /// update flow (an apt install); see `PendingUpdateRequest`.
 const UPDATE_REQUESTED_EVENT: &str = "app://update-requested";
@@ -1310,12 +1314,17 @@ async fn check_plugin_notices(app: &AppHandle, client: &reqwest::Client, url: &s
                 continue;
             }
         };
-        if let Some(id) = notifications::test_notice_id(raw) {
+        if let Some(test) = notifications::test_notice(raw) {
             // Sent from Settings, which is open: a banner and a bounce, not
             // the menu-bar dot a notice to act on keeps.
             let mut shown = sidecar_notification(app, "test", &notice);
             shown.attention = notifications::attention_for_kind("test");
-            tauri::async_runtime::spawn(run_notification_test(app.clone(), id.to_owned(), shown));
+            tauri::async_runtime::spawn(run_notification_test(
+                app.clone(),
+                test.id.to_owned(),
+                test.expires_at_ms,
+                shown,
+            ));
             continue;
         }
         let shown = sidecar_notification(app, "plugin", &notice);
@@ -1494,7 +1503,9 @@ async fn deliver_os_notification(
         target,
     } = notice;
     let delivery = notifications::deliver(os_notifications_enabled(app), || async {
-        ask_notification_permission_first(app).await;
+        if notifications::waits_for_permission(&kind) {
+            ask_notification_permission_first(app).await;
+        }
         let notice = Notice {
             kind: kind.to_owned(),
             title,
@@ -1533,13 +1544,110 @@ fn os_notifications_enabled(app: &AppHandle) -> bool {
         .is_none_or(|dir| notifications::enabled_in_config(&dir.0))
 }
 
-/// One permission request at a time: notifications that arrive while the
-/// OS's prompt is up wait for its answer instead of asking again.
-struct PermissionAsk(tokio::sync::Mutex<()>);
+type PermissionAnswer = Result<tauri_plugin_native_notify::Permission, String>;
+
+#[derive(Clone)]
+struct PermissionWait {
+    id: u64,
+    answer: tokio::sync::watch::Receiver<Option<PermissionAnswer>>,
+}
+
+enum PermissionRequest {
+    Start {
+        wait: PermissionWait,
+        answer: tokio::sync::watch::Sender<Option<PermissionAnswer>>,
+    },
+    Join(PermissionWait),
+    None,
+}
+
+#[derive(Default)]
+struct PermissionAskState {
+    requested_this_process: bool,
+    pending_notification_claimed: bool,
+    next_id: u64,
+    in_flight: Option<PermissionWait>,
+}
+
+/// The process's one permission request. The mutex protects only this small
+/// state transition; the OS prompt runs in its own task, without holding it.
+/// One notification owns the wait so a late grant can still deliver it. Later
+/// notifications proceed immediately (and can still ask for in-app attention)
+/// rather than lining up behind an unanswered prompt. Settings' Allow command
+/// joins the same request.
+struct PermissionAsk(tokio::sync::Mutex<PermissionAskState>);
 
 impl PermissionAsk {
     fn new() -> Self {
-        Self(tokio::sync::Mutex::new(()))
+        Self(tokio::sync::Mutex::new(PermissionAskState::default()))
+    }
+
+    fn start(state: &mut PermissionAskState) -> PermissionRequest {
+        state.requested_this_process = true;
+        let id = state.next_id;
+        state.next_id = state.next_id.wrapping_add(1);
+        let (answer, receiver) = tokio::sync::watch::channel(None);
+        let wait = PermissionWait {
+            id,
+            answer: receiver,
+        };
+        state.in_flight = Some(wait.clone());
+        PermissionRequest::Start { wait, answer }
+    }
+
+    /// Claim the in-flight request for the first pending notification, when
+    /// there is one. `None` means the caller still needs to read the OS state.
+    async fn automatic_in_flight(&self) -> Option<PermissionRequest> {
+        let mut state = self.0.lock().await;
+        if let Some(wait) = state.in_flight.clone() {
+            if !state.pending_notification_claimed {
+                state.pending_notification_claimed = true;
+                return Some(PermissionRequest::Join(wait));
+            }
+            return Some(PermissionRequest::None);
+        }
+        if state.requested_this_process {
+            return Some(PermissionRequest::None);
+        }
+        None
+    }
+
+    async fn automatic(
+        &self,
+        authorization: tauri_plugin_native_notify::Authorization,
+        asked_before: bool,
+    ) -> PermissionRequest {
+        let mut state = self.0.lock().await;
+        if let Some(wait) = state.in_flight.clone() {
+            if !state.pending_notification_claimed {
+                state.pending_notification_claimed = true;
+                return PermissionRequest::Join(wait);
+            }
+            return PermissionRequest::None;
+        }
+        if state.requested_this_process
+            || !notifications::should_ask_first(authorization, asked_before)
+        {
+            return PermissionRequest::None;
+        }
+        state.pending_notification_claimed = true;
+        Self::start(&mut state)
+    }
+
+    async fn explicit(&self) -> PermissionRequest {
+        let mut state = self.0.lock().await;
+        if let Some(wait) = state.in_flight.clone() {
+            PermissionRequest::Join(wait)
+        } else {
+            Self::start(&mut state)
+        }
+    }
+
+    async fn finish(&self, id: u64) {
+        let mut state = self.0.lock().await;
+        if state.in_flight.as_ref().is_some_and(|wait| wait.id == id) {
+            state.in_flight = None;
+        }
     }
 }
 
@@ -1547,11 +1655,14 @@ fn permission_asked_file(app: &AppHandle) -> Option<PathBuf> {
     maximal_data_dir(app).map(|dir| dir.join(notifications::PERMISSION_ASKED_FILE))
 }
 
-/// Ask the OS for permission (macOS shows its prompt only while it hasn't
-/// been asked) and wait up to `PERMISSION_ANSWER_WAIT` for the answer. The
-/// caller holds `PermissionAsk`. Recorded first, so a person who never
-/// answers isn't asked again at the next launch.
-async fn request_notification_permission_now(app: &AppHandle) {
+/// Start the OS request without making its caller own the request future. The
+/// shared task remains alive past the two-minute diagnostic threshold, so the
+/// first pending notification can still post after a late grant.
+fn start_notification_permission_request(
+    app: &AppHandle,
+    id: u64,
+    answer: tokio::sync::watch::Sender<Option<PermissionAnswer>>,
+) {
     use tauri_plugin_native_notify::NativeNotifyExt;
     if let Some(path) = permission_asked_file(app) {
         if let Err(err) = std::fs::write(&path, "") {
@@ -1559,26 +1670,54 @@ async fn request_notification_permission_now(app: &AppHandle) {
         }
     }
     eprintln!("[shell] asking the OS to allow notifications");
-    match tokio::time::timeout(
-        notifications::PERMISSION_ANSWER_WAIT,
-        app.native_notify().request_permission(),
-    )
-    .await
-    {
-        Ok(Ok(permission)) => {
-            eprintln!(
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let outcome = app.native_notify().request_permission().await;
+        match &outcome {
+            Ok(permission) => eprintln!(
                 "[shell] notification permission: {:?}",
                 permission.authorization
-            );
+            ),
+            Err(err) => eprintln!("[shell] notification permission request failed: {err}"),
         }
-        Ok(Err(err)) => eprintln!("[shell] notification permission request failed: {err}"),
-        Err(_) => eprintln!("[shell] the notification permission prompt is still unanswered"),
+        let _ = answer.send(Some(outcome));
+        if let Err(err) = app.emit(NOTIFICATION_PERMISSION_EVENT, ()) {
+            eprintln!("[shell] could not refresh notification permission in Settings: {err}");
+        }
+        app.state::<PermissionAsk>().finish(id).await;
+    });
+}
+
+async fn permission_answer(mut wait: PermissionWait) -> PermissionAnswer {
+    loop {
+        if let Some(answer) = wait.answer.borrow().clone() {
+            return answer;
+        }
+        if wait.answer.changed().await.is_err() {
+            return Err("the notification permission request ended without an answer".into());
+        }
+    }
+}
+
+async fn wait_for_automatic_permission(wait: PermissionWait) {
+    if tokio::time::timeout(
+        notifications::PERMISSION_ANSWER_WAIT,
+        permission_answer(wait.clone()),
+    )
+    .await
+    .is_err()
+    {
+        eprintln!("[shell] the notification permission prompt is still unanswered");
+        // Keep this first notification pending. The OS request runs in a
+        // separate task, so dropping the timed wait did not cancel it.
+        let _ = permission_answer(wait).await;
     }
 }
 
 /// Before the first notification after the first launch, ask the OS for
-/// permission (`notifications::should_ask_first`). Every other post only
-/// waits while a request is open.
+/// permission (`notifications::should_ask_first`). Exactly that notification
+/// waits for the shared request, including past the two-minute diagnostic
+/// threshold; notifications arriving behind it proceed immediately.
 async fn ask_notification_permission_first(app: &AppHandle) {
     use tauri_plugin_native_notify::{Availability, NativeNotifyExt};
     let notify = app.native_notify();
@@ -1586,14 +1725,25 @@ async fn ask_notification_permission_first(app: &AppHandle) {
         return;
     }
     let ask = app.state::<PermissionAsk>();
-    let _turn = ask.0.lock().await;
-    let Ok(permission) = notify.permission().await else {
-        return;
+    let request = match ask.automatic_in_flight().await {
+        Some(request) => request,
+        None => {
+            let Ok(permission) = notify.permission().await else {
+                return;
+            };
+            let asked_before = permission_asked_file(app).is_some_and(|path| path.exists());
+            ask.automatic(permission.authorization, asked_before).await
+        }
     };
-    let asked_before = permission_asked_file(app).is_some_and(|path| path.exists());
-    if notifications::should_ask_first(permission.authorization, asked_before) {
-        request_notification_permission_now(app).await;
-    }
+    let wait = match request {
+        PermissionRequest::Start { wait, answer } => {
+            start_notification_permission_request(app, wait.id, answer);
+            wait
+        }
+        PermissionRequest::Join(wait) => wait,
+        PermissionRequest::None => return,
+    };
+    wait_for_automatic_permission(wait).await;
 }
 
 /// The OS permission, as Settings shows it.
@@ -1667,8 +1817,28 @@ fn open_from_notification(app: &AppHandle, activation: tauri_plugin_native_notif
 /// A test notification the sidecar queued (Settings' "Send test
 /// notification"): shown through the choke point like any other, then the
 /// OS's answer goes back to the sidecar, where Settings is waiting for it.
-async fn run_notification_test(app: AppHandle, id: String, notice: notifications::OsNotice) {
-    let delivery = deliver_os_notification(&app, notice).await;
+async fn run_notification_test(
+    app: AppHandle,
+    id: String,
+    expires_at_ms: Option<u64>,
+    notice: notifications::OsNotice,
+) {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(u64::MAX);
+    let delivery = if notifications::test_has_delivery_budget(
+        now_ms,
+        expires_at_ms,
+        tauri_plugin_native_notify::MAX_SHOW_WAIT,
+    ) {
+        deliver_os_notification(&app, notice).await
+    } else {
+        notifications::Delivery::Os(tauri_plugin_native_notify::Delivery::Failed {
+            reason: "The test expired before native delivery could finish.".into(),
+        })
+    };
     let (status, reason) = notifications::test_outcome(&delivery);
     eprintln!("[shell] test notification: {status}");
     let Some(endpoint) = app.state::<ManagedEndpoint>().current() else {
@@ -1676,7 +1846,7 @@ async fn run_notification_test(app: AppHandle, id: String, notice: notifications
     };
     let url = endpoint.http_url(&format!("/settings/api/notifications/test/{id}/result"));
     let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(notifications::TEST_REPORT_TIMEOUT)
         .build()
     else {
         return;
@@ -4502,9 +4672,20 @@ async fn request_notification_permission(
 ) -> notifications::NotificationPermission {
     use tauri_plugin_native_notify::{Availability, NativeNotifyExt};
     if app.native_notify().availability() == Availability::Available {
-        let ask = app.state::<PermissionAsk>();
-        let _turn = ask.0.lock().await;
-        request_notification_permission_now(&app).await;
+        let request = app.state::<PermissionAsk>().explicit().await;
+        let wait = match request {
+            PermissionRequest::Start { wait, answer } => {
+                start_notification_permission_request(&app, wait.id, answer);
+                wait
+            }
+            PermissionRequest::Join(wait) => wait,
+            PermissionRequest::None => unreachable!("an explicit permission request always starts or joins"),
+        };
+        let _ = tokio::time::timeout(
+            notifications::PERMISSION_ANSWER_WAIT,
+            permission_answer(wait),
+        )
+        .await;
     }
     notification_permission(&app).await
 }
@@ -4609,6 +4790,115 @@ async fn set_dock_visibility(
 
 #[cfg(test)]
 mod tests {
+    fn allowed_permission() -> tauri_plugin_native_notify::Permission {
+        tauri_plugin_native_notify::Permission {
+            authorization: tauri_plugin_native_notify::Authorization::Authorized,
+            alerts: tauri_plugin_native_notify::Setting::Enabled,
+            alert_style: tauri_plugin_native_notify::AlertStyle::Banner,
+        }
+    }
+
+    #[test]
+    fn an_unanswered_permission_prompt_does_not_serialize_notifications() {
+        use super::{PermissionAsk, PermissionRequest};
+        use tauri_plugin_native_notify::Authorization;
+
+        let ask = PermissionAsk::new();
+        let first = tauri::async_runtime::block_on(ask.automatic(Authorization::NotDetermined, false));
+        let (first_wait, answer) = match first {
+            PermissionRequest::Start { wait, answer } => (wait, answer),
+            _ => panic!("the first notification should start and own the request"),
+        };
+        assert!(first_wait.answer.borrow().is_none());
+
+        assert!(matches!(
+            tauri::async_runtime::block_on(ask.automatic_in_flight()),
+            Some(PermissionRequest::None)
+        ));
+        let joined = tauri::async_runtime::block_on(ask.explicit());
+        let joined = match joined {
+            PermissionRequest::Join(wait) => wait,
+            _ => panic!("Allow should join the request already in flight"),
+        };
+        assert_eq!(joined.id, first_wait.id);
+        assert!(joined.answer.borrow().is_none());
+
+        answer.send(Some(Ok(allowed_permission()))).unwrap();
+        assert_eq!(
+            tauri::async_runtime::block_on(super::permission_answer(first_wait)),
+            Ok(allowed_permission())
+        );
+    }
+
+    #[test]
+    fn the_first_notification_can_join_an_explicit_request_and_receive_a_late_grant() {
+        use super::{PermissionAsk, PermissionRequest};
+
+        let ask = PermissionAsk::new();
+        let explicit = tauri::async_runtime::block_on(ask.explicit());
+        let (explicit_wait, answer) = match explicit {
+            PermissionRequest::Start { wait, answer } => (wait, answer),
+            _ => panic!("Allow should start a request when none exists"),
+        };
+        let pending = tauri::async_runtime::block_on(ask.automatic_in_flight());
+        let pending = match pending {
+            Some(PermissionRequest::Join(wait)) => wait,
+            _ => panic!("the first notification should share the explicit request"),
+        };
+        assert_eq!(pending.id, explicit_wait.id);
+        assert!(pending.answer.borrow().is_none());
+        assert!(matches!(
+            tauri::async_runtime::block_on(ask.automatic_in_flight()),
+            Some(PermissionRequest::None)
+        ));
+
+        answer.send(Some(Ok(allowed_permission()))).unwrap();
+        assert_eq!(
+            tauri::async_runtime::block_on(super::permission_answer(pending)),
+            Ok(allowed_permission())
+        );
+    }
+
+    #[test]
+    fn automatic_permission_is_once_per_process_and_marker() {
+        use super::{PermissionAsk, PermissionRequest};
+        use tauri_plugin_native_notify::Authorization;
+
+        let ask = PermissionAsk::new();
+        let first = tauri::async_runtime::block_on(ask.automatic(Authorization::NotDetermined, false));
+        let id = match first {
+            PermissionRequest::Start { wait, .. } => wait.id,
+            _ => panic!("the first process request should start"),
+        };
+        tauri::async_runtime::block_on(ask.finish(id));
+        assert!(matches!(
+            tauri::async_runtime::block_on(ask.automatic(Authorization::NotDetermined, false)),
+            PermissionRequest::None
+        ));
+
+        let explicit_process = PermissionAsk::new();
+        let explicit = tauri::async_runtime::block_on(explicit_process.explicit());
+        let id = match explicit {
+            PermissionRequest::Start { wait, .. } => wait.id,
+            _ => panic!("the explicit process request should start"),
+        };
+        tauri::async_runtime::block_on(explicit_process.finish(id));
+        assert!(matches!(
+            tauri::async_runtime::block_on(
+                explicit_process.automatic(Authorization::NotDetermined, false)
+            ),
+            PermissionRequest::None
+        ));
+
+        let next_process = PermissionAsk::new();
+        assert!(matches!(
+            tauri::async_runtime::block_on(
+                next_process.automatic(Authorization::NotDetermined, true)
+            ),
+            PermissionRequest::None
+        ));
+    }
+
     #[test]
     fn consumes_a_queued_quit_prompt_once() {
         use super::PendingQuitPrompt;
