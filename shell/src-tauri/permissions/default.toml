@@ -24,6 +24,10 @@ permissions = [
   "allow-set-locale",
   "allow-get-dock-visibility",
   "allow-set-dock-visibility",
+  "allow-get-notification-permission",
+  "allow-request-notification-permission",
+  "allow-open-notification-settings",
+  "allow-check-notices-now",
   "allow-has-quit-request",
   "allow-take-quit-request",
   "allow-confirm-quit",
@@ -87,6 +91,26 @@ commands.allow = ["get_dock_visibility"]
 identifier = "allow-set-dock-visibility"
 description = "Update and persist the Dock / taskbar visibility preference ('always' or 'when-window-open') and immediately apply the OS activation policy."
 commands.allow = ["set_dock_visibility"]
+
+[[permission]]
+identifier = "allow-get-notification-permission"
+description = "Read the OS notification permission (Settings → Appearance → Notifications)."
+commands.allow = ["get_notification_permission"]
+
+[[permission]]
+identifier = "allow-request-notification-permission"
+description = "Ask the OS to allow Maximal's notifications, wait for the answer, then report the permission."
+commands.allow = ["request_notification_permission"]
+
+[[permission]]
+identifier = "allow-open-notification-settings"
+description = "Open the OS page where Maximal's notifications are allowed or blocked."
+commands.allow = ["open_notification_settings"]
+
+[[permission]]
+identifier = "allow-check-notices-now"
+description = "Take the sidecar's queued notices now (a test notification Settings just queued) instead of on the next poll."
+commands.allow = ["check_notices_now"]
 
 [[permission]]
 identifier = "allow-has-quit-request"

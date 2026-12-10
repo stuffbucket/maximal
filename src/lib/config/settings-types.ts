@@ -972,3 +972,76 @@ export const PresenceStatus = z.object({
   stale: z.boolean(),
 })
 export type PresenceStatus = z.infer<typeof PresenceStatus>
+
+// ── OS notifications (/settings/api/notifications) ──────────────────────
+// Settings → Appearance → Notifications. The switch is `notifications.os` in
+// config.json; the menu-bar shell honours it for every OS notification it
+// shows. A test notification travels the path real ones do: queued here as a
+// notice, taken by the shell's poll, shown through the shell's one choke
+// point, and the outcome reported back.
+//
+//   GET  /settings/api/notifications                 → NotificationSettings
+//   PUT  /settings/api/notifications                 NotificationSettingsUpdate → NotificationSettings
+//   POST /settings/api/notifications/test            → NotificationTestResult
+//   GET  /settings/api/notifications/test/:id?wait=ms → NotificationTestResult
+//   POST /settings/api/notifications/test/:id/result NotificationTestReport (the shell)
+
+export const NotificationSettings = z.object({
+  /** Whether Maximal shows OS notifications. */
+  enabled: z.boolean(),
+  /** Whether a Maximal app (the menu-bar shell) is taking notices now. */
+  app_connected: z.boolean(),
+})
+export type NotificationSettings = z.infer<typeof NotificationSettings>
+
+export const NotificationSettingsUpdate = z
+  .object({ enabled: z.boolean() })
+  .strict()
+export type NotificationSettingsUpdate = z.infer<
+  typeof NotificationSettingsUpdate
+>
+
+/** What became of a test notification, as far as the OS says. */
+export const NotificationTestOutcome = z.enum([
+  /** The OS accepted it and presents it as a banner (macOS). */
+  "shown",
+  /** Handed to the OS, which doesn't say whether it showed it (Windows,
+   *  Linux). */
+  "sent",
+  /** The OS accepted it, but it arrives without a banner: alerts are off or
+   *  delivery is provisional (macOS). */
+  "quiet",
+  /** The OS doesn't allow Maximal's notifications (macOS). */
+  "blocked",
+  /** The switch is off, so Maximal didn't show it. */
+  "off",
+  /** This build can't post notifications (an unbundled development run). */
+  "unavailable",
+  "failed",
+])
+export type NotificationTestOutcome = z.infer<typeof NotificationTestOutcome>
+
+/** The shell's report on one test notification. */
+export const NotificationTestReport = z
+  .object({
+    status: NotificationTestOutcome,
+    /** Why it failed (`failed` only). */
+    reason: z.string().max(500).optional(),
+  })
+  .strict()
+export type NotificationTestReport = z.infer<typeof NotificationTestReport>
+
+export const NotificationTestResult = z.object({
+  /** The test's id while it is pending or once reported; null when it never
+   *  left Maximal (no app connected). */
+  id: z.string().nullable(),
+  status: z.union([
+    NotificationTestOutcome,
+    /** Waiting for the shell to take it and report. */
+    z.literal("pending"),
+    /** No Maximal app is taking notifications (a CLI or headless Maximal). */
+    z.literal("no-app"),
+  ]),
+  reason: z.string().nullable(),
+})
+export type NotificationTestResult = z.infer<typeof NotificationTestResult>

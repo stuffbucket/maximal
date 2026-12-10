@@ -61,12 +61,19 @@ export interface AppConfig {
   logRetentionDays?: number
   autoRecoverAccount?: boolean
   checkUpdates?: boolean
+  /** OS notifications (Settings → Appearance → Notifications). */
+  notifications?: NotificationsConfig
   editorVersion?: string
   apps?: AppsConfig
   plugins?: PluginSettings
   pluginInventory?: { entry: string }
   mcpBroker?: unknown
   budget?: BudgetConfig
+}
+
+export interface NotificationsConfig {
+  /** Whether the menu-bar app shows OS notifications. Default on. */
+  os?: boolean
 }
 
 export interface AppsConfig {
@@ -532,4 +539,10 @@ export function isUpdateCheckEnabled(): boolean {
   if (process.env.MAXIMAL_UPDATE_POLICY === "disabled") return false
   const config = getConfig()
   return config.checkUpdates ?? true
+}
+
+/** Whether the menu-bar app shows OS notifications (`notifications.os`,
+ *  default on). The shell reads the same key from config.json itself. */
+export function isOsNotificationsEnabled(): boolean {
+  return getConfig().notifications?.os ?? true
 }

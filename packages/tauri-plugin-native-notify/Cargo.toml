@@ -1,0 +1,50 @@
+[package]
+name = "tauri-plugin-native-notify"
+version = "0.1.0"
+description = "Maximal's OS notifications: UNUserNotificationCenter on macOS, tauri-plugin-notification elsewhere"
+authors = ["stuffbucket"]
+edition = "2021"
+publish = false
+
+# Built only as a path dependency of shell/src-tauri, so it shares that
+# package's Cargo.lock and target/. There is no Cargo workspace;
+# `bun run shell:test` runs this crate's unit tests too
+# (scripts/shell-test.ts).
+
+[dependencies]
+tauri = { version = "2", default-features = false }
+serde_json = "1"
+# `oneshot` bridges the OS's completion handlers to async callers; `time`
+# bounds the waits that don't depend on the person.
+tokio = { version = "1", features = ["sync", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# UNUserNotificationCenter through objc2, the same family (objc2 0.6,
+# objc2-foundation 0.3) as the shell's AppKit code. No Swift build step.
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSBundle",
+  "NSError",
+  "NSString",
+] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+  "std",
+  "bitflags",
+  "block2",
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSettings",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Windows (WinRT toast, with its AUMID handling) and Linux (D-Bus). Kept off
+# macOS so its NSUserNotificationCenter backend (mac-notification-sys and
+# its process-wide NSBundle swizzle) is never linked there.
+tauri-plugin-notification = "2"

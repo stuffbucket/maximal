@@ -82,6 +82,7 @@
     }
   },
   "ignoreBinaries": [
+    "codesign",
     "mise",
     "trufflehog"
   ],

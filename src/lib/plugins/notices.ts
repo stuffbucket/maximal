@@ -51,3 +51,12 @@ export function queueNotice(notice: PluginNoticeView): void {
 export function takePluginNotices(): Array<PluginNoticeView> {
   return queue.splice(0)
 }
+
+/** Drop queued notices that match, before anything takes them. */
+export function withdrawNotices(
+  matches: (notice: PluginNoticeView) => boolean,
+): void {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    if (matches(queue[i])) queue.splice(i, 1)
+  }
+}

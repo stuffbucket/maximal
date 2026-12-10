@@ -58,6 +58,9 @@ import type {
   ModelfilesListResponse,
   ModelfileUpdateRequest,
   ModelsListResponse,
+  NotificationSettings,
+  NotificationSettingsUpdate,
+  NotificationTestResult,
   PluginActionResponse,
   PluginDetailView,
   PluginsListResponse,
@@ -423,6 +426,27 @@ type Endpoint =
       method: "POST";
       path: "/settings/api/budget/suggest";
       body: BudgetSuggestRequest;
+    }
+  | {
+      kind: "notifications-get";
+      method: "GET";
+      path: "/settings/api/notifications";
+    }
+  | {
+      kind: "notifications-update";
+      method: "PUT";
+      path: "/settings/api/notifications";
+      body: NotificationSettingsUpdate;
+    }
+  | {
+      kind: "notifications-test";
+      method: "POST";
+      path: "/settings/api/notifications/test";
+    }
+  | {
+      kind: "notifications-test-result";
+      method: "GET";
+      path: `/settings/api/notifications/test/${string}?wait=${number}`;
     };
 
 type EndpointKind = Endpoint["kind"];
@@ -474,6 +498,10 @@ interface ResponseFor {
   "budget-simulate": BudgetSimulateResponse;
   "budget-sessions": BudgetSessionsResponse;
   "budget-suggest": BudgetSuggestResponse;
+  "notifications-get": NotificationSettings;
+  "notifications-update": NotificationSettings;
+  "notifications-test": NotificationTestResult;
+  "notifications-test-result": NotificationTestResult;
 }
 
 interface ApiOptions {

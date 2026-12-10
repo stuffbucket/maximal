@@ -27,11 +27,12 @@ tauri-plugin-shell = "=2.6.0"
 # prompt; Windows uses the app-styled webview prompt once the sidecar is ready
 # and falls back to native during early startup.
 tauri-plugin-dialog = "2"
-# Native OS notifications. Fired by the upstream-rejection poller on
-# the transition from "no recent rejection" to "rejection set" — banner
-# only, no actions. Cross-platform via the plugin's macOS / Windows /
-# Linux backends.
-tauri-plugin-notification = "2"
+# Native OS notifications, all shown through `show_os_notification` in
+# src/lib.rs (which honours Settings → Appearance → Notifications). Maximal's
+# own plugin: UNUserNotificationCenter on macOS (real permission and delivery
+# status, banners while frontmost, clicks), tauri-plugin-notification on
+# Windows and Linux. Its unit tests run with `bun run shell:test`.
+tauri-plugin-native-notify = { path = "../../packages/tauri-plugin-native-notify" }
 # Enforces one running process per Tauri identifier and routes second-launch
 # argv to the first instance. The second process exits after notification;
 # development replacement is handled by the external app:dev launcher.

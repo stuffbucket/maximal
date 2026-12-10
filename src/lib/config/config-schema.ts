@@ -211,6 +211,8 @@ export const AppConfigSchema = z
     logRetentionDays: z.number().int().min(0).max(3650).optional(),
     autoRecoverAccount: z.boolean().optional(),
     checkUpdates: z.boolean().optional(),
+    /** OS notifications; the menu-bar shell reads `os` from the file too. */
+    notifications: z.object({ os: z.boolean().optional() }).optional(),
     editorVersion: z.string().optional(),
     apps: z
       .object({

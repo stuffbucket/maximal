@@ -85,8 +85,11 @@ jobs:
           set -euo pipefail
           mkdir -p src-tauri/binaries
           : > src-tauri/binaries/maximal-x86_64-pc-windows-msvc.exe
+          # No bundle is made, so clear `resources`: plugin-builtins is staged
+          # only by the release and dev builds, and tauri-build fails on the
+          # missing path (as the Linux cache does).
           bun run tauri build --no-bundle \
-            --config '{"build":{"beforeBuildCommand":""}}'
+            --config '{"build":{"beforeBuildCommand":""},"bundle":{"resources":[]}}'
 
       - name: Save Cargo registry + target
         if: >-
