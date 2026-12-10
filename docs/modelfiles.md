@@ -306,7 +306,7 @@ Every file in the folder has a status:
 | Status | Meaning | A request for its name |
 | --- | --- | --- |
 | `active` | It is served. Its status also lists the settings switched off for its model, and its `on_unsupported`. | Served. |
-| `invalid` | It doesn't parse (a bad instruction, missing or repeated `FROM`, a `FROM` file path, an unknown effort level, a bad `num_ctx`). | `400`: `Modelfile "<name>" (<file name>) can't be used: <message> (line <n>).` |
+| `invalid` | It doesn't parse (a bad instruction, missing or repeated `FROM`, a `FROM` file path, an unknown effort level, a bad `num_ctx`), or it can't be read (`the file can't be read (EACCES)`). | `400`: `Modelfile "<name>" (<file name>) can't be used: <message> (line <n>).` |
 | `conflict` | Another file gives the same name, or its name is a real model id. | Two files: `400`: `Modelfile name "<name>" is claimed by <file> and <file>, so none of them is used. Rename or remove all but one.` A real model id: the real model. |
 | `unavailable` | Its `FROM` isn't in the catalog or isn't a chat model, or its `num_ctx` is too large or can't be checked. | `400` saying why (see Context window). |
 
@@ -321,7 +321,10 @@ once: a warning when a file stops being usable or the reason changes
 (`Modelfile <path>: <reason>.`), and `Modelfile <path> is usable again.` when
 it recovers. A file that is usable when first seen isn't logged. Before the
 model list has loaded, a file whose `FROM` can't be checked yet isn't logged;
-a file that doesn't parse or clashes with another is.
+a file that doesn't parse or clashes with another is. Each warning is also a
+`modelfile-problem` notification (see *Notifying the user* in
+[architecture.md](architecture.md)); a click opens that file's dialog in
+Settings → Models.
 
 ## Managing Modelfiles
 

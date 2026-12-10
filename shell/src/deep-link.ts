@@ -56,7 +56,8 @@ export interface DeepLinkRoute {
 }
 
 export const DEEP_LINK_ROUTES: ReadonlyArray<DeepLinkRoute> = [
-  { surface: "settings", path: "account" },
+  // The Copilot refusal banner (`upstream-rejection`).
+  { surface: "settings", path: "account", focus: "card" },
   { surface: "settings", path: "integrations" },
   // An app's row in Apps (HarnessRow).
   { surface: "settings", path: "apps", focus: "app" },
@@ -73,7 +74,8 @@ export const DEEP_LINK_ROUTES: ReadonlyArray<DeepLinkRoute> = [
   // A card on Appearance (`notifications`).
   { surface: "settings", path: "appearance", focus: "card" },
   { surface: "settings", path: "system" },
-  { surface: "settings", path: "diagnostics" },
+  // System's Open Config button (`config`).
+  { surface: "settings", path: "diagnostics", focus: "card" },
   // A rule's row in the Rules window (Limits).
   { surface: "rules", path: "rules", focus: "rule" },
   { surface: "rules", path: "rules/model/:id" },

@@ -21,6 +21,7 @@ import {
   HTTPError,
   type UpstreamCall,
 } from "~/lib/errors/http-errors"
+import { notifyUser } from "~/lib/notify/notify-user"
 import {
   clearLastUpstreamRejection,
   setLastUpstreamRejection,
@@ -86,6 +87,32 @@ export const buildCopilotHeaders = (
   return headers
 }
 
+/** A Copilot refusal of each kind notifies at most this often, however
+ *  often successes in between clear the Account banner. */
+const REJECTION_NOTICE_COOLDOWN_MS = 10 * 60_000
+
+/** The notice for a Copilot refusal the person can act on or should know
+ *  about: quota or billing (402), a rate limit (429) or trouble on Copilot's
+ *  side (5xx). Other refusals are about the one request, and the app that
+ *  sent it shows them. */
+function rejectionNotice(status: number) {
+  if (status === 402) return "copilot-quota"
+  if (status === 429) return "copilot-rate-limited"
+  if (status >= 500) return "copilot-unavailable"
+  return undefined
+}
+
+function notifyRejection(status: number, message: string): void {
+  const code = rejectionNotice(status)
+  if (code === undefined) return
+  notifyUser({
+    code,
+    params: {},
+    message: `Copilot refused a request (HTTP ${status}): ${message}`,
+    cooldownMs: REJECTION_NOTICE_COOLDOWN_MS,
+  })
+}
+
 /**
  * Shared tail of every upstream call: log rate limits, record the quota
  * windows Copilot reports (`x-quota-snapshot-*`), translate a non-OK
@@ -125,6 +152,7 @@ export const finishUpstreamResponse = async <T>(
       remediationUrl: parsed.remediationUrl,
       status: response.status,
     })
+    notifyRejection(response.status, parsed.message)
     throw new HTTPError(errorMessage, response, {
       provider: COPILOT_PROVIDER_ID,
       ...call,

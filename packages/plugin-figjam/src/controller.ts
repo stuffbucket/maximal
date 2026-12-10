@@ -6,6 +6,7 @@ import type {
   Context,
   PluginDisposer,
   PluginLifecycleContext,
+  PluginNotice,
   PluginStatusAction,
 } from "@stuffbucket/maximal-plugin-sdk"
 
@@ -50,6 +51,8 @@ export interface FigjamPluginOptions {
   profile?: FigjamProfile
   /** How many ports the bridge tries from the configured one (default: its own). */
   portAttempts?: number
+  /** Seconds a pairing request waits for an answer (default: the bridge's). */
+  pairTtlS?: number
 }
 
 interface PairRequest {
@@ -65,6 +68,10 @@ let previousStop: Promise<void> = Promise.resolve()
 
 /** Tool events arrive in bursts; the status follows them at most this often. */
 const ACTIVITY_RENDER_MS = 250
+
+/** A panel whose request expired asks once more at once; an expiry is told
+ *  to the person only when no new request follows within this long. */
+const PAIR_REASK_GRACE_MS = 5000
 
 // One relay key per owning Maximal process, in memory only (see relay-key.ts).
 // Every bridge this generation starts uses it, so a Retry, a config reload or
@@ -121,6 +128,8 @@ export class FigjamController {
   #buildError: string | undefined
   #disposed = false
   #activityTimer: ReturnType<typeof setTimeout> | undefined
+  /** Expired requests not yet told about, by panel name. */
+  readonly #expired = new Map<string, ReturnType<typeof setTimeout>>()
 
   constructor(
     ctx: Context,
@@ -196,6 +205,8 @@ export class FigjamController {
       if (this.#handle === handle) this.#handle = undefined
       clearTimeout(this.#activityTimer)
       this.#activityTimer = undefined
+      for (const timer of this.#expired.values()) clearTimeout(timer)
+      this.#expired.clear()
       for (const request of this.#requests.values()) request.dispose()
       this.#requests.clear()
       this.#render()
@@ -215,12 +226,13 @@ export class FigjamController {
       await previousStop
       context?.signal.throwIfAborted()
       if (this.#disposed) return
-      const { dataDir, portAttempts } = this.#options
+      const { dataDir, portAttempts, pairTtlS } = this.#options
       const started = await startBridge({
         port: this.#config.port,
         relayKey: relayKey(),
         ...(dataDir === undefined ? {} : { dataDir }),
         ...(portAttempts === undefined ? {} : { portAttempts }),
+        ...(pairTtlS === undefined ? {} : { pairTtlS }),
         ...(this.#verbose ? { verbose: true } : {}),
         onEvent: (event) => this.#onEvent(event),
       })
@@ -246,6 +258,14 @@ export class FigjamController {
         `The FigJam bridge did not start: ${this.#startFailure.detail}`,
       )
       this.#render()
+      // Only a start Maximal made on its own; a Try again answers on the
+      // page that was pressed.
+      if (context?.purpose === "activation") {
+        this.#notify({
+          code: "figjam-bridge-failed",
+          message: `The FigJam bridge didn't start: ${this.#startFailure.summary}.`,
+        })
+      }
       throw error
     }
     await this.#checkFolder()
@@ -338,8 +358,11 @@ export class FigjamController {
       this.#renderActivitySoon()
       return
     }
-    if (event.type === "pair-requested" && !this.#requests.has(event.name)) {
-      this.#notify(event)
+    if (event.type === "pair-expired") this.#expireSoon(event.name)
+    if (event.type === "pair-requested") {
+      clearTimeout(this.#expired.get(event.name))
+      this.#expired.delete(event.name)
+      if (!this.#requests.has(event.name)) this.#notifyPairRequested(event)
     }
     try {
       this.#sync()
@@ -395,21 +418,42 @@ export class FigjamController {
     }
   }
 
-  #notify(event: { name: string; board?: string }): void {
+  #notifyPairRequested(event: { name: string; board?: string }): void {
     const shown = displayName(event.name)
     const board =
       event.board === undefined ? undefined : displayName(event.board)
+    this.#notify({
+      code: "figjam-pair-requested",
+      message: `A FigJam panel ("${shown}")${board === undefined ? "" : ` on board "${board}"`} wants to connect.`,
+      params: { name: shown, ...(board === undefined ? {} : { board }) },
+    })
+  }
+
+  #notify(notice: PluginNotice): void {
     try {
-      this.#ctx.surface.notify({
-        code: "figjam-pair-requested",
-        message: `A FigJam panel ("${shown}")${board === undefined ? "" : ` on board "${board}"`} wants to connect.`,
-        params: { name: shown, ...(board === undefined ? {} : { board }) },
-      })
+      this.#ctx.surface.notify(notice)
     } catch (error) {
       this.#ctx.host.logger.warn(
         `Could not raise a notification: ${errorMessage(error)}`,
       )
     }
+  }
+
+  /** Tell the person a panel's request expired, unless it asks again (the
+   *  panel re-sends an expired request once by itself). */
+  #expireSoon(name: string): void {
+    clearTimeout(this.#expired.get(name))
+    const timer = setTimeout(() => {
+      this.#expired.delete(name)
+      if (this.#disposed) return
+      const shown = displayName(name)
+      this.#notify({
+        code: "figjam-pair-expired",
+        message: `FigJam panel "${shown}" asked to connect, but nobody approved it in time, and it stopped asking. In the panel: Settings → Ask again, then approve it in Maximal.`,
+        params: { name: shown },
+      })
+    }, PAIR_REASK_GRACE_MS)
+    this.#expired.set(name, timer)
   }
 
   /** Make the actions match the bridge's pending requests, then show the status. */

@@ -193,6 +193,18 @@ describe("without a shell", () => {
     }
   })
 
+  test("a caller that logs the condition itself isn't logged twice", () => {
+    state.shellApiKey = undefined
+    const warn = spyOn(consola, "warn").mockImplementation(quiet)
+    try {
+      expect(rule("daily", { alreadyLogged: true })).toBe("logged")
+      expect(warn).not.toHaveBeenCalled()
+      expect(takePluginNotices()).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   test("a shell that takes notices counts, even if it didn't start the sidecar", async () => {
     state.shellApiKey = undefined
     await noticesRoutes.request("/plugins", { method: "POST" })
@@ -246,18 +258,18 @@ describe("targets", () => {
     const error = spyOn(consola, "error").mockImplementation(quiet)
     try {
       expect(
+        // @ts-expect-error connectorId is required: it names the page.
         notifyUser({
           code: "connected",
           message: "m",
-          // @ts-expect-error connectorId is required: it names the page.
           params: { connector: "Work IQ" },
         }),
       ).toBe("invalid")
       expect(
+        // @ts-expect-error rule is required: it names the row.
         notifyUser({
           code: "rule-limit",
           message: "m",
-          // @ts-expect-error rule is required: it names the row.
           params: { label: "D", used: "$4", limit: "$4" },
         }),
       ).toBe("invalid")

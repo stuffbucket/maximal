@@ -107,6 +107,69 @@ export const NOTICE_CODES = {
     focusParam: "rule",
     level: "critical",
   },
+  // ── Background failures: FigJam, Modelfiles, config.json, Copilot ──
+  // FigJam: a panel's pairing request expired unanswered and the panel
+  // stopped asking (packages/plugin-figjam/src/controller.ts). `name` is the
+  // panel's name.
+  "figjam-pair-expired": {
+    params: ["connectorId", "name"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    identity: ["connectorId", "name"],
+    level: "informational",
+  },
+  // FigJam: the bridge didn't start when the plugin did (every port taken,
+  // or another failure); its page says why and has Try again.
+  "figjam-bridge-failed": {
+    params: ["connectorId"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    level: "informational",
+  },
+  // A Modelfile isn't used: it doesn't parse or can't be read, its name
+  // clashes or is a real model's id, or its FROM can't serve it
+  // (src/lib/models/modelfile-status.ts). `name` is the Modelfile's name.
+  "modelfile-problem": {
+    params: ["name"],
+    surface: "settings",
+    route: "models",
+    focusParam: "name",
+    open: "detail",
+    level: "informational",
+  },
+  // config.json isn't valid JSON: Maximal runs on the defaults and refuses
+  // to write it (src/lib/start/run-server.ts). Opens System's Open Config.
+  "config-unreadable": {
+    params: [],
+    surface: "settings",
+    route: "diagnostics",
+    focusValue: "config",
+    level: "informational",
+  },
+  // Copilot refused a request (src/services/copilot/upstream-request.ts):
+  // quota or billing (402), rate limit (429), or a server error (5xx). Each
+  // opens the Account banner that shows Copilot's own message.
+  "copilot-quota": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    focusValue: "upstream-rejection",
+    level: "informational",
+  },
+  "copilot-rate-limited": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    focusValue: "upstream-rejection",
+    level: "informational",
+  },
+  "copilot-unavailable": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    focusValue: "upstream-rejection",
+    level: "informational",
+  },
   // Settings → Appearance → Notifications → Send test notification.
   "notification-test": {
     params: ["testId"],

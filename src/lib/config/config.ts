@@ -206,6 +206,12 @@ let cachedConfig: AppConfig | null = null
 
 let unreadableConfigError: string | undefined
 
+/** Why config.json couldn't be read at the last read (Maximal is running on
+ *  the defaults and refuses to write it), or undefined when it read. */
+export function configUnreadableReason(): string | undefined {
+  return unreadableConfigError
+}
+
 export class ConfigUnreadableError extends Error {
   constructor(reason: string) {
     super(
