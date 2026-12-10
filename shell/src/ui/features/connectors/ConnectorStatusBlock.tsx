@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { hashWithoutQuery } from "../../../deep-link";
 import { t } from "../../../i18n";
 import type { PluginAttentionRequest, PluginStatus, PluginStatusAction } from "../../../proxy/client";
 import { Button } from "../../components/Button";
@@ -7,6 +8,7 @@ import { Callout } from "../../components/Callout";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ProblemCallout } from "../../components/ProblemCallout";
 import type { Problem } from "../../problems";
+import { useDeepLink } from "../../use-deep-link";
 
 import { AttentionRequestDialog } from "./AttentionRequestDialog";
 import type { ConnectorLine } from "./connector-state";
@@ -83,6 +85,17 @@ export function ConnectorStatusBlock({ line, status, onAction }: ConnectorStatus
   useEffect(() => () => {
     for (const timer of submittedTimers.current.values()) clearTimeout(timer);
   }, []);
+
+  // A notification about the question (`#connectors/<id>?open=request`)
+  // opens it as soon as it is here. Taking the link out of the address keeps
+  // it from opening again; with no question waiting, the page alone shows.
+  const link = useDeepLink();
+  const linkedRequest = link.section === "connectors" && link.open === "request";
+  useEffect(() => {
+    if (!linkedRequest || current === undefined) return;
+    setReviewing(true);
+    window.history.replaceState(null, "", hashWithoutQuery(window.location.hash));
+  }, [linkedRequest, current]);
 
   useEffect(() => {
     // The Review button went with the last question; keep focus in the page.

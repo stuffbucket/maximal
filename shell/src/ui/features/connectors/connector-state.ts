@@ -3,6 +3,7 @@ import type {
   PluginView,
 } from "../../../../../src/lib/config/settings-types";
 
+import { hashWithoutQuery } from "../../../deep-link";
 import { t } from "../../../i18n";
 
 /**
@@ -26,11 +27,12 @@ export interface ConnectorLine {
  *  Maximal's own tools; no plugin can take it. */
 export const MAXIMAL_TOOLS_ID = "maximal";
 
-/** Plugin id encoded by the `#connectors/<id>` detail deep link. */
+/** Plugin id encoded by the `#connectors/<id>` detail deep link (a
+ *  notification's `?open=request` after it is ignored here). */
 export function connectorIdFromHash(hash: string): string | null {
   const prefix = "#connectors/";
   if (!hash.startsWith(prefix)) return null;
-  const encoded = hash.slice(prefix.length);
+  const encoded = hashWithoutQuery(hash).slice(prefix.length);
   if (encoded === "") return null;
   try {
     return decodeURIComponent(encoded);

@@ -156,7 +156,7 @@ export function Notifications(): JSX.Element {
   const { settings, test } = notifications;
   const view = notificationsView(notifications.inApp, settings, notifications.permission);
   return (
-    <div className="card" data-notifications-card>
+    <div className="card" data-notifications-card data-focus-key="notifications">
       {notifications.problem && (
         <ProblemCallout problem={notifications.problem} onRetry={notifications.reload} />
       )}

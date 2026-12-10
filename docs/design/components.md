@@ -471,6 +471,12 @@ in the active locale, with the unit passed as an ICU argument.
 - **Identical ring on all focusable elements within a window** —
   buttons, inputs, switches, links, nav items. No special-case ring
   styles.
+- **A notification's target** (`.deep-link-target`,
+  `shell/src/ui/reveal.ts`): the item a deep link names (`data-focus-key`)
+  is scrolled into view, focused and wears the same ring for a moment. It
+  appears and goes without animation; the scroll is smooth only without
+  `prefers-reduced-motion: reduce`. An item that is gone leaves the page as
+  it is.
 
 ## Component dimensions (size tokens)
 

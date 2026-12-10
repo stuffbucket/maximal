@@ -134,6 +134,8 @@ export function startNotificationTest(
     code: TEST_NOTICE_CODE,
     message: "This is a test notification from Maximal.",
     params: { testId: id },
+    level: "informational",
+    target: { surface: "settings", path: "appearance", focus: "notifications" },
   })
   return { id, status: "pending", reason: null }
 }

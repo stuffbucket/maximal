@@ -66,6 +66,7 @@ mod tests {
         Activation {
             id: id.into(),
             kind: "test".into(),
+            target: None,
             action: ActivationAction::Default,
         }
     }

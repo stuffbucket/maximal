@@ -45,6 +45,13 @@ describe("connector detail deep links", () => {
     expect(connectorIdFromHash("#connectors/")).toBeNull()
     expect(connectorIdFromHash("#connectors/%")).toBeNull()
   })
+
+  test("a notification's query after the id is not part of it", () => {
+    expect(connectorIdFromHash("#connectors/figjam?open=request")).toBe(
+      "figjam",
+    )
+    expect(connectorIdFromHash("#connectors/?open=request")).toBeNull()
+  })
 })
 
 describe("a waiting connector", () => {

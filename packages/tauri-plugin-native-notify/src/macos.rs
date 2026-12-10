@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AllocAnyThread};
-use objc2_foundation::{NSBundle, NSError, NSString};
+use objc2_foundation::{NSBundle, NSDictionary, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
     UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier,
@@ -130,8 +130,28 @@ fn activation_from(response: &UNNotificationResponse) -> Activation {
     Activation {
         id: request.identifier().to_string(),
         kind: request.content().threadIdentifier().to_string(),
+        target: target_from(&request.content().userInfo()),
         action: ActivationAction::from_identifier(&identifier, &default_id, &dismiss_id),
     }
+}
+
+/// The `userInfo` key a notice's target is kept under.
+const TARGET_KEY: &str = "maximalTarget";
+
+/// A notice's target, as the `userInfo` it is posted with.
+fn user_info(target: &str) -> Retained<NSDictionary<NSString, NSString>> {
+    let key = NSString::from_str(TARGET_KEY);
+    let value = NSString::from_str(target);
+    NSDictionary::from_slices(&[&*key], &[&*value])
+}
+
+/// The target a clicked notification was posted with, if any.
+fn target_from(user_info: &NSDictionary) -> Option<String> {
+    let key = NSString::from_str(TARGET_KEY);
+    let key: &AnyObject = &key;
+    let value = user_info.objectForKey(key)?;
+    let value = value.downcast_ref::<NSString>()?;
+    Some(value.to_string())
 }
 
 /// Set the delegate. Call once, as early as possible (before the app
@@ -202,6 +222,12 @@ fn post(id: &str, notice: &Notice) -> oneshot::Receiver<Result<(), PostError>> {
     content.setTitle(&NSString::from_str(&notice.title));
     content.setBody(&NSString::from_str(&notice.body));
     content.setThreadIdentifier(&NSString::from_str(&notice.kind));
+    if let Some(target) = &notice.target {
+        let info = user_info(target);
+        // SAFETY: `userInfo` holds property-list values; this is a dictionary
+        // of one string keyed by a string, which is one.
+        unsafe { content.setUserInfo(info.cast_unchecked::<AnyObject, AnyObject>()) };
+    }
     if notice.sound {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }

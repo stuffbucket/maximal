@@ -1,0 +1,68 @@
+/**
+ * Bring a deep link's item into view: the element on the target's page that
+ * carries `data-focus-key="<focus>"` is scrolled to, focused and briefly
+ * highlighted with the focus ring (`.deep-link-target`). Items render as their
+ * data arrives, so this waits a few seconds for one to appear; an item that
+ * never does (resolved, deleted) leaves the person on its page, with no error.
+ * Smooth scrolling only without `prefers-reduced-motion: reduce`.
+ */
+
+import type { DeepLink } from "../deep-link";
+
+/** How long an item may take to render before the page alone has to do. */
+const WAIT_MS = 5_000;
+/** How long the highlight stays. */
+const HIGHLIGHT_MS = 2_000;
+const HIGHLIGHT_CLASS = "deep-link-target";
+
+let cancelPending: (() => void) | null = null;
+
+function findItem(root: ParentNode, link: DeepLink): HTMLElement | null {
+  if (link.focus === null) return null;
+  const key = CSS.escape(link.focus);
+  const section = CSS.escape(link.section);
+  return root.querySelector<HTMLElement>(`[data-section="${section}"] [data-focus-key="${key}"]`);
+}
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+}
+
+function highlight(element: HTMLElement): void {
+  element.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+  const madeFocusable = element.tabIndex < 0 && !element.hasAttribute("tabindex");
+  if (madeFocusable) element.setAttribute("tabindex", "-1");
+  element.focus({ preventScroll: true });
+  element.classList.add(HIGHLIGHT_CLASS);
+  window.setTimeout(() => {
+    element.classList.remove(HIGHLIGHT_CLASS);
+    if (madeFocusable) element.removeAttribute("tabindex");
+  }, HIGHLIGHT_MS);
+}
+
+/** Reveal `link`'s item once it is on the page. A later call replaces an
+ *  earlier one still waiting. */
+export function revealDeepLink(link: DeepLink, root: Document = document): void {
+  cancelPending?.();
+  cancelPending = null;
+  if (link.focus === null) return;
+  const now = findItem(root, link);
+  if (now) {
+    highlight(now);
+    return;
+  }
+  const observer = new MutationObserver(() => {
+    const item = findItem(root, link);
+    if (!item) return;
+    stop();
+    highlight(item);
+  });
+  const timer = window.setTimeout(() => stop(), WAIT_MS);
+  const stop = (): void => {
+    observer.disconnect();
+    window.clearTimeout(timer);
+    if (cancelPending === stop) cancelPending = null;
+  };
+  observer.observe(root.body, { childList: true, subtree: true });
+  cancelPending = stop;
+}

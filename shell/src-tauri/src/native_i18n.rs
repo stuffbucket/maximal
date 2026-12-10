@@ -112,6 +112,12 @@ fn interpolate(template: &str, args: &[(&str, &str)]) -> String {
     out
 }
 
+/// A native string for `locale`, unformatted, or `None` when no catalog has
+/// `key` (a sidecar notice code without wording falls back to its English).
+pub fn lookup_opt(locale: &str, key: &str) -> Option<String> {
+    lookup(key, locale).map(str::to_owned)
+}
+
 /// Resolve a native string for `locale`, substituting any `{placeholder}` args.
 /// A key absent from every catalog renders as the key itself (visible failure),
 /// mirroring the JS `t()` contract.

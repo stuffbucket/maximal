@@ -4,10 +4,12 @@ import { t } from "../../../i18n";
 import { isNativeShell } from "../../../proxy/browser-auth";
 import { revealPath } from "../../../tauri/shell";
 import type { ModelfileEntry } from "../../../../../src/lib/config/settings-types";
+import { hashWithoutQuery } from "../../../deep-link";
 import { Button } from "../../components/Button";
 import { Callout } from "../../components/Callout";
 import { EmptyState } from "../../components/EmptyState";
 import { ProblemCallout } from "../../components/ProblemCallout";
+import { useDeepLink } from "../../use-deep-link";
 import { CheckGlyph, ChevronGlyph, NoticeGlyph } from "../connectors/glyphs";
 
 import { ModelfileDetailsDialog } from "./ModelfileDetail";
@@ -107,6 +109,7 @@ function ModelfileList({
               key={entry.file}
               className="connector-row"
               data-modelfile={entry.name}
+              data-focus-key={entry.name}
               data-file={entry.file}
               data-state={entry.state}
               onClick={() => onOpen(entry)}
@@ -172,6 +175,24 @@ export function Modelfiles({ inApp = isNativeShell() }: { inApp?: boolean }): JS
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const open = list ? selectedModelfile(list.files, selection) : null;
 
+  // A notification about a Modelfile (`#models?focus=<name>&open=detail`)
+  // opens its dialog once the list has it; a file that is gone leaves the list.
+  const link = useDeepLink();
+  const linked =
+    link.section === "models" && link.open === "detail" && link.focus !== null ? link.focus : null;
+  const handledLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (linked === null) {
+      handledLink.current = null;
+      return;
+    }
+    if (!list || handledLink.current === linked) return;
+    const entry = list.files.find((file) => file.name === linked || file.file === linked);
+    if (!entry) return;
+    handledLink.current = linked;
+    setSelection({ name: entry.name, file: entry.file });
+  }, [linked, list]);
+
   // A change in the folder can remove the file whose dialog is open.
   useEffect(() => {
     if (selection === null || isLoading || problem !== null || !list) return;
@@ -231,7 +252,13 @@ export function Modelfiles({ inApp = isNativeShell() }: { inApp?: boolean }): JS
         pending={open !== null && (pending.has(open.file) || pending.has(selection?.file ?? ""))}
         failure={open === null ? undefined : failures.get(open.file)}
         onToggle={(entry) => void toggle(entry)}
-        onDismiss={() => setSelection(null)}
+        onDismiss={() => {
+          setSelection(null);
+          // Closing it ends the notification's link, so it doesn't reopen.
+          if (linked !== null) {
+            window.history.replaceState(null, "", hashWithoutQuery(window.location.hash));
+          }
+        }}
       />
     </section>
   );

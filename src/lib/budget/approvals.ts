@@ -219,6 +219,27 @@ export function createApprovalCenter(deps: ApprovalCenterDeps): ApprovalCenter {
     return `Rule "${label}" is at ${percent}% of its limit: ${figures}.`
   }
 
+  /** What the shell's wording for the notice fills in (NOTICE_CODES in
+   *  ~/lib/notify/codes). */
+  function noticeParams(entry: Entry): Record<string, string> {
+    const { kind, label, event } = entry
+    const params: Record<string, string> = {
+      rule: event.limitId,
+      label,
+      used: money(event.used, event.unit),
+      limit: money(event.limit, event.unit),
+    }
+    if (kind === "warn") {
+      params.percent = String(
+        Math.round((event.used / Math.max(1, event.limit)) * 100),
+      )
+    }
+    if (kind === "pause") {
+      params.count = String(deps.heldCount?.(event.limitId) ?? 1)
+    }
+    return params
+  }
+
   const CODES = {
     ask: "rule-ask",
     limit: "rule-limit",
@@ -250,7 +271,7 @@ export function createApprovalCenter(deps: ApprovalCenterDeps): ApprovalCenter {
       deps.notice({
         code: CODES[kind],
         message: messageFor(entry),
-        params: { rule: event.limitId },
+        params: noticeParams(entry),
       })
     }
     deps.changed()

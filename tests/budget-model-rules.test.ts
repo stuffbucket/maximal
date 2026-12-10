@@ -181,6 +181,13 @@ describe("the link between the Models list and the Rules window", () => {
     }
   })
 
+  test("a notification's focus after the path doesn't change what it asks for", () => {
+    expect(parseRulesHash("#rules?focus=daily")).toEqual({ model: null })
+    expect(parseRulesHash("#rules/model/gpt-4o?focus=daily")).toEqual({
+      model: "gpt-4o",
+    })
+  })
+
   test("any other hash asks for nothing", () => {
     for (const hash of [
       "",

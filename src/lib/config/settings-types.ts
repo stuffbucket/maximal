@@ -1107,3 +1107,101 @@ export const NotificationTestResult = z.object({
   reason: z.string().nullable(),
 })
 export type NotificationTestResult = z.infer<typeof NotificationTestResult>
+
+// ── Notices for the shell (POST /settings/api/notices/plugins) ──────────
+// Everything the sidecar asks the menu-bar shell to show as an OS
+// notification (`notifyUser`, src/lib/notify/notify-user.ts). The shell takes
+// the queue every 5 s, words each notice by `code` (an unknown code shows
+// `name` and the English `message`), asks for `level`'s attention and, when the
+// notification is clicked, opens Maximal on `target`.
+//
+//   POST /settings/api/notices/plugins → ShellNoticesResponse
+
+/** How much attention a notice asks for, beyond its banner (macOS): `none`
+ *  (the banner only), `informational` (one Dock bounce, or the menu-bar dot),
+ *  `critical` (the Dock bounces until Maximal is activated). */
+export const NoticeLevel = z.enum(["none", "informational", "critical"])
+export type NoticeLevel = z.infer<typeof NoticeLevel>
+
+/** The window surface a target opens. */
+export const NoticeSurface = z.enum([
+  "settings",
+  "dashboard",
+  "sessions",
+  "rules",
+])
+export type NoticeSurface = z.infer<typeof NoticeSurface>
+
+/** What a target asks the page to open once it is there. */
+export const NoticeOpen = z.enum(["detail", "request"])
+export type NoticeOpen = z.infer<typeof NoticeOpen>
+
+const TARGET_SEGMENT = /^[^/?#\s]+$/
+
+/**
+ * The exact point in Maximal's window a notice is about. `path` is the
+ * location hash's path (`connectors/figjam`, `appearance`, `rules`), whose
+ * first segment is a section of `surface`; `focus` names an item on that page
+ * (a rule id, a Modelfile name, an API key id) to scroll to and highlight;
+ * `open` opens that item's detail or the request waiting on it. The UI's route
+ * table (shell/src/deep-link.ts) says which paths, focus and open each page
+ * resolves; a target it can't resolve falls back to the nearest page.
+ */
+export const NoticeTarget = z
+  .object({
+    surface: NoticeSurface,
+    path: z
+      .string()
+      .min(1)
+      .max(200)
+      .refine(
+        (path) =>
+          path.split("/").every((segment) => TARGET_SEGMENT.test(segment)),
+        "path segments are non-empty and carry no '/', '?', '#' or whitespace",
+      ),
+    focus: z.string().min(1).max(200).optional(),
+    open: NoticeOpen.optional(),
+  })
+  .strict()
+  .refine(
+    (target) =>
+      surfaceOfSection(target.path.split("/", 1)[0] ?? "") === target.surface,
+    "the path's first segment belongs to another surface",
+  )
+export type NoticeTarget = z.infer<typeof NoticeTarget>
+
+/** The surface a section id belongs to: Rules, the Dashboard and Sessions are
+ *  their own; every other section is in Settings. */
+export function surfaceOfSection(section: string): NoticeSurface {
+  if (
+    section === "rules"
+    || section === "dashboard"
+    || section === "sessions"
+  ) {
+    return section
+  }
+  return "settings"
+}
+
+/** One notice as the shell takes it. */
+export const ShellNotice = z
+  .object({
+    /** Who raised it: a plugin id, or `maximal` / `budget` for the app. */
+    plugin: z.string().min(1),
+    /** Its display name, the title for a code the shell has no wording for. */
+    name: z.string(),
+    code: z.string().min(1),
+    /** English text, for codes the shell has no wording for. */
+    message: z.string(),
+    /** Values the shell's wording fills in. */
+    params: z.record(z.string(), z.string()),
+    level: NoticeLevel,
+    target: NoticeTarget,
+  })
+  .strict()
+export type ShellNotice = z.infer<typeof ShellNotice>
+
+export const ShellNoticesResponse = z
+  .object({ notices: z.array(ShellNotice) })
+  .strict()
+export type ShellNoticesResponse = z.infer<typeof ShellNoticesResponse>

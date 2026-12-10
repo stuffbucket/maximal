@@ -427,6 +427,8 @@ async function bootAndSetUp(run: Run): Promise<string> {
           code: "connected",
           message: `Work IQ is connected as ${ACCOUNT.username}.`,
           params: { connector: "Work IQ", account: ACCOUNT.username },
+          level: "none",
+          target: { surface: "settings", path: `connectors/${ID}` },
         },
       ],
     })

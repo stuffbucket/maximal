@@ -371,7 +371,12 @@ describe("asking", () => {
         code: "rule-ask",
         message:
           'Rule "Images" reached its limit: $0.04 of $0.04 used. Requests are refused until you allow more. Choose in the Maximal menu or Rules.',
-        params: { rule: "images-daily" },
+        params: {
+          rule: "images-daily",
+          label: "Images",
+          used: "$0.04",
+          limit: "$0.04",
+        },
       },
     ])
     expect(r.center.items()).toEqual([

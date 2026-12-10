@@ -74,7 +74,7 @@ function LimitRow({ limit, status, format, version, open, onToggle, onEdit, onDe
   const reset = describeReset(limit, status.provider_windows);
   const when = reset.kind === "never" ? undefined : formatWhen(reset.resetsAtMs, format.now, format.locale);
   return (
-    <li className="limit">
+    <li className="limit" data-focus-key={limit.id}>
       <div className="limit__head">
         <div className="limit__title">
           <span className="limit__name">{name}</span>

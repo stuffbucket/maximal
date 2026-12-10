@@ -34,6 +34,8 @@ import { closeUsageStore, recordTokenUsageEvent } from "~/lib/token-usage"
 import { budgetRoutes } from "~/routes/settings/budget"
 import { pluginsRoutes } from "~/routes/settings/plugins"
 
+import { useShellTakingNotices } from "./helpers/shell-notices"
+
 const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
 const AIU = 1_000_000_000
 const NOON = new Date("2026-11-11T12:00:00.000Z")
@@ -96,6 +98,8 @@ async function refusal(): Promise<BudgetExceededError | undefined> {
     throw error
   }
 }
+
+useShellTakingNotices()
 
 beforeEach(async () => {
   process.env[DB_PATH_ENV] = ":memory:"

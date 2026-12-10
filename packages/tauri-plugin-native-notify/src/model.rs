@@ -144,6 +144,10 @@ pub struct Notice {
     pub title: String,
     pub body: String,
     pub sound: bool,
+    /// Where a click should take the app (an app-defined string, such as a
+    /// location hash). It comes back in the `Activation`, even when the click
+    /// launches the app (macOS keeps it in the notification's `userInfo`).
+    pub target: Option<String>,
 }
 
 /// What became of one notification.
@@ -272,6 +276,8 @@ pub struct Activation {
     pub id: String,
     /// The `Notice::kind` it was posted with.
     pub kind: String,
+    /// The `Notice::target` it was posted with.
+    pub target: Option<String>,
     pub action: ActivationAction,
 }
 

@@ -48,9 +48,10 @@ build embeds them (text imports, so a compiled Maximal can write the plugin with
    names under **Figma plugin** (**Maximal Agent (dev)**, with a profile id
    after "dev" in a development profile) on a FigJam board and tick **Let Claude Code drive this board** in its
    Settings.
-4. Maximal raises a notification, "A FigJam panel ("grumpy-lynx") on board
-   "Roadmap" wants to connect.", and FigJam's page in Integrations shows a
-   notice with **Review request**. That opens one dialog, "Let the FigJam panel
+4. Maximal raises a notification, "A FigJam panel wants to connect" ("“grumpy-lynx”
+   on board “Roadmap” is asking to connect to Maximal."); clicking it opens
+   FigJam's page in Integrations with the request's dialog. The page also shows
+   a notice with **Review request**. That opens one dialog, "Let the FigJam panel
    "grumpy-lynx" connect?", that names the panel, the board, its file key and
    the Figma profile the panel reported, and says approving lets that panel
    read and change the board. **Approve** pairs it; **Deny** refuses it for
@@ -60,8 +61,8 @@ build embeds them (text imports, so a compiled Maximal can write the plugin with
    opens after each answer. The status also shows the port, the connected
    boards and who's waiting, each with the board name, file key and Figma user
    the panel reported. The notice code is `figjam-pair-requested` (params
-   `name` and `board`); it has no localized wording yet, so the English message
-   is shown. The dialog is the generic `status.attention.requests` (see
+   `name` and `board`), worded in every locale (`native-notice-figjam-pair-requested-*`);
+   its target is `connectors/figjam?open=request`. The dialog is the generic `status.attention.requests` (see
    Architecture → Attention), so its wording comes from
    `packages/plugin-figjam/src/status.ts`.
 

@@ -13,7 +13,8 @@ import { registerCoreAttentionSource } from "~/lib/attention"
 import { getConfig } from "~/lib/config/config"
 import { settingsEventBus } from "~/lib/config/settings-events"
 import { requestContext } from "~/lib/http/request-context"
-import { queueNotice } from "~/lib/plugins/notices"
+import { notifyUser } from "~/lib/notify/notify-user"
+import { noticeTargets } from "~/lib/notify/target"
 import { createCopilotProvider } from "~/lib/plugins/providers/copilot"
 import { currentPresence } from "~/lib/presence"
 import { state } from "~/lib/runtime-state/state"
@@ -149,12 +150,14 @@ export function getApprovalCenter(): ApprovalCenter {
     config: () => getConfig().budget,
     overrides: getOverrideRegistry(),
     notice: (notice) => {
-      queueNotice({
-        plugin: ATTENTION_SOURCE_ID,
-        name: "Rules",
+      notifyUser({
         code: notice.code,
         message: notice.message,
         params: notice.params,
+        target: noticeTargets.rule(notice.params.rule),
+        source: { id: ATTENTION_SOURCE_ID, name: "Rules" },
+        // The center notes each rule's event once per period already.
+        cooldownMs: 0,
       })
     },
     changed: emitBudgetChanged,

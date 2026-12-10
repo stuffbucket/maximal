@@ -149,7 +149,15 @@ describe("a test notification", () => {
   })
 
   test("goes to the shell as a notice and returns its report", async () => {
-    queueNotice({ plugin: "x", name: "X", code: "c", message: "m", params: {} })
+    queueNotice({
+      plugin: "x",
+      name: "X",
+      code: "c",
+      message: "m",
+      params: {},
+      level: "informational",
+      target: { surface: "settings", path: "account" },
+    })
     await shellTakes()
 
     const started = await startTest()
