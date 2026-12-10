@@ -56,6 +56,7 @@ The current suppressed sites (grep `codeql\[` to enumerate):
 | Rule | File | Why |
 |---|---|---|
 | `js/insufficient-password-hash` | `src/apps/claude-code/config.ts` | SHA-256 is an equality fingerprint for Maximal-owned helper configuration, not a password verifier |
+| `js/file-system-race` | `src/lib/plugins/spool/store.ts` | The path is opened with `O_DIRECTORY | O_NOFOLLOW`; descriptor type, device and inode are compared with the preliminary `lstat`, and the canonical path must remain under the private spool base (see below) |
 | `js/file-access-to-http` | `src/lib/http/send-request.ts` | **Single mechanism** — every authenticated GitHub/Copilot/Anthropic/provider request funnels through it, and it attaches the disk-read token (see below) |
 | `js/http-to-file-access` | `src/lib/auth/github-token-store.ts` | Persist OAuth token to 0o600 file |
 | `js/http-to-file-access` | `scripts/sync-homebrew-formula.ts` | Release tooling renders a formula |
@@ -91,6 +92,28 @@ header:
    hand-builds a `Bearer …` / `token …` auth string or attaches an
    `x-api-key` property. That rule's `ignores` list is the authoritative
    set of reviewed exceptions, each with its reason.
+
+## Spool directory checks are descriptor-verified
+
+`GenerationSpoolStore` keeps model-operation blobs under a private spool base.
+Its directory check deliberately performs both `lstat(path)` and `open(path)`;
+the first result is not used as authorization for the second operation:
+
+1. `open` requires a directory and uses `O_NOFOLLOW`, so replacing the path
+   with a symlink is rejected by the operating system.
+2. `fstat` on the opened descriptor must report a directory with the same
+   device and inode as the preliminary `lstat`. Replacing the directory between
+   those calls therefore fails closed instead of changing which directory is
+   accepted.
+3. The canonical path must remain beneath the already-canonical private base.
+   The accepted root's device and inode are retained and checked again before
+   blob operations. Blob files are independently opened with `O_NOFOLLOW` and
+   verified through their descriptors against their recorded identity.
+
+CodeQL reports the syntactic `lstat`/`open` pair but does not model these
+post-open identity checks. Removing the preliminary check would remove one
+independent signal without improving the descriptor-based boundary, so this
+alert is dismissed as *won't fix*.
 
 # Consequences
 
