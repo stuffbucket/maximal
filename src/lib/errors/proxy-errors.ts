@@ -33,6 +33,7 @@ import consola from "consola"
 import { HTTPException } from "hono/http-exception"
 
 import { markAuthDegraded } from "~/lib/auth/auth-controller"
+import { isCopilotUnreachable } from "~/lib/auth/copilot-reachability"
 import { BudgetExceededError, type BudgetRefusal } from "~/lib/budget/errors"
 import { DAY_MS } from "~/lib/budget/periods"
 import { NANO_AIU_PER_CREDIT } from "~/lib/budget/units"
@@ -417,8 +418,16 @@ export function proxyErrorHandler(
 }
 
 /** Best-effort: a failure inside the auth handler must not block the client
- *  response. */
+ *  response. While the Copilot token can't be refreshed (offline), a 401 is
+ *  most likely that token expiring, not the sign-in being revoked: the next
+ *  refresh asks GitHub and decides (copilot-reachability.ts). */
 async function degradeAuth(error: CopilotAuthFatalError): Promise<void> {
+  if (isCopilotUnreachable()) {
+    consola.warn(
+      "Copilot refused a request while its token can't be refreshed; leaving the sign-in alone until a refresh gets through.",
+    )
+    return
+  }
   try {
     await markAuthDegraded(error)
   } catch (handlerErr) {

@@ -156,6 +156,32 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
     lands: { item: { section: "appearance", key: "notifications" } },
     gone: null,
   },
+  // Sign-in and Copilot notices open Account, which shows the account in use
+  // or why there isn't one; the page is the item.
+  "signed-in": {
+    scenario: "signed-in",
+    params: { account: "octocat" },
+    lands: { page: "account" },
+    gone: null,
+  },
+  "sign-in-failed": {
+    scenario: "auth-error",
+    params: {},
+    lands: { page: "account" },
+    gone: null,
+  },
+  "copilot-unreachable": {
+    scenario: "auth-error",
+    params: {},
+    lands: { page: "account" },
+    gone: null,
+  },
+  "account-switched": {
+    scenario: "signed-in",
+    params: { account: "octocat", previous: "hubot" },
+    lands: { page: "account" },
+    gone: null,
+  },
 }
 
 test.describe.configure({ mode: "serial" })

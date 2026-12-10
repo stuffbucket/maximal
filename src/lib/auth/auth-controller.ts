@@ -35,10 +35,12 @@
  * idempotent — same code returned, no second poller spawned.
  */
 
+import type { AccountAuthError } from "~/lib/auth/github-token-store"
 import type { AuthStatus } from "~/lib/config/settings-types"
 import type { ParsedCopilotError } from "~/lib/errors/copilot-error-parser"
 import type { DeviceCodeResponse } from "~/services/github/get-device-code"
 
+import { notifyCopilotUnreachable } from "~/lib/auth/copilot-reachability"
 import { currentGitHubHost } from "~/lib/auth/github-host"
 import {
   addAccountToDefaultRegistry as defaultAddAccount,
@@ -52,6 +54,7 @@ import {
   registerAuthStatusProjector,
 } from "~/lib/config/settings-events"
 import { CopilotAuthFatalError } from "~/lib/errors/http-errors"
+import { notifyUser } from "~/lib/notify/notify-user"
 import { createTeeLogger } from "~/lib/platform/logger"
 import { PATHS } from "~/lib/platform/paths"
 import { registerProcessCleanup } from "~/lib/platform/process-cleanup"
@@ -432,6 +435,30 @@ function flowFailureState(
     : { kind: "error", ...fallbackError }
 }
 
+/** Tell the person how a sign-in they left for their browser ended. Once per
+ *  flow (the poller runs once), so no cooldown. */
+function notifySignedIn(login: string): void {
+  notifyUser({
+    code: "signed-in",
+    params: { account: login },
+    message: `Signed in to GitHub as ${login}. Maximal is ready for requests.`,
+    cooldownMs: 0,
+  })
+}
+
+function notifySignInFailed(flow: ActiveFlow): void {
+  const account = flow.resume?.login
+  notifyUser({
+    code: "sign-in-failed",
+    params: account === undefined ? {} : { account },
+    message:
+      account === undefined ?
+        "GitHub sign-in didn't finish. Open Maximal to see why and try again."
+      : `GitHub sign-in didn't finish; you're still signed in as ${account}. Open Maximal to see why.`,
+    cooldownMs: 0,
+  })
+}
+
 /* eslint-disable @typescript-eslint/no-unnecessary-condition -- TS can't see that abort.signal.aborted may flip during an await. */
 async function runPoller(flow: ActiveFlow): Promise<void> {
   if (flow.abort.signal.aborted) return
@@ -479,6 +506,7 @@ async function runPoller(flow: ActiveFlow): Promise<void> {
           remediationUrl: null,
         }),
       )
+      notifySignInFailed(flow)
       return
     }
 
@@ -496,34 +524,48 @@ async function runPoller(flow: ActiveFlow): Promise<void> {
     )
     setGithubToken(token)
 
-    // Best-effort: proactively mint the Copilot token so Diagnostics
-    // doesn't surface the intermediate "github present, copilot absent"
-    // state. Failure (no Copilot license, network down, upstream 5xx)
-    // must NOT fail sign-in — the lazy path in token.ts retries on the
-    // first /v1/messages request via setupCopilotToken's TTL refresh.
+    // Mint the Copilot token now: every request needs it, and nothing else
+    // mints it for a session that started here.
+    let minted = true
     try {
       await setupCopilotToken()
     } catch (err) {
       if (err instanceof CopilotAuthFatalError) {
         // The account authenticated with GitHub but has no usable Copilot
         // (license revoked, TOS not accepted, 401/403). setupCopilotToken
-        // already routed this through markAuthFatalAndSignOut, which wiped
-        // the token + on-disk record and set authState to the fatal error
-        // (with its remediation URL). Returning preserves that — falling
-        // through to signed-in would paper a "signed in" UI over a wiped
-        // token and bury the reason the user needs to act on.
+        // already routed this through markAuthDegraded, which dropped the
+        // live token, flagged the account and set authState to the fatal
+        // error (with its remediation URL). Returning preserves that —
+        // falling through to signed-in would paper a "signed in" UI over a
+        // dropped token and bury the reason the user needs to act on.
+        // (markAuthDegraded also aborted this flow.) Over a working account
+        // (resume), the flagged account takes the shell to signed out and
+        // its own sign-in notification says so; only a first sign-in needs
+        // this notice.
+        if (!flow.resume) notifySignInFailed(flow)
         return
       }
       log.warn(
         "Auth-controller: failed to mint Copilot token after sign-in:",
         err,
       )
+      minted = false
     }
 
     // Re-check abort: setupCopilotToken is an awaited round-trip during which
     // signOut() may have fired and wiped the token. Don't latch signed-in over
     // a just-cleared session.
     if (flow.abort.signal.aborted) return
+
+    if (!minted) {
+      // Signed in to GitHub (the account is saved and active) but Copilot
+      // can't be reached (offline, GitHub 5xx). Every request would fail, so
+      // don't claim signed-in: the registry adoption watcher retries this
+      // account and signs it in once a mint works.
+      markCopilotUnreachable()
+      notifyCopilotUnreachable()
+      return
+    }
 
     // Prime the models cache so the catalog is populated the moment sign-in
     // completes. The cold-boot path (bootstrap.ts) does this after
@@ -545,11 +587,13 @@ async function runPoller(flow: ActiveFlow): Promise<void> {
       avatarUrl,
       connectedSinceMs: Date.now(),
     })
+    notifySignedIn(login)
   } catch (err) {
     if (flow.abort.signal.aborted) return
     const message = err instanceof Error ? err.message : String(err)
     setAuthState(flowFailureState(flow, { message, remediationUrl: null }))
     log.warn("Auth-controller: device-code poll terminated:", message)
+    notifySignInFailed(flow)
   }
 }
 /* eslint-enable @typescript-eslint/no-unnecessary-condition */
@@ -576,15 +620,35 @@ export function markSignedIn(login: string, avatarUrl?: string): void {
 
 /**
  * Mark the session signed-out WITHOUT touching the operational token state
- * or the on-disk record (unlike `signOut`). For the cold-boot degrade path:
- * Copilot bootstrap failed transiently, the in-memory token was cleared, but
- * the on-disk token is kept for a next-restart retry. Makes that bootstrap
- * exit set the union explicitly, like the success (`markSignedIn`) and fatal
- * (`markAuthFatalAndSignOut`) exits do, rather than relying on the union
- * still sitting at its initial value.
+ * or the on-disk record (unlike `signOut`). For the cold-boot exits that
+ * can't sign in and won't retry (a `--github-token` run that couldn't reach
+ * Copilot, a login that came back empty). Makes those bootstrap exits set the
+ * union explicitly, like the success (`markSignedIn`), unreachable
+ * (`markCopilotUnreachable`) and fatal (`markAuthDegraded`) exits do, rather
+ * than relying on the union still sitting at its initial value.
  */
 export function markSignedOut(): void {
   setAuthState({ kind: "signed-out" })
+}
+
+/** What Account says while the active account can't reach Copilot. */
+export const COPILOT_UNREACHABLE_MESSAGE =
+  "Maximal can't connect to GitHub Copilot. Check your internet connection; Maximal keeps trying and reconnects on its own."
+
+/**
+ * The active account is signed in to GitHub but its Copilot token can't be
+ * minted for a reason other than a rejection (offline, GitHub 5xx). Reported
+ * as an error with that reason rather than signed-in (every request would
+ * fail) or signed-out (nothing is wrong with the sign-in). The account is
+ * left as it is on disk, so the registry adoption watcher
+ * (registry-adoption.ts) retries it and signs it in once a mint works.
+ */
+export function markCopilotUnreachable(): void {
+  setAuthState({
+    kind: "error",
+    message: COPILOT_UNREACHABLE_MESSAGE,
+    remediationUrl: null,
+  })
 }
 
 export async function signOut(): Promise<void> {
@@ -636,7 +700,7 @@ export async function signOut(): Promise<void> {
 // Auto-recovery hook. DORMANT by default: bootstrap registers a sweep only when
 // config.autoRecoverAccount is enabled (auto-switching identity needs prior user
 // consent). null otherwise → markAuthDegraded falls through to the error state.
-let autoRecover: (() => Promise<boolean>) | null = null
+let autoRecover: ((reason: AccountAuthError) => Promise<boolean>) | null = null
 // Single-flight + grace-window state for markAuthDegraded.
 let degradeInFlight: Promise<void> | null = null
 let lastAuthSuccessMs = 0
@@ -644,7 +708,9 @@ const RECOVERY_GRACE_MS = 3000
 
 /** Register an auto-recovery sweep to run before markAuthDegraded gives up.
  *  Called by bootstrap only when config.autoRecoverAccount is enabled. */
-export function registerAutoRecovery(fn: () => Promise<boolean>): void {
+export function registerAutoRecovery(
+  fn: (reason: AccountAuthError) => Promise<boolean>,
+): void {
   autoRecover = fn
 }
 
@@ -708,26 +774,21 @@ async function runDegrade(error: CopilotAuthFatalError): Promise<void> {
     return
   }
 
-  // Flag the (currently-active) account needs-reauth, RETAINING its credential.
-  try {
-    await markActiveNeedsReauth({
-      status: error.status,
-      message: error.message,
-      at: new Date().toISOString(),
-    })
-  } catch (err) {
-    log.warn(
-      "Auth-controller: failed to flag account needs-reauth (credential retained):",
-      err,
-    )
+  const reason: AccountAuthError = {
+    status: error.status,
+    message: error.message,
+    at: new Date().toISOString(),
   }
 
   // Optional recovery sweep before giving up. Registered only when the user
   // opted into config.autoRecoverAccount; otherwise `autoRecover` is null and we
-  // fall straight through to the error state and surface the reason.
+  // fall straight through to the error state and surface the reason. It runs
+  // BEFORE this account is flagged: a flagged active account reads as signed
+  // out to the shell (setup-status), whose sign-in notification would then
+  // contradict the switch. A sweep that switches flags this account itself.
   if (autoRecover) {
     try {
-      const recovered = await autoRecover()
+      const recovered = await autoRecover(reason)
       if (recovered) {
         log.info(
           "Auto-recovered onto a known-good account; no sign-out required.",
@@ -737,6 +798,16 @@ async function runDegrade(error: CopilotAuthFatalError): Promise<void> {
     } catch (err) {
       log.warn("Auth-controller: auto-recovery sweep failed:", err)
     }
+  }
+
+  // Flag the (currently-active) account needs-reauth, RETAINING its credential.
+  try {
+    await markActiveNeedsReauth(reason)
+  } catch (err) {
+    log.warn(
+      "Auth-controller: failed to flag account needs-reauth (credential retained):",
+      err,
+    )
   }
 
   setAuthState({

@@ -29,7 +29,12 @@ import {
   writeDefaultRegistry,
 } from "~/lib/auth/github-token-store"
 import { CopilotAuthFatalError } from "~/lib/errors/error"
+import { takePluginNotices } from "~/lib/plugins/notices"
 import { state } from "~/lib/runtime-state/state"
+
+import { useShellTakingNotices } from "./helpers/shell-notices"
+
+useShellTakingNotices()
 
 const HOST = "github.com"
 const rec = (login: string) =>
@@ -176,6 +181,53 @@ describe("attemptAutoRecovery", () => {
     // The recorded reason is the thrown mint error (not an empty payload).
     expect(after.accounts[key("bob")].lastError?.message).toBe("mint 401")
     expect(after.activeKey).toBe(key("carol"))
+  })
+})
+
+describe("an automatic switch is told", () => {
+  test("each switch notifies, naming both accounts, and flags the one that failed", async () => {
+    await writeDefaultRegistry(
+      addAndActivate(addAndActivate(emptyRegistry(), rec("bob")), rec("alice")),
+    )
+
+    expect(await attemptAutoRecovery(ERR)).toBe(true)
+
+    const notices = takePluginNotices()
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatchObject({
+      code: "account-switched",
+      params: { account: "bob", previous: "alice" },
+      target: { surface: "settings", path: "account" },
+    })
+    const after = await readDefaultRegistry()
+    expect(after.activeKey).toBe(key("bob"))
+    expect(after.accounts[key("alice")].needsReauth).toBe(true)
+    expect(after.accounts[key("alice")].lastError?.message).toBe("revoked")
+  })
+
+  test("a sweep that finds no account says nothing (the shell asks to sign in)", async () => {
+    await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("alice")))
+
+    expect(await attemptAutoRecovery(ERR)).toBe(false)
+    expect(takePluginNotices()).toEqual([])
+  })
+
+  test("the failed account isn't flagged while the sweep runs", async () => {
+    // A flagged active account reads as signed out to the shell, which would
+    // ask the person to sign in while the sweep is switching accounts.
+    await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("alice")))
+    let flaggedDuringSweep: boolean | undefined
+    registerAutoRecovery(async () => {
+      const reg = await readDefaultRegistry()
+      flaggedDuringSweep = reg.accounts[key("alice")].needsReauth ?? false
+      return false
+    })
+
+    await markAuthDegraded(new CopilotAuthFatalError("revoked", 401, null))
+
+    expect(flaggedDuringSweep).toBe(false)
+    const after = await readDefaultRegistry()
+    expect(after.accounts[key("alice")].needsReauth).toBe(true)
   })
 })
 
