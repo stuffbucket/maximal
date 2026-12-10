@@ -40,7 +40,10 @@ import type {
   RunnerContainmentHooks,
   RunnerProcessSpawner,
 } from "./contracts"
-import type { PluginRunnerSupervisorConfig } from "./supervisor"
+import type {
+  PluginRunnerSupervisorConfig,
+  PluginRunnerSupervisorOptions,
+} from "./supervisor"
 
 import { GenerationSpoolStore } from "../spool/store"
 import { DuplexRpcDispatcher } from "../transport/dispatcher"
@@ -216,6 +219,8 @@ export interface ChildGenerationDeps {
   readonly containment: RunnerContainmentHooks
   readonly lifecycle: PluginGenerationLifecycleRegistry
   readonly supervisorConfig?: Partial<PluginRunnerSupervisorConfig>
+  /** The supervisor's `onCrash`. */
+  readonly onRunnerCrash?: PluginRunnerSupervisorOptions["onCrash"]
   /**
    * Activate during `prepare` (a recovery candidate with no exclusive
    * resources). Otherwise the cutover activates it at the durable boundary,
@@ -328,6 +333,9 @@ export class ChildGeneration implements GenerationRunner<
       ...(deps.supervisorConfig === undefined ?
         {}
       : { config: deps.supervisorConfig }),
+      ...(deps.onRunnerCrash === undefined ?
+        {}
+      : { onCrash: deps.onRunnerCrash }),
       stateAuthority: {
         // Dynamic: the control plane may have advanced since this selection.
         currentControlEpoch: () => deps.state.cachedEpoch(),

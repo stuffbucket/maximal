@@ -16,8 +16,16 @@ import {
 
 import type { CopilotHost } from "~/lib/auth/auth-types"
 
+import {
+  NOTICE_AFTER_FAILURES,
+  __resetCopilotReachabilityForTests,
+  isCopilotUnreachable,
+} from "~/lib/auth/copilot-reachability"
 import { CopilotAuthFatalError, HTTPError } from "~/lib/errors/error"
+import { takePluginNotices } from "~/lib/plugins/notices"
 import { state } from "~/lib/runtime-state/state"
+
+import { useShellTakingNotices } from "./helpers/shell-notices"
 // Bypass Bun's module-mock registry for ~/lib/auth/token. auth-controller.test.ts
 // installs a process-wide mock.module for "~/lib/auth/token" (stubbing
 // setupCopilotToken) so its own tests can observe controller-driven sign-in
@@ -78,6 +86,7 @@ beforeEach(() => {
     // Reset the retry threshold each test so a test that lowers it (escalation
     // path) can't leak into one that depends on the default (retry-before-fatal).
     maxFatalRefreshRetries: 3,
+    retryRefreshDelayMs: 15_000,
   })
 })
 
@@ -90,6 +99,11 @@ afterEach(() => {
 
 afterAll(() => {
   __resetTokenDepsForTests()
+})
+
+useShellTakingNotices()
+beforeEach(() => {
+  __resetCopilotReachabilityForTests()
 })
 
 // --- A. happy path --------------------------------------------------------
@@ -242,6 +256,54 @@ describe("runCopilotRefreshLoop — non-fatal during refresh", () => {
 
     expect(harness.markCalls.length).toBe(0)
     expect(harness.getCopilotTokenCalls).toBeGreaterThanOrEqual(2)
+  })
+})
+
+// --- F2. an outage during refresh is told once, and ends on a refresh --------
+
+const offline = (): Promise<TokenResult> =>
+  Promise.reject(new TypeError("fetch failed"))
+
+describe("runCopilotRefreshLoop — outage", () => {
+  test("tells the person once after repeated failures, and clears on the next refresh", async () => {
+    __setTokenDepsForTests({ retryRefreshDelayMs: 20 })
+    const failures = Array.from(
+      { length: NOTICE_AFTER_FAILURES + 2 },
+      () => offline,
+    )
+    harness.getCopilotTokenQueue = [
+      () => Promise.resolve(ok("copilot_init", 1)),
+      ...failures,
+      () => Promise.resolve(ok("copilot_back", 1800)),
+    ]
+
+    await setupCopilotToken()
+    await new Promise((r) => setTimeout(r, 1500))
+    stopCopilotRefreshLoop()
+
+    const notices = takePluginNotices()
+    expect(notices.map((n) => n.code)).toEqual(["copilot-unreachable"])
+    expect(notices[0].target).toEqual({ surface: "settings", path: "account" })
+    // Never treated as a rejected sign-in.
+    expect(harness.markCalls.length).toBe(0)
+    expect(state.copilotToken).toBe("copilot_back")
+    expect(isCopilotUnreachable()).toBe(false)
+  })
+
+  test("a short blip stays quiet", async () => {
+    __setTokenDepsForTests({ retryRefreshDelayMs: 20 })
+    harness.getCopilotTokenQueue = [
+      () => Promise.resolve(ok("copilot_init", 1)),
+      offline,
+      () => Promise.resolve(ok("copilot_back", 1800)),
+    ]
+
+    await setupCopilotToken()
+    await new Promise((r) => setTimeout(r, 1300))
+    stopCopilotRefreshLoop()
+
+    expect(takePluginNotices()).toEqual([])
+    expect(state.copilotToken).toBe("copilot_back")
   })
 })
 

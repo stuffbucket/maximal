@@ -344,7 +344,9 @@ interface PairRequest {
   timer: ReturnType<typeof setTimeout>
 }
 
-const PAIR_TTL_S = Number(process.env.FIGJAM_PAIR_TTL_S ?? 300)
+/** How long a pairing request waits for an answer (`startBridge`'s
+ *  `pairTtlS`). */
+let PAIR_TTL_S = 300
 const MAX_PAIR_REQUESTS = 3
 const pairRequests = new Map<string, PairRequest>()
 
@@ -2042,6 +2044,9 @@ export interface BridgeOptions {
    * so panels it already wrote keep reconnecting.
    */
   relayKey?: string
+  /** Seconds a pairing request waits for an answer. Default:
+   *  FIGJAM_PAIR_TTL_S, else 300. */
+  pairTtlS?: number
   onEvent?: (event: BridgeEvent) => void
 }
 
@@ -2110,6 +2115,7 @@ export async function startBridge(
   PREFERRED_PORT = preferredPort
   try {
     VERBOSE = opts.verbose ?? process.env.FIGJAM_BRIDGE_DEBUG === "1"
+    PAIR_TTL_S = opts.pairTtlS ?? Number(process.env.FIGJAM_PAIR_TTL_S ?? 300)
     RELAY_KEY = Buffer.from(relayKey)
     DATA_DIR = opts.dataDir ?? defaultDataDir()
     EXPORT_DIR = path.join(DATA_DIR, "figjam", "exports")

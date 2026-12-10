@@ -52,8 +52,19 @@ beforeEach(() => {
 
 // Defense in depth: restore every spy after each test. `mock.module` still needs
 // explicit per-file restoration; mock.restore() only covers spyOn patches.
-afterEach(() => {
+afterEach(async () => {
   mock.restore()
+  // The shell's notice queue and notifyUser's dedupe memory are process-wide,
+  // so a notice one test raises would otherwise reach a later test's
+  // POST /settings/api/notices/plugins. Imported here, not at the top, so the
+  // modules load after the sandbox is in place.
+  const [{ takePluginNotices }, { __resetNotifyUserForTests }] =
+    await Promise.all([
+      import("~/lib/plugins/notices"),
+      import("~/lib/notify/notify-user"),
+    ])
+  takePluginNotices()
+  __resetNotifyUserForTests()
 })
 
 afterAll(() => {

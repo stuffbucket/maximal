@@ -20,6 +20,7 @@ import {
   enableClaudeDesktopRouting,
   reconcileClaudeDesktopOnBoot,
 } from "./reconcile"
+import { desktopProfileKnown } from "./restart-notice"
 
 export const claudeDesktopApp: ClientApp = {
   id: "claude-desktop",
@@ -55,6 +56,8 @@ export const claudeDesktopApp: ClientApp = {
     const { conflict } = enableClaudeDesktopRouting(undefined, options)
     if (conflict) return Promise.resolve({ success: false, conflict })
     syncPluginClients()
+    // Settings' restart dialog tells the person about this change.
+    desktopProfileKnown()
     notifyPluginsChanged()
     return Promise.resolve({ success: true })
   },
@@ -64,6 +67,7 @@ export const claudeDesktopApp: ClientApp = {
     // ownership used by the former's write guard.
     removePluginClientEntries(claudeDesktopPluginClient)
     disableClaudeDesktopRouting()
+    desktopProfileKnown()
     notifyPluginsChanged()
     return Promise.resolve({ success: true })
   },

@@ -5,9 +5,17 @@
  * mint and model refresh go through the auth-recovery DI shim.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test"
 
 import {
+  COPILOT_UNREACHABLE_MESSAGE,
   __resetAuthControllerForTests,
   getAuthStatus,
   markAuthDegraded,
@@ -28,6 +36,7 @@ import {
   writeDefaultRegistry,
 } from "~/lib/auth/github-token-store"
 import {
+  RETRY_UNREACHABLE_MS,
   pickAdoption,
   startRegistryAdoption,
   stopRegistryAdoption,
@@ -66,6 +75,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  setSystemTime()
   stopRegistryAdoption()
   __resetAuthRecoveryDepsForTests()
   __resetAuthControllerForTests()
@@ -156,20 +166,47 @@ describe("registry adoption", () => {
     expect(state.githubToken).toBeUndefined()
   })
 
-  test("a non-fatal mint failure leaves the state alone and is not retried", async () => {
+  test("a mint that can't reach Copilot says so and is retried every RETRY_UNREACHABLE_MS", async () => {
     await startRegistryAdoption()
     harness.setup = () => Promise.reject(new Error("network down"))
 
     await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
     await tickRegistryAdoption()
-    await tickRegistryAdoption()
+    await tickRegistryAdoption() // too soon: not retried
 
     expect(harness.setupTokens).toEqual(["ghu_bob"])
-    expect(getAuthStatus().state).toBe("unauthenticated")
+    expect(getAuthStatus()).toMatchObject({
+      state: "error",
+      error: COPILOT_UNREACHABLE_MESSAGE,
+    })
     expect(state.githubToken).toBeUndefined()
     expect(state.userName).toBeUndefined()
     const after = await readDefaultRegistry()
     expect(after.accounts[key("bob")].needsReauth ?? false).toBe(false)
+
+    // Back online.
+    harness.setup = () => Promise.resolve()
+    setSystemTime(new Date(Date.now() + RETRY_UNREACHABLE_MS))
+    await tickRegistryAdoption()
+
+    expect(harness.setupTokens).toEqual(["ghu_bob", "ghu_bob"])
+    expect(getAuthStatus()).toMatchObject({
+      state: "authenticated",
+      account_login: "bob",
+    })
+  })
+
+  test("boot that couldn't reach Copilot hands its account over for a retry", async () => {
+    await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
+    await startRegistryAdoption({ retryActive: true })
+
+    await tickRegistryAdoption()
+    expect(harness.setupTokens).toEqual([])
+
+    setSystemTime(new Date(Date.now() + RETRY_UNREACHABLE_MS))
+    await tickRegistryAdoption()
+    expect(harness.setupTokens).toEqual(["ghu_bob"])
+    expect(getAuthStatus()).toMatchObject({ state: "authenticated" })
   })
 
   test("an explicit sign-out (no active account) adopts nothing", async () => {
@@ -208,6 +245,14 @@ describe("pickAdoption", () => {
         pickAdoption({ authKind, active, lastAttemptedToken: null }),
       ).toBeNull()
     }
+  })
+
+  test("retries an already-attempted record once its retry time comes", () => {
+    const authKind = "error"
+    const base = { authKind, active, lastAttemptedToken: "ghu_bob" } as const
+    expect(pickAdoption({ ...base, retryAtMs: 2000, nowMs: 1999 })).toBeNull()
+    expect(pickAdoption({ ...base, retryAtMs: 2000, nowMs: 2000 })).toBe(active)
+    expect(pickAdoption({ ...base, retryAtMs: null, nowMs: 9e12 })).toBeNull()
   })
 
   test("skips a missing, flagged, or already-attempted record", () => {

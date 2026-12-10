@@ -196,8 +196,15 @@ class FakeSpawner {
   readonly processes: Array<FakeProcess> = []
   readonly commands: Array<RunnerSpawnCommand> = []
 
+  /** How many of the next spawns fail outright. */
+  failNext = 0
+
   spawn(command: RunnerSpawnCommand): Promise<RunnerProcess> {
     this.commands.push(command)
+    if (this.failNext > 0) {
+      this.failNext -= 1
+      return Promise.reject(new Error("spawn ENOENT"))
+    }
     const child = new FakeProcess(10_000 + this.processes.length)
     this.processes.push(child)
     return Promise.resolve(child)
@@ -275,6 +282,8 @@ function makeSupervisor(
     spawner?: FakeSpawner
     containment?: RunnerContainmentHooks
     config?: ConstructorParameters<typeof PluginRunnerSupervisor>[0]["config"]
+    onCrash?: ConstructorParameters<typeof PluginRunnerSupervisor>[0]["onCrash"]
+    deferActivation?: boolean
   } = {},
 ) {
   const scheduler = options.scheduler ?? new FakeScheduler()
@@ -301,6 +310,8 @@ function makeSupervisor(
     scheduler,
     nonce: () => "nonce-1",
     containment: options.containment ?? noopContainment(),
+    ...(options.onCrash ? { onCrash: options.onCrash } : {}),
+    ...(options.deferActivation ? { deferActivation: true } : {}),
     config: {
       startupTimeoutMs: 100,
       heartbeatTimeoutMs: 50,
@@ -951,6 +962,72 @@ describe("PluginRunnerSupervisor", () => {
       availability: "circuit-open",
       circuitOpenUntil: 130,
     })
+  })
+
+  test("tells its observer about each crash, and when the circuit opens", async () => {
+    const crashes: Array<[string, number | null, boolean]> = []
+    const { supervisor, scheduler, spawner } = makeSupervisor({
+      onCrash: (crash, circuitOpen) =>
+        crashes.push([crash.reason, crash.code, circuitOpen]),
+    })
+    const initial = supervisor.start()
+    await flush()
+    spawner.processes[0].exit({ code: 1, signal: null })
+    await rejectionOf(initial)
+    await flush()
+    scheduler.advance(10)
+    await flush()
+    spawner.processes[1].exit({ code: 2, signal: null })
+    await flush()
+    scheduler.advance(20)
+    await flush()
+    spawner.processes[2].exit({ code: 3, signal: null })
+    await flush()
+    expect(crashes).toEqual([
+      ["crashed", 1, false],
+      ["crashed", 2, false],
+      ["crashed", 3, true],
+    ])
+  })
+
+  test("a deferred runner that dies before it is prepared leaves no unhandled rejection", async () => {
+    const unhandled: Array<unknown> = []
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason)
+    }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      const { supervisor, scheduler, spawner } = makeSupervisor({
+        deferActivation: true,
+      })
+      const candidate = supervisor.prepareCandidate()
+      await flush()
+      expect(spawner.processes).toHaveLength(1)
+      // It never gets as far as prepared (a runner killed while starting).
+      scheduler.advance(100)
+      await rejectionOf(candidate)
+      await flush()
+      await Bun.sleep(0)
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+    }
+  })
+
+  test("tells its observer when a spawn failure opens the circuit", async () => {
+    const crashes: Array<boolean> = []
+    const spawner = new FakeSpawner()
+    const { supervisor, scheduler } = makeSupervisor({
+      spawner,
+      onCrash: (_crash, circuitOpen) => crashes.push(circuitOpen),
+    })
+    spawner.failNext = 3
+    await rejectionOf(supervisor.start())
+    scheduler.advance(10)
+    await flush()
+    scheduler.advance(20)
+    await flush()
+    expect(crashes).toEqual([false, false, true])
   })
 
   test("fails closed and kills a child when containment attachment fails", async () => {

@@ -326,7 +326,7 @@ pub(super) fn is_target_hash(hash: &str) -> bool {
 pub(super) fn target_for_kind(kind: &str) -> Option<NoticeTarget> {
     match kind {
         "test" => Some(NoticeTarget::settings("appearance").focused("notifications")),
-        "sign-in" | "rejection" => Some(NoticeTarget::settings("account")),
+        "sign-in" => Some(NoticeTarget::settings("account")),
         "plugin" => Some(NoticeTarget::settings("connectors")),
         "update" => Some(NoticeTarget::settings("system")),
         "working" => Some(NoticeTarget::settings("apps")),
@@ -616,7 +616,7 @@ pub(super) fn attention_for_kind(kind: &str) -> NoticeAttention {
             level: Attention::Informational,
             badge: true,
         },
-        // "sign-in", "rejection", "update", "test" and anything new.
+        // "sign-in", "update", "test" and anything new.
         _ => NoticeAttention::level(Attention::Informational),
     }
 }
@@ -882,7 +882,6 @@ mod tests {
         let hash = |kind: &str| target_for_kind(kind).and_then(|target| target.hash());
         assert_eq!(hash("test").as_deref(), Some("appearance?focus=notifications"));
         assert_eq!(hash("sign-in").as_deref(), Some("account"));
-        assert_eq!(hash("rejection").as_deref(), Some("account"));
         assert_eq!(hash("plugin").as_deref(), Some("connectors"));
         assert_eq!(hash("update").as_deref(), Some("system"));
         assert_eq!(hash("working").as_deref(), Some("apps"));
@@ -987,7 +986,6 @@ mod tests {
         assert_eq!(level("startup"), Attention::None);
         assert_eq!(level("working"), Attention::None);
         assert_eq!(level("sign-in"), Attention::Informational);
-        assert_eq!(level("rejection"), Attention::Informational);
         assert_eq!(level("update"), Attention::Informational);
         assert_eq!(level("test"), Attention::Informational);
         assert_eq!(level("plugin"), Attention::Informational);

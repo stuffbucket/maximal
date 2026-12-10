@@ -59,6 +59,32 @@ export const NOTICE_CODES = {
     route: "connectors/:connectorId",
     level: "informational",
   },
+  // ── Connectors and the plugin runtime going quiet ──────────────────────
+  // A working connector lost its sign-in, or a browser sign-in timed out or
+  // was cancelled (packages/connector-kit/src/state.ts).
+  "connector-sign-in-needed": {
+    params: ["connectorId", "connector"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    level: "informational",
+  },
+  // A working connector broke (connector-kit), or a plugin failed to start
+  // (`lifecycle: failed`, src/lib/plugins/runtime.ts).
+  "connector-error": {
+    params: ["connectorId", "connector"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    level: "informational",
+  },
+  // No plugin runs: they couldn't start at boot, or the plugin runner kept
+  // crashing and its circuit opened (src/lib/plugins/runtime.ts).
+  "plugins-unavailable": {
+    params: [],
+    surface: "settings",
+    route: "connectors",
+    level: "informational",
+  },
+  // ───────────────────────────────────────────────────────────────────────
   // FigJam (packages/plugin-figjam): a panel asks to pair. `name` is the
   // panel's name.
   "figjam-pair-requested": {
@@ -107,6 +133,101 @@ export const NOTICE_CODES = {
     focusParam: "rule",
     level: "critical",
   },
+  // ── Client apps (src/apps/notices.ts, src/apps/claude-desktop/restart-
+  // notice.ts). Each lands on the app's row in Integrations → Apps.
+  // `appId` is the row (`AppEntry.id`), `app` the app's name.
+  // Routing the person turned on couldn't be applied (a setting Maximal
+  // doesn't own, an edited Maximal block, a file it can't read or write).
+  "app-conflict": {
+    params: ["appId", "app"],
+    surface: "settings",
+    route: "apps",
+    focusParam: "appId",
+    level: "informational",
+  },
+  // Another Maximal profile took the app over, so this one switched its own
+  // routing off.
+  "app-owned-elsewhere": {
+    params: ["appId", "app"],
+    surface: "settings",
+    route: "apps",
+    focusParam: "appId",
+    level: "informational",
+  },
+  // Maximal rewrote Claude Desktop's gateway profile in the background (a
+  // new port, key or MCP set); Desktop reads it only at launch. `app` is
+  // Desktop's name as its row shows it.
+  "restart-claude-desktop": {
+    params: ["app"],
+    surface: "settings",
+    route: "apps",
+    focusValue: "claude-desktop",
+    level: "informational",
+  },
+  // ── End of client apps.
+  // ── Background failures: FigJam, Modelfiles, config.json, Copilot ──
+  // FigJam: a panel's pairing request expired unanswered and the panel
+  // stopped asking (packages/plugin-figjam/src/controller.ts). `name` is the
+  // panel's name.
+  "figjam-pair-expired": {
+    params: ["connectorId", "name"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    identity: ["connectorId", "name"],
+    level: "informational",
+  },
+  // FigJam: the bridge didn't start when the plugin did (every port taken,
+  // or another failure); its page says why and has Try again.
+  "figjam-bridge-failed": {
+    params: ["connectorId"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    level: "informational",
+  },
+  // A Modelfile isn't used: it doesn't parse or can't be read, its name
+  // clashes or is a real model's id, or its FROM can't serve it
+  // (src/lib/models/modelfile-status.ts). `name` is the Modelfile's name.
+  "modelfile-problem": {
+    params: ["name"],
+    surface: "settings",
+    route: "models",
+    focusParam: "name",
+    open: "detail",
+    level: "informational",
+  },
+  // config.json isn't valid JSON: Maximal runs on the defaults and refuses
+  // to write it (src/lib/start/run-server.ts). Opens System's Open Config.
+  "config-unreadable": {
+    params: [],
+    surface: "settings",
+    route: "diagnostics",
+    focusValue: "config",
+    level: "informational",
+  },
+  // Copilot refused a request (src/services/copilot/upstream-request.ts):
+  // quota or billing (402), rate limit (429), or a server error (5xx). Each
+  // opens the Account banner that shows Copilot's own message.
+  "copilot-quota": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    focusValue: "upstream-rejection",
+    level: "informational",
+  },
+  "copilot-rate-limited": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    focusValue: "upstream-rejection",
+    level: "informational",
+  },
+  "copilot-server-error": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    focusValue: "upstream-rejection",
+    level: "informational",
+  },
   // Settings → Appearance → Notifications → Send test notification.
   "notification-test": {
     params: ["testId"],
@@ -114,6 +235,42 @@ export const NOTICE_CODES = {
     route: "appearance",
     focusValue: "notifications",
     identity: ["testId"],
+    level: "informational",
+  },
+  // GitHub sign-in and the Copilot token (src/lib/auth). Each opens Settings →
+  // Account, which shows the account in use and why it isn't working.
+  // `account` is a GitHub login.
+  // A device-code sign-in finished (auth-controller.ts); the person approved
+  // it in their browser, so the confirmation comes to them.
+  "signed-in": {
+    params: ["account"],
+    surface: "settings",
+    route: "account",
+    level: "none",
+  },
+  // A device-code sign-in ended without signing in (code expired or denied,
+  // account not verified). `account` is the one still in use, if any.
+  "sign-in-failed": {
+    params: ["account?"],
+    surface: "settings",
+    route: "account",
+    level: "informational",
+  },
+  // Copilot's token can't be minted or refreshed for a reason other than a
+  // rejection (offline, GitHub 5xx); Maximal keeps retrying
+  // (copilot-reachability.ts). Once per outage.
+  "copilot-unreachable": {
+    params: [],
+    surface: "settings",
+    route: "account",
+    level: "informational",
+  },
+  // Auto-recovery (auth-recovery.ts, opt-in) moved the session to another
+  // signed-in account. `previous` is the one Copilot stopped accepting.
+  "account-switched": {
+    params: ["account", "previous?"],
+    surface: "settings",
+    route: "account",
     level: "informational",
   },
 } as const satisfies Record<string, NoticeCodeSpec>
@@ -136,9 +293,13 @@ type OptionalParam<C extends NoticeCode> =
   : never
 
 /** The params a notice of code `C` takes: its required ones must be given. */
-export type NoticeParams<C extends NoticeCode> = {
-  [K in RequiredParam<C> & string]: string
-} & { [K in OptionalParam<C> & string]?: string }
+export type NoticeParams<C extends NoticeCode> =
+  [ParamName<C>] extends [never] ?
+    // A code with no params takes none (`{}` would take anything).
+    Record<string, never>
+  : {
+      [K in RequiredParam<C> & string]: string
+    } & { [K in OptionalParam<C> & string]?: string }
 
 // A route placeholder or focus param that isn't a required param of its code
 // would leave a target unfillable: make that a compile error here.

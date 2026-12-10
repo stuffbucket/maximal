@@ -38,6 +38,7 @@ export interface ProductionRunnerOptions {
   readonly lifecycle?: ProductionGenerationManagerOptions["lifecycle"]
   readonly cutover?: ProductionGenerationManagerOptions["cutover"]
   readonly supervisorConfig?: ProductionGenerationManagerOptions["supervisorConfig"]
+  readonly onRunnerCrash?: ProductionGenerationManagerOptions["onRunnerCrash"]
   readonly desiredSettings?: ProductionGenerationManagerOptions["desiredSettings"]
   readonly fenceRetries?: number
   /** Shared exclusive-resource lease registry (tests inject their own). */
@@ -160,6 +161,9 @@ export async function startProductionPluginGenerationManager(
     ...(options.supervisorConfig === undefined ?
       {}
     : { supervisorConfig: options.supervisorConfig }),
+    ...(options.onRunnerCrash === undefined ?
+      {}
+    : { onRunnerCrash: options.onRunnerCrash }),
     ...(options.leases === undefined ? {} : { leases: options.leases }),
     ...(options.fenceRetries === undefined ?
       {}

@@ -11,6 +11,11 @@
 
 import consola from "consola"
 
+import {
+  clearAppConflict,
+  reportAppConflict,
+  reportAppOwnedElsewhere,
+} from "~/apps/notices"
 import { ensureApiKey } from "~/lib/auth/api-key-helper"
 import { getConfig, writeConfig } from "~/lib/config/config"
 
@@ -24,6 +29,7 @@ import {
   type RevertResult,
   routingMarkerOwnership,
 } from "./config"
+import { desktopProfileChanged, desktopProfileKnown } from "./restart-notice"
 
 export function claudeDesktopRoutingIntended(): boolean {
   return getConfig().apps?.claudeDesktop?.enabled === true
@@ -78,13 +84,18 @@ function applyWithKey(
 }
 
 /** Re-apply when the intent is on. A no-op unless something we write
- *  changed (port, key) — the writer skips a profile that's already current. */
+ *  changed (port, key) — the writer skips a profile that's already current.
+ *  A conflict is told once per kind (`reportAppConflict`); a rewrite asks
+ *  for a Desktop restart once the writes settle. */
 function reapply(
   intended: boolean,
   home: string | undefined,
   why: string,
 ): void {
-  if (!intended) return
+  if (!intended) {
+    clearAppConflict("claude-desktop")
+    return
+  }
   try {
     const result = applyWithKey(home)
     if (result.conflict) {
@@ -94,19 +105,38 @@ function reapply(
       const handedOff =
         result.conflict === "other-maximal-config"
         && routingMarkerOwnership(home) !== "ours"
-      if (handedOff) setClaudeDesktopRoutingIntent(false)
-      consola.warn(
-        handedOff ?
-          "claude-desktop: another Maximal profile owns routing; disabled stale local intent"
-        : "claude-desktop: routing intent is on, but another gateway profile is applied — left it untouched",
-      )
-    } else if (result.wrote) {
+      if (handedOff) {
+        setClaudeDesktopRoutingIntent(false)
+        consola.warn(
+          "claude-desktop: another Maximal profile owns routing; disabled stale local intent",
+        )
+        reportAppOwnedElsewhere("claude-desktop")
+      } else {
+        consola.warn(
+          "claude-desktop: routing intent is on, but another gateway profile is applied — left it untouched",
+        )
+        reportAppConflict(
+          "claude-desktop",
+          result.conflict,
+          `${result.conflict} in ${result.dir}`,
+        )
+      }
+      return
+    }
+    clearAppConflict("claude-desktop")
+    if (result.wrote) {
       consola.info(`claude-desktop: updated gateway profile (${why})`)
+      desktopProfileChanged(home)
     }
   } catch (err) {
     consola.warn(
       `claude-desktop: failed to update gateway profile (${why})`,
       err,
+    )
+    reportAppConflict(
+      "claude-desktop",
+      "error",
+      err instanceof Error ? err.message : String(err),
     )
   }
 }
@@ -115,6 +145,8 @@ export function reconcileClaudeDesktopOnBoot(
   intended: boolean = claudeDesktopRoutingIntended(),
   home?: string,
 ): void {
+  // What a Desktop launched before this boot may have loaded.
+  desktopProfileKnown(home)
   reapply(intended, home, "boot")
 }
 

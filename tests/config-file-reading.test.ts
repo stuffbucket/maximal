@@ -13,8 +13,12 @@ import {
   reloadConfig,
   writeConfig,
 } from "~/lib/config/config"
+import { __resetNotifyUserForTests } from "~/lib/notify/notify-user"
 import { parseJsonText } from "~/lib/platform/json-text"
 import { PATHS } from "~/lib/platform/paths"
+import { takePluginNotices } from "~/lib/plugins/notices"
+import { state } from "~/lib/runtime-state/state"
+import { noticeUnreadableConfig } from "~/lib/start/run-server"
 
 /** A UTF-8 byte order mark, as the first character of a file. */
 const BOM = String.fromCodePoint(0xfe_ff)
@@ -57,6 +61,32 @@ describe("a config.json that isn't valid JSON", () => {
     )
     mergeConfigWithDefaults()
     expect(fs.readFileSync(PATHS.CONFIG_PATH, "utf8")).toBe(broken)
+  })
+
+  test("tells the person at boot, landing on Open Config", () => {
+    const shellKey = state.shellApiKey
+    state.shellApiKey = "config-file-reading-shell"
+    __resetNotifyUserForTests()
+    takePluginNotices()
+    try {
+      fs.writeFileSync(PATHS.CONFIG_PATH, broken)
+      mergeConfigWithDefaults()
+      noticeUnreadableConfig()
+      const notices = takePluginNotices()
+      expect(notices).toHaveLength(1)
+      expect(notices[0]).toMatchObject({
+        code: "config-unreadable",
+        params: {},
+        target: { surface: "settings", path: "diagnostics", focus: "config" },
+      })
+
+      fs.writeFileSync(PATHS.CONFIG_PATH, "{}\n")
+      mergeConfigWithDefaults()
+      noticeUnreadableConfig()
+      expect(takePluginNotices()).toEqual([])
+    } finally {
+      state.shellApiKey = shellKey
+    }
   })
 
   test("can be written again once it reads", () => {

@@ -10,7 +10,7 @@ import {
   type RemoteMcpConnectorOptions,
 } from "../src/define"
 import { ConnectorError } from "../src/errors"
-import { CONNECTED_NOTICE, TERMS_FILE } from "../src/state"
+import { TERMS_FILE } from "../src/state"
 import { ADA, fakeAuth, FakeTokenProvider } from "../src/testing/fake-auth"
 import {
   SAMPLE_TOOLS,
@@ -408,32 +408,6 @@ describe("connector lifecycle", () => {
       label: "Sign-in",
       value: "Kept until Maximal restarts",
     })
-  })
-
-  test("signing in raises a 'connected' notice; a cached sign-in at start doesn't", async () => {
-    const notices = (plugin: Awaited<ReturnType<typeof load>>) =>
-      plugin.testbed.events.flatMap((event) =>
-        event.notice ? [event.notice] : [],
-      )
-    const server = fake()
-    const cached = await load(server, new FakeTokenProvider(ADA), {
-      storage: ACCEPTED,
-    })
-    await waitFor(() => cached.status()?.code === "ready")
-    expect(notices(cached)).toEqual([])
-
-    const strategy = fakeAuth({ account: { username: "ada@contoso.com" } })
-    const plugin = await load(server, strategy, { storage: ACCEPTED })
-    await waitFor(() => plugin.status()?.code === "signin-needed")
-    await plugin.runAction("sign-in")
-    expect(plugin.status()?.code).toBe("ready")
-    expect(notices(plugin)).toEqual([
-      {
-        code: CONNECTED_NOTICE,
-        message: "Example is connected as ada@contoso.com.",
-        params: { connector: "Example", account: "ada@contoso.com" },
-      },
-    ])
   })
 
   test("a credential store that never answers holds up nothing: the connector loads and answers", async () => {

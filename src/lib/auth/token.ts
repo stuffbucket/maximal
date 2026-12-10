@@ -4,6 +4,10 @@ import { setTimeout as delay } from "node:timers/promises"
 
 import { markAuthDegraded as defaultMarkAuthDegraded } from "~/lib/auth/auth-controller"
 import { toCopilotHost } from "~/lib/auth/auth-types"
+import {
+  noteCopilotReachable,
+  noteCopilotUnreachable,
+} from "~/lib/auth/copilot-reachability"
 import { currentGitHubHost } from "~/lib/auth/github-host"
 import {
   addAccountToDefaultRegistry,
@@ -60,6 +64,8 @@ export interface TokenDepsTestOverrides {
   /** Override the refresh-loop fatal-retry threshold (default 3). Set to 1 to
    *  drive the escalation path deterministically without waiting out retries. */
   maxFatalRefreshRetries?: number
+  /** Override the wait before retrying a failed refresh (default 15 s). */
+  retryRefreshDelayMs?: number
 }
 
 export function __setTokenDepsForTests(
@@ -74,12 +80,16 @@ export function __setTokenDepsForTests(
   if (overrides.maxFatalRefreshRetries !== undefined) {
     maxFatalRefreshRetries = overrides.maxFatalRefreshRetries
   }
+  if (overrides.retryRefreshDelayMs !== undefined) {
+    retryRefreshDelayMs = overrides.retryRefreshDelayMs
+  }
 }
 
 export function __resetTokenDepsForTests(): void {
   getCopilotToken = defaultGetCopilotToken
   markAuthDegraded = defaultMarkAuthDegraded
   maxFatalRefreshRetries = 3
+  retryRefreshDelayMs = 15_000
 }
 
 let copilotRefreshLoopController: AbortController | null = null
@@ -132,6 +142,7 @@ export const setupCopilotToken = async (opts?: {
   if (githubToken && inferTokenType(githubToken) === "gho_") {
     setCopilotToken(githubToken)
     clearActiveNeedsReauth()
+    noteCopilotReachable()
 
     log.debug("Using gho_ token directly as Copilot bearer; no refresh")
     if (state.showToken) {
@@ -166,10 +177,12 @@ export const setupCopilotToken = async (opts?: {
       }
       throw error
     }
+    noteCopilotUnreachable()
     throw error
   }
   setCopilotToken(token)
   clearActiveNeedsReauth()
+  noteCopilotReachable()
 
   log.debug("GitHub Copilot Token fetched successfully!")
   if (state.showToken) {
@@ -197,7 +210,7 @@ export const setupCopilotToken = async (opts?: {
 
 const REFRESH_POLL_INTERVAL_MS = 15_000
 const EARLY_REFRESH_BUFFER_MS = 60_000
-const RETRY_REFRESH_DELAY_MS = 15_000
+let retryRefreshDelayMs = 15_000
 const MIN_REFRESH_DELAY_MS = 1_000
 /** Consecutive auth-fatal refresh rejections tolerated before treating the
  *  credential as genuinely bad. A single 401/403 on a refresh is usually
@@ -257,6 +270,7 @@ const runCopilotRefreshLoop = async (
       refreshAtMs = getRefreshDeadlineMs(refresh_in)
       if (fatalRetries > 0) clearActiveNeedsReauth()
       fatalRetries = 0
+      noteCopilotReachable()
       log.debug("Copilot token refreshed")
       if (state.showToken) {
         // console-only: a raw bearer must never reach the auth-*.log file sink.
@@ -269,10 +283,10 @@ const runCopilotRefreshLoop = async (
           // Probably transient. Retry on the normal cadence before treating
           // the credential as bad — never tear down a session on one 401.
           log.warn(
-            `Copilot rejected the GitHub token on refresh (attempt ${fatalRetries}/${maxFatalRefreshRetries}); retrying in ${RETRY_REFRESH_DELAY_MS / 1000}s before treating it as fatal:`,
+            `Copilot rejected the GitHub token on refresh (attempt ${fatalRetries}/${maxFatalRefreshRetries}); retrying in ${retryRefreshDelayMs / 1000}s before treating it as fatal:`,
             error.message,
           )
-          refreshAtMs = Date.now() + RETRY_REFRESH_DELAY_MS
+          refreshAtMs = Date.now() + retryRefreshDelayMs
           continue
         }
         // Persistent rejection across retries — the GitHub token genuinely
@@ -288,9 +302,10 @@ const runCopilotRefreshLoop = async (
         return
       }
       log.error("Failed to refresh Copilot token:", error)
-      refreshAtMs = Date.now() + RETRY_REFRESH_DELAY_MS
+      noteCopilotUnreachable()
+      refreshAtMs = Date.now() + retryRefreshDelayMs
       log.warn(
-        `Retrying Copilot token refresh in ${RETRY_REFRESH_DELAY_MS / 1000}s`,
+        `Retrying Copilot token refresh in ${retryRefreshDelayMs / 1000}s`,
       )
     }
   }

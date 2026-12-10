@@ -3,6 +3,7 @@ import path from "node:path"
 
 import type { Model } from "~/services/copilot/get-models"
 
+import { notifyUser } from "~/lib/notify/notify-user"
 import { state, subscribeModelCatalogChanged } from "~/lib/runtime-state/state"
 
 import { reverseId } from "./anthropic-id-rewrite"
@@ -145,8 +146,9 @@ const reported = new Map<string, string>()
 
 /**
  * Logs each file whose status changed since the last report: a warning when
- * it becomes unusable (or unusable for a new reason), a note when it is
- * usable again. A file seen for the first time as active isn't logged.
+ * it becomes unusable (or unusable for a new reason), also told to the person
+ * as a `modelfile-problem` notice, and a note when it is usable again. A file
+ * seen for the first time as active isn't logged.
  */
 export function reportModelfileStatuses(
   statuses: ReadonlyArray<ModelfileStatus>,
@@ -171,6 +173,14 @@ export function reportModelfileStatuses(
       continue
     }
     consola.warn(`Modelfile ${status.file}: ${status.reason}.`)
+    notifyUser({
+      code: "modelfile-problem",
+      params: { name: status.name },
+      message: `The Modelfile "${status.name}" isn't being used: ${status.reason}.`,
+      // `reported` already notes each file's problem once until it changes.
+      cooldownMs: 0,
+      alreadyLogged: true,
+    })
   }
   for (const file of reported.keys()) {
     if (!present.has(file)) reported.delete(file)

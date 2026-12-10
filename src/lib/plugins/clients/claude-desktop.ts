@@ -17,6 +17,7 @@ import {
   type ClaudeDesktopManagedMcpUpdate,
   updateConfigLibraryManagedMcpServers,
 } from "~/apps/claude-desktop/managed-mcp-profile"
+import { desktopProfileChanged } from "~/apps/claude-desktop/restart-notice"
 import {
   MCP_COMMAND,
   MCP_STDIO_SUBCOMMAND,
@@ -196,7 +197,11 @@ export function createClaudeDesktopPluginClient(
     standalone: () => undefined,
     apply(desired) {
       if (!writable()) return { written: [], removed: [] }
-      return applyManagedServers(desired, update, configPath())
+      const result = applyManagedServers(desired, update, configPath())
+      if (result.written.length > 0 || result.removed.length > 0) {
+        desktopProfileChanged()
+      }
+      return result
     },
   }
 }

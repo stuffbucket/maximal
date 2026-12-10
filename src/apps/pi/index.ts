@@ -5,6 +5,7 @@ import type { ClientApp, ClientAppEnableOptions } from "~/apps"
 import type { AppEntry } from "~/lib/config/settings-types"
 import type { Model } from "~/services/copilot/get-models"
 
+import { reportAppOwnedElsewhere } from "~/apps/notices"
 import { currentProfileId } from "~/apps/profile-identity"
 import {
   echoApiKeyHelperCommand,
@@ -291,8 +292,10 @@ class PiIntegration {
       if (
         error instanceof PiOwnershipError
         && error.conflict === "other-maximal-config"
-      )
+      ) {
         persistIntent(false)
+        reportAppOwnedElsewhere("pi")
+      }
       const message = error instanceof Error ? error.message : String(error)
       if (message !== this.lastError)
         consola.warn("pi: automatic synchronization stopped", message)

@@ -172,6 +172,8 @@ interface CacheEntry {
   mtimeMs: number
   size: number
   result: ParseResult
+  /** It couldn't be read: shown as invalid, with why. */
+  unreadable?: true
 }
 
 function listFiles(dir: string): Array<string> {
@@ -187,10 +189,11 @@ function listFiles(dir: string): Array<string> {
  *  treats its undefined as 0.) */
 const OPEN_FLAGS = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
 
-/** Reads and parses `file`; null when it vanished, isn't a regular file
- *  (a folder or a FIFO), or can't be read (`unreadable` hears why). The
- *  mtime, size and text come from one open handle, so they describe the same
- *  file even if it is replaced meanwhile. */
+/** Reads and parses `file`; null when it vanished or isn't a regular file
+ *  (a folder or a FIFO). A file that can't be read is an invalid entry
+ *  saying so (`unreadable` hears why), so it shows in Settings instead of
+ *  disappearing. The mtime, size and text come from one open handle, so they
+ *  describe the same file even if it is replaced meanwhile. */
 function loadEntry(
   file: string,
   previous: CacheEntry | undefined,
@@ -211,8 +214,23 @@ function loadEntry(
       result: parseModelfile(file, fs.readFileSync(fd, "utf8")),
     }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable(error)
-    return null
+    const { code } = error as NodeJS.ErrnoException
+    if (code === "ENOENT") return null
+    unreadable(error)
+    const message = `the file can't be read (${code ?? String(error)})`
+    if (
+      previous?.unreadable
+      && !previous.result.ok
+      && previous.result.message === message
+    ) {
+      return previous
+    }
+    return {
+      mtimeMs: Number.NaN,
+      size: Number.NaN,
+      result: { ok: false, line: null, message },
+      unreadable: true,
+    }
   } finally {
     if (fd !== undefined) fs.closeSync(fd)
   }
@@ -264,7 +282,7 @@ export function createModelfileRegistry(options: {
         consola.warn(`Couldn't read the Modelfile ${file}:`, error)
       })
       if (next === null) continue
-      unreadable.delete(file)
+      if (!next.unreadable) unreadable.delete(file)
       if (next !== previous) changed = true
       seen.set(file, next)
       files.push({ file, name, result: next.result })

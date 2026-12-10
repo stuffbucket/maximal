@@ -62,6 +62,14 @@ const ruleFixture = <C extends NoticeCode>(
   gone: { params: gone, lands: { page: "rules" } },
 })
 
+/** Copilot refusals open the Account banner that shows Copilot's message. */
+const copilotFixture: Fixture<"copilot-quota"> = {
+  scenario: "upstream-rejection",
+  params: {},
+  lands: { item: { section: "account", key: "upstream-rejection" } },
+  gone: null,
+}
+
 const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
   connected: {
     scenario: "connectors-detail-ready",
@@ -84,6 +92,33 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
       params: { connectorId: "retired", connector: "Retired" },
       lands: { page: "connectors" },
     },
+  },
+  // Connectors and the plugin runtime going quiet: the connector's page,
+  // with its Sign in or Try again button.
+  "connector-sign-in-needed": {
+    scenario: "connectors-detail-signin-needed-cached",
+    params: { connectorId: "workiq", connector: "Work IQ" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", connector: "Retired" },
+      lands: { page: "connectors" },
+    },
+  },
+  "connector-error": {
+    scenario: "connectors-detail-failed",
+    params: { connectorId: "workiq", connector: "Work IQ" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", connector: "Retired" },
+      lands: { page: "connectors" },
+    },
+  },
+  // No plugin runs: the Connectors page, which says so.
+  "plugins-unavailable": {
+    scenario: "connectors-list",
+    params: {},
+    lands: { page: "connectors" },
+    gone: null,
   },
   "figjam-pair-requested": {
     scenario: "figjam-pairing",
@@ -126,10 +161,94 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
     { rule: "everything", ...RULE, count: "3" },
     { rule: "deleted-rule", ...RULE, count: "3" },
   ),
+  "app-conflict": {
+    scenario: "signed-in",
+    params: { appId: "claude-code", app: "Claude Code" },
+    lands: { item: { section: "apps", key: "claude-code" } },
+    gone: {
+      params: { appId: "retired-app", app: "Retired" },
+      lands: { page: "apps" },
+    },
+  },
+  "app-owned-elsewhere": {
+    scenario: "signed-in",
+    params: { appId: "codex", app: "Codex CLI" },
+    lands: { item: { section: "apps", key: "codex" } },
+    gone: {
+      params: { appId: "retired-app", app: "Retired" },
+      lands: { page: "apps" },
+    },
+  },
+  "restart-claude-desktop": {
+    scenario: "signed-in",
+    params: { app: "Claude" },
+    lands: { item: { section: "apps", key: "claude-desktop" } },
+    gone: null,
+  },
+  // Background failures: FigJam, Modelfiles, config.json, Copilot.
+  "figjam-pair-expired": {
+    scenario: "figjam-ready",
+    params: { connectorId: "figjam", name: "Roadmap workshop" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", name: "Roadmap workshop" },
+      lands: { page: "connectors" },
+    },
+  },
+  "figjam-bridge-failed": {
+    scenario: "figjam-port-in-use",
+    params: { connectorId: "figjam" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired" },
+      lands: { page: "connectors" },
+    },
+  },
+  "modelfile-problem": {
+    scenario: "signed-in",
+    params: { name: "local-llama" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: { params: { name: "deleted-modelfile" }, lands: { page: "models" } },
+  },
+  "config-unreadable": {
+    scenario: "signed-in",
+    params: {},
+    lands: { item: { section: "diagnostics", key: "config" } },
+    gone: null,
+  },
+  "copilot-quota": copilotFixture,
+  "copilot-rate-limited": copilotFixture,
+  "copilot-server-error": copilotFixture,
   "notification-test": {
     scenario: "signed-in",
     params: { testId: "t1" },
     lands: { item: { section: "appearance", key: "notifications" } },
+    gone: null,
+  },
+  // Sign-in and Copilot notices open Account, which shows the account in use
+  // or why there isn't one; the page is the item.
+  "signed-in": {
+    scenario: "signed-in",
+    params: { account: "octocat" },
+    lands: { page: "account" },
+    gone: null,
+  },
+  "sign-in-failed": {
+    scenario: "auth-error",
+    params: {},
+    lands: { page: "account" },
+    gone: null,
+  },
+  "copilot-unreachable": {
+    scenario: "auth-error",
+    params: {},
+    lands: { page: "account" },
+    gone: null,
+  },
+  "account-switched": {
+    scenario: "signed-in",
+    params: { account: "octocat", previous: "hubot" },
+    lands: { page: "account" },
     gone: null,
   },
 }
