@@ -24,6 +24,7 @@ on:
       - shell/src-tauri/permissions/**
       - shell/src-tauri/icons/**
       - shell/src-tauri/patches/**
+      - packages/tauri-plugin-native-notify/**
       - shell/src-tauri/tauri.conf.json
       - shell/src-tauri/tauri.linux.conf.json
       - .github/actions/setup-rust-linux/**

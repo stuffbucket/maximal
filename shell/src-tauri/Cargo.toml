@@ -28,9 +28,11 @@ tauri-plugin-shell = "=2.6.0"
 # and falls back to native during early startup.
 tauri-plugin-dialog = "2"
 # Native OS notifications, all shown through `show_os_notification` in
-# src/lib.rs (which honours Settings → Appearance → Notifications) — banner
-# only, no actions. Cross-platform via the plugin's macOS / Windows /
-# Linux backends.
+# src/lib.rs (which honours Settings → Appearance → Notifications). Maximal's
+# own plugin: UNUserNotificationCenter on macOS (real permission and delivery
+# status, banners while frontmost, clicks), tauri-plugin-notification on
+# Windows and Linux. Its unit tests run with `bun run shell:test`.
+tauri-plugin-native-notify = { path = "../../packages/tauri-plugin-native-notify" }
 tauri-plugin-notification = "2"
 # Enforces one running process per Tauri identifier and routes second-launch
 # argv to the first instance. The second process exits after notification;

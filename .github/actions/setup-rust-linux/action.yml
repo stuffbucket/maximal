@@ -45,7 +45,7 @@ runs:
         rustc "+$version" -vV
 
         lock="$(sha256sum shell/src-tauri/Cargo.lock | cut -c1-16)"
-        build_inputs="${{ hashFiles('shell/src-tauri/Cargo.toml', 'shell/src-tauri/build.rs', 'shell/src-tauri/src/**', 'shell/src-tauri/capabilities/**', 'shell/src-tauri/permissions/**', 'shell/src-tauri/icons/**', 'shell/src-tauri/patches/**', 'shell/src-tauri/tauri.conf.json', 'shell/src-tauri/tauri.linux.conf.json') }}"
+        build_inputs="${{ hashFiles('shell/src-tauri/Cargo.toml', 'shell/src-tauri/build.rs', 'shell/src-tauri/src/**', 'shell/src-tauri/capabilities/**', 'shell/src-tauri/permissions/**', 'shell/src-tauri/icons/**', 'shell/src-tauri/patches/**', 'packages/tauri-plugin-native-notify/**', 'shell/src-tauri/tauri.conf.json', 'shell/src-tauri/tauri.linux.conf.json') }}"
         if [ -z "$build_inputs" ]; then
           echo "::error::could not hash the Linux shell build inputs"
           exit 1
