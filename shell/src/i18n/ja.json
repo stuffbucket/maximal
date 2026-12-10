@@ -973,8 +973,8 @@
   "native-notice-copilot-quota-body": "プランの割り当てまたは請求の上限に達したため、Copilot がリクエストを拒否しています。クリックして詳細と対処方法を確認してください。",
   "native-notice-copilot-rate-limited-title": "Copilot がリクエストを制限しています",
   "native-notice-copilot-rate-limited-body": "Copilot から Maximal にペースを落とすよう求められました。数分待ってからもう一度お試しください。",
-  "native-notice-copilot-unavailable-title": "GitHub Copilot で問題が発生しています",
-  "native-notice-copilot-unavailable-body": "Copilot がサーバーエラーを返しました。通常は一時的なものです。しばらくしてからもう一度お試しください。",
+  "native-notice-copilot-server-error-title": "GitHub Copilot で問題が発生しています",
+  "native-notice-copilot-server-error-body": "Copilot がサーバーエラーを返しました。通常は一時的なものです。しばらくしてからもう一度お試しください。",
 
   "native-quit-title": "Maximal を終了しますか？",
   "native-quit-body": "Maximal に接続しているすべてのアプリが切断されます。",

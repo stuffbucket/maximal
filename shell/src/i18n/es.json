@@ -973,8 +973,8 @@
   "native-notice-copilot-quota-body": "Copilot rechaza las solicitudes porque se agotó la cuota o la facturación de su plan. Haga clic para ver los detalles y dónde solucionarlo.",
   "native-notice-copilot-rate-limited-title": "Copilot está limitando las solicitudes",
   "native-notice-copilot-rate-limited-body": "Copilot pidió a Maximal que reduzca el ritmo. Espere unos minutos y vuelva a intentarlo.",
-  "native-notice-copilot-unavailable-title": "GitHub Copilot está teniendo problemas",
-  "native-notice-copilot-unavailable-body": "Copilot devolvió un error del servidor. Suele ser temporal; vuelva a intentarlo en breve.",
+  "native-notice-copilot-server-error-title": "GitHub Copilot está teniendo problemas",
+  "native-notice-copilot-server-error-body": "Copilot devolvió un error del servidor. Suele ser temporal; vuelva a intentarlo en breve.",
 
   "native-quit-title": "¿Salir de Maximal?",
   "native-quit-body": "Las aplicaciones conectadas a Maximal se desconectarán.",

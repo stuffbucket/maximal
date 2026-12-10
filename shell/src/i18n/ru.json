@@ -973,8 +973,8 @@
   "native-notice-copilot-quota-body": "Copilot отклоняет запросы, так как квота или оплата вашего плана исчерпана. Нажмите, чтобы узнать подробности и как это исправить.",
   "native-notice-copilot-rate-limited-title": "Copilot ограничивает запросы",
   "native-notice-copilot-rate-limited-body": "Copilot попросил Maximal снизить частоту запросов. Подождите несколько минут и повторите попытку.",
-  "native-notice-copilot-unavailable-title": "У GitHub Copilot проблемы",
-  "native-notice-copilot-unavailable-body": "Copilot вернул ошибку сервера. Обычно это временно; повторите попытку чуть позже.",
+  "native-notice-copilot-server-error-title": "У GitHub Copilot проблемы",
+  "native-notice-copilot-server-error-body": "Copilot вернул ошибку сервера. Обычно это временно; повторите попытку чуть позже.",
 
   "native-quit-title": "Выйти из Maximal?",
   "native-quit-body": "Все приложения, подключённые к Maximal, будут отключены.",

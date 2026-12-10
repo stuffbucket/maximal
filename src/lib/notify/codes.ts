@@ -221,7 +221,7 @@ export const NOTICE_CODES = {
     focusValue: "upstream-rejection",
     level: "informational",
   },
-  "copilot-unavailable": {
+  "copilot-server-error": {
     params: [],
     surface: "settings",
     route: "account",

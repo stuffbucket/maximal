@@ -218,7 +218,7 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
   },
   "copilot-quota": copilotFixture,
   "copilot-rate-limited": copilotFixture,
-  "copilot-unavailable": copilotFixture,
+  "copilot-server-error": copilotFixture,
   "notification-test": {
     scenario: "signed-in",
     params: { testId: "t1" },

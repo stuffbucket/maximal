@@ -338,7 +338,7 @@ describe("rejection notices", () => {
     })
     await request(429)
     await request(503)
-    expect(codes()).toEqual(["copilot-rate-limited", "copilot-unavailable"])
+    expect(codes()).toEqual(["copilot-rate-limited", "copilot-server-error"])
   })
 
   test("a refusal about the one request isn't a notice", async () => {

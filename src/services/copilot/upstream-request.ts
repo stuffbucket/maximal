@@ -98,7 +98,7 @@ const REJECTION_NOTICE_COOLDOWN_MS = 10 * 60_000
 function rejectionNotice(status: number) {
   if (status === 402) return "copilot-quota"
   if (status === 429) return "copilot-rate-limited"
-  if (status >= 500) return "copilot-unavailable"
+  if (status >= 500) return "copilot-server-error"
   return undefined
 }
 

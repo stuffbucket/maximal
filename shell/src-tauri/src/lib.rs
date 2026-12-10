@@ -1224,7 +1224,7 @@ async fn poll_sidecar_status(app: AppHandle, endpoint: SidecarEndpoint) {
 /// Applies a fetched rejection snapshot to the LastRejection managed
 /// state and, on any change, refreshes the tray so the icon and tooltip
 /// reflect it. The sidecar raises the notification itself
-/// (`copilot-quota`, `copilot-rate-limited`, `copilot-unavailable`).
+/// (`copilot-quota`, `copilot-rate-limited`, `copilot-server-error`).
 fn apply_rejection(app: &AppHandle, next: Option<RejectionSnapshot>) {
     if !app.state::<LastRejection>().set(next) {
         return;

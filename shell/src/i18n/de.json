@@ -973,8 +973,8 @@
   "native-notice-copilot-quota-body": "Copilot lehnt Anfragen ab, weil das Kontingent oder die Abrechnung Ihres Plans erschöpft ist. Klicken Sie für Details und Abhilfe.",
   "native-notice-copilot-rate-limited-title": "Copilot begrenzt Anfragen",
   "native-notice-copilot-rate-limited-body": "Copilot hat Maximal gebeten, langsamer zu werden. Warten Sie einige Minuten und versuchen Sie es dann erneut.",
-  "native-notice-copilot-unavailable-title": "GitHub Copilot hat Probleme",
-  "native-notice-copilot-unavailable-body": "Copilot hat einen Serverfehler gemeldet. Das ist meist vorübergehend; versuchen Sie es gleich noch einmal.",
+  "native-notice-copilot-server-error-title": "GitHub Copilot hat Probleme",
+  "native-notice-copilot-server-error-body": "Copilot hat einen Serverfehler gemeldet. Das ist meist vorübergehend; versuchen Sie es gleich noch einmal.",
 
   "native-quit-title": "Maximal beenden?",
   "native-quit-body": "Alle mit Maximal verbundenen Apps werden getrennt.",

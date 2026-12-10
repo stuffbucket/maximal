@@ -973,8 +973,8 @@
   "native-notice-copilot-quota-body": "由于你的计划配额或账单已用尽，Copilot 正在拒绝请求。点击查看详情及解决方法。",
   "native-notice-copilot-rate-limited-title": "Copilot 正在限制请求",
   "native-notice-copilot-rate-limited-body": "Copilot 要求 Maximal 放慢速度。请等待几分钟后重试。",
-  "native-notice-copilot-unavailable-title": "GitHub Copilot 遇到问题",
-  "native-notice-copilot-unavailable-body": "Copilot 返回了服务器错误。这通常是暂时的，请稍后重试。",
+  "native-notice-copilot-server-error-title": "GitHub Copilot 遇到问题",
+  "native-notice-copilot-server-error-body": "Copilot 返回了服务器错误。这通常是暂时的，请稍后重试。",
 
   "native-quit-title": "退出 Maximal?",
   "native-quit-body": "所有连接到 Maximal 的应用都将断开连接。",
