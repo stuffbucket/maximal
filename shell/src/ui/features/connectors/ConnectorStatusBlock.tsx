@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { hashWithoutQuery } from "../../../deep-link";
 import { t } from "../../../i18n";
 import type { PluginAttentionRequest, PluginStatus, PluginStatusAction } from "../../../proxy/client";
 import { Button } from "../../components/Button";
@@ -7,6 +8,8 @@ import { Callout } from "../../components/Callout";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ProblemCallout } from "../../components/ProblemCallout";
 import type { Problem } from "../../problems";
+import { revealElement } from "../../reveal";
+import { useDeepLink } from "../../use-deep-link";
 
 import { AttentionRequestDialog } from "./AttentionRequestDialog";
 import type { ConnectorLine } from "./connector-state";
@@ -83,6 +86,24 @@ export function ConnectorStatusBlock({ line, status, onAction }: ConnectorStatus
   useEffect(() => () => {
     for (const timer of submittedTimers.current.values()) clearTimeout(timer);
   }, []);
+
+  // A notification about a request (`#connectors/<id>?open=request`) opens
+  // its question as soon as it is here, or, for a connector that asks through
+  // its buttons (Images' "Allow image tools"), brings those into view. Taking
+  // the link out of the address keeps it from opening again; with nothing
+  // waiting, the page alone shows.
+  const link = useDeepLink();
+  const linkedRequest = link.section === "connectors" && link.open === "request";
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const asksWithButtons =
+    current === undefined && attention !== undefined && (status?.actions?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!linkedRequest) return;
+    if (current !== undefined) setReviewing(true);
+    else if (asksWithButtons && actionsRef.current) revealElement(actionsRef.current);
+    else return;
+    window.history.replaceState(null, "", hashWithoutQuery(window.location.hash));
+  }, [linkedRequest, current, asksWithButtons]);
 
   useEffect(() => {
     // The Review button went with the last question; keep focus in the page.
@@ -179,7 +200,7 @@ export function ConnectorStatusBlock({ line, status, onAction }: ConnectorStatus
       )}
 
       {actions.length > 0 && (
-        <div className="connector-status__actions">
+        <div className="connector-status__actions" ref={actionsRef}>
           {actions.map((action) => (
             <Button
               key={action.id}

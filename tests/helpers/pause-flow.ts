@@ -27,6 +27,7 @@ import { budgetRoutes } from "~/routes/settings/budget"
 import { pluginsRoutes } from "~/routes/settings/plugins"
 
 import { AIU } from "./budget-service-harness"
+import { useShellTakingNotices } from "./shell-notices"
 
 const DB_ENV = "COPILOT_API_SQLITE_DB_PATH"
 export const app = new Hono()
@@ -159,6 +160,7 @@ export async function transcript(
 
 /** Register the per-test setup and teardown the flow tests share. */
 export function useFlowHooks(): void {
+  useShellTakingNotices()
   beforeEach(async () => {
     process.env[DB_ENV] = ":memory:"
     await closeUsageStore()

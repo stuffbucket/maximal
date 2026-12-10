@@ -60,7 +60,7 @@ export function ConnectionCard({
   };
 
   return (
-    <article className="connection-card" data-key-id={entry.id}>
+    <article className="connection-card" data-key-id={entry.id} data-focus-key={entry.id}>
       <header className="connection-card__head">
         <span
           className={

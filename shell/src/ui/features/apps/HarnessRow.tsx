@@ -313,7 +313,7 @@ export function HarnessRow({ app, onToggle }: HarnessRowProps): JSX.Element {
   );
 
   return (
-    <tr ref={rowRef} className="harness-row" data-app-id={app.id}>
+    <tr ref={rowRef} className="harness-row" data-app-id={app.id} data-focus-key={app.id}>
       <td>
         <div className="harness-row__identity">
           <span className="harness-row__icon" aria-hidden="true">

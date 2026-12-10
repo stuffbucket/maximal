@@ -1,60 +1,43 @@
 /**
- * Plugin notices (`ctx.surface.notify`): one-off messages for the person
- * using Maximal, such as a connector that is working again after a sign-in,
- * or a sign-in that won't survive a restart. The menu-bar shell takes them
- * (POST /settings/api/notices/plugins) and shows each as a native
- * notification, worded by `code` when it knows the code. Without the shell
- * (the CLI, the Linux service) nothing takes them; the queue stays small.
+ * The queue of notices for the menu-bar shell: the shell takes it
+ * (POST /settings/api/notices/plugins) every 5 s and shows each notice as an
+ * OS notification. Raise a notice with `notifyUser` (~/lib/notify/notify-user),
+ * which dedupes it and logs it instead when no shell is running; this module
+ * only holds what is waiting.
  */
 
-import type { PluginGatewayEvent } from "@stuffbucket/maximal-plugin-sdk/gateway"
+import consola from "consola"
+
+import type { ShellNotice } from "~/lib/config/settings-types"
 
 /** A notice as the shell receives it. */
-export interface PluginNoticeView {
-  /** Plugin id. */
-  plugin: string
-  /** Plugin display name, for the notification's title. */
-  name: string
-  code: string
-  /** English text, for codes the shell has no wording for. */
-  message: string
-  params: Record<string, string>
-}
+export type PluginNoticeView = ShellNotice
 
 /** Older notices are dropped beyond this many (nothing is taking them). */
-const MAX_QUEUED = 20
+export const MAX_QUEUED_NOTICES = 20
 
-const queue: Array<PluginNoticeView> = []
+const queue: Array<ShellNotice> = []
 
-/** Queue the notice a `notice` gateway event carries. */
-export function queuePluginNotice(
-  event: PluginGatewayEvent,
-  displayName: string,
-): void {
-  if (event.type !== "notice" || !event.notice) return
-  queueNotice({
-    plugin: event.pluginId,
-    name: displayName,
-    code: event.notice.code,
-    message: event.notice.message,
-    params: { ...event.notice.params },
-  })
-}
-
-/** Queue a notice the app itself raises (a budget rule reached its limit). */
-export function queueNotice(notice: PluginNoticeView): void {
+/** Queue one notice for the shell. Callers use `notifyUser`; this is its
+ *  last step (and the test notification's). */
+export function queueNotice(notice: ShellNotice): void {
   queue.push(notice)
-  if (queue.length > MAX_QUEUED) queue.splice(0, queue.length - MAX_QUEUED)
+  if (queue.length > MAX_QUEUED_NOTICES) {
+    const dropped = queue.splice(0, queue.length - MAX_QUEUED_NOTICES)
+    for (const old of dropped) {
+      consola.warn(`Notice dropped, nothing took it in time: ${old.message}`)
+    }
+  }
 }
 
 /** Hand over every queued notice, oldest first, and clear the queue. */
-export function takePluginNotices(): Array<PluginNoticeView> {
+export function takePluginNotices(): Array<ShellNotice> {
   return queue.splice(0)
 }
 
 /** Drop queued notices that match, before anything takes them. */
 export function withdrawNotices(
-  matches: (notice: PluginNoticeView) => boolean,
+  matches: (notice: ShellNotice) => boolean,
 ): void {
   for (let i = queue.length - 1; i >= 0; i--) {
     if (matches(queue[i])) queue.splice(i, 1)

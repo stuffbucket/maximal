@@ -9,13 +9,14 @@ import consola from "consola"
 
 import { getConfig } from "~/lib/config/config"
 import { settingsEventBus } from "~/lib/config/settings-events"
+import { notifyFromPlugin } from "~/lib/notify/notify-user"
 
 import { removeLegacyClaudeDesktopEntries } from "./clients/claude-desktop-cleanup"
 import { pluginClientDriver } from "./clients/drivers"
 import { syncPluginClient } from "./clients/sync"
 import { composePluginGateway, reloadComposedPluginInventory } from "./compose"
 import { getPluginGateway, setPluginGateway } from "./gateway"
-import { queuePluginNotice, takePluginNotices } from "./notices"
+import { takePluginNotices } from "./notices"
 import { productionGenerationManagerOf } from "./runner/generation-manager"
 import {
   isPackagedPluginRuntime,
@@ -170,7 +171,7 @@ export async function startPlugins(
   unsubscribeGateway = gateway.subscribe((event) => {
     // A notice changes nothing Settings shows; it goes to the shell.
     if (event.type === "notice") {
-      queuePluginNotice(
+      notifyFromPlugin(
         event,
         gateway.get(event.pluginId)?.displayName ?? event.pluginId,
       )

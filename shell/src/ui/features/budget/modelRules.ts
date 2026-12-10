@@ -11,6 +11,7 @@
  */
 
 import { globMatches } from "../../../../../src/lib/budget/glob";
+import { hashWithoutQuery } from "../../../deep-link";
 import type { BudgetLimitStatus, BudgetStatusResponse } from "../../../../../src/lib/config/settings-types";
 
 /** The provider that serves every model in the Models list. (`ModelSummary.vendor` is who made it, not who bills it.) */
@@ -56,7 +57,7 @@ export interface RulesHash {
 
 /** Read `#rules/model/<id>`; anything else (`#rules`, another section) asks for nothing. */
 export function parseRulesHash(hash: string): RulesHash {
-  const [section, kind, value] = hash.replace(/^#/, "").split("/");
+  const [section, kind, value] = hashWithoutQuery(hash).replace(/^#/, "").split("/");
   if (section !== "rules" || kind !== "model" || value === undefined || value === "") return { model: null };
   try {
     return { model: decodeURIComponent(value) };

@@ -498,13 +498,19 @@ exports[`Work IQ end to end: boot → setup → tools → calls → config → s
           "notices": [
             {
               "code": "connected",
+              "level": "none",
               "message": "Work IQ is connected as e2e@contoso.com.",
               "name": "Work IQ",
               "params": {
                 "account": "e2e@contoso.com",
                 "connector": "Work IQ",
+                "connectorId": "workiq",
               },
               "plugin": "workiq",
+              "target": {
+                "path": "connectors/workiq",
+                "surface": "settings",
+              },
             },
           ],
         },

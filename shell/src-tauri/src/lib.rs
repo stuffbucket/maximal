@@ -439,8 +439,9 @@ enum ShellAction {
     OpenDefault,
     About,
     Settings,
-    /// Settings at a hash (`None`: where it would open anyway), from a click
-    /// on a notification (`notifications::NoticeTarget::hash`).
+    /// Maximal's window at a notification's target, a location hash
+    /// (`notifications::NoticeTarget::hash`; `None`: where it would open
+    /// anyway), from a click on a notification.
     SettingsAt(Option<String>),
     Dashboard,
     Sessions,
@@ -506,6 +507,46 @@ fn default_settings_section(app: &AppHandle) -> Option<&'static str> {
         Some("account")
     } else {
         None
+    }
+}
+
+/// The person reopened Maximal without saying where (the Dock with no window
+/// open, or the tray icon on Windows and Linux): at the target of the last
+/// notification they haven't acted on (`RememberedNoticeTarget`), else where
+/// it would open anyway.
+fn open_settings_at_reopen(app: &AppHandle) {
+    let remembered = app.state::<RememberedNoticeTarget>().take();
+    if let Some(target) = &remembered {
+        eprintln!("[shell] reopening at the last notification's target: #{target}");
+    }
+    open_settings_window(
+        app,
+        remembered.as_deref().or_else(|| default_settings_section(app)),
+    );
+}
+
+/// `notifications::RememberedTarget` for the app.
+struct RememberedNoticeTarget(Mutex<notifications::RememberedTarget>);
+
+impl RememberedNoticeTarget {
+    fn new() -> Self {
+        Self(Mutex::new(notifications::RememberedTarget::default()))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, notifications::RememberedTarget> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn remember(&self, hash: String) {
+        self.lock().remember(hash, std::time::Instant::now());
+    }
+
+    fn take(&self) -> Option<String> {
+        self.lock().take(std::time::Instant::now())
+    }
+
+    fn clear(&self) {
+        self.lock().clear();
     }
 }
 
@@ -820,6 +861,7 @@ pub fn run() {
         .manage(RuntimeExiting::new())
         .manage(runtime_events)
         .manage(PendingShellAction::new())
+        .manage(RememberedNoticeTarget::new())
         .manage(PendingQuitPrompt::new())
         .manage(PendingUpdateRequest::new())
         .manage(DownloadPagePrompt::new())
@@ -835,7 +877,6 @@ pub fn run() {
         .manage(SidecarHandoff::new())
         .manage(LastSidecarError::new())
         .manage(CrashSupervisor::new())
-        .manage(NoticeTargetsState::new())
         .manage(LocaleState::new())
         .manage(MainSurfaceState::new())
         .manage(DockVisibilityState::new())
@@ -947,7 +988,7 @@ pub fn run() {
             ..
         } => guard_objc_boundary("reopen", (), || {
             if !has_visible_windows {
-                open_settings_window(app_handle, default_settings_section(app_handle));
+                open_settings_at_reopen(app_handle);
             } else {
                 acknowledge_notices(app_handle);
             }
@@ -1241,14 +1282,15 @@ fn fire_working_notification(app: &AppHandle, apps: &[&str]) {
             &[("apps", joined.as_str())],
         )
     };
-    show_os_notification(app, "working", title, body);
+    show_os_notification(app, notifications::OsNotice::of_kind("working", title, body));
 }
 
-/// Plugin notices: a connector working again after a sign-in, or a sign-in
-/// that won't survive a restart. POST takes (and clears) the sidecar's queue
-/// (src/lib/plugins/notices.ts); each becomes one notification, worded here
-/// for the codes we know and in the plugin's own English otherwise.
-/// Unreachable, failed, or nothing queued → nothing to do.
+/// The sidecar's notices (`notifyUser`, src/lib/notify/notify-user.ts): a
+/// connector working again after a sign-in, a FigJam panel asking to pair, a
+/// budget rule at its limit. POST takes (and clears) the sidecar's queue
+/// (src/lib/plugins/notices.ts); each becomes one notification
+/// (`sidecar_notification`). A test notification is shown and its outcome
+/// reported back. Unreachable, failed, or nothing queued → nothing to do.
 async fn check_plugin_notices(app: &AppHandle, client: &reqwest::Client, url: &str) {
     let key = app.state::<ShellApiKey>().value().to_owned();
     let Ok(resp) = client.post(url).header("x-api-key", key).send().await else {
@@ -1266,13 +1308,40 @@ async fn check_plugin_notices(app: &AppHandle, client: &reqwest::Client, url: &s
     else {
         return;
     };
-    for notice in notices {
-        if let Some(id) = notifications::test_notice_id(notice) {
-            tauri::async_runtime::spawn(run_notification_test(app.clone(), id.to_owned()));
+    for raw in notices {
+        let notice = match serde_json::from_value::<notifications::SidecarNotice>(raw.clone()) {
+            Ok(notice) => notice,
+            Err(err) => {
+                eprintln!("[shell] unreadable notice from the sidecar: {err}");
+                continue;
+            }
+        };
+        if let Some(id) = notifications::test_notice_id(raw) {
+            // Sent from Settings, which is open: a banner and a bounce, not
+            // the menu-bar dot a notice to act on keeps.
+            let mut shown = sidecar_notification(app, "test", &notice);
+            shown.attention = notifications::attention_for_kind("test");
+            tauri::async_runtime::spawn(run_notification_test(app.clone(), id.to_owned(), shown));
             continue;
         }
-        fire_plugin_notification(app, notice);
+        let shown = sidecar_notification(app, "plugin", &notice);
+        if shown.body.is_empty() {
+            continue;
+        }
+        show_os_notification(app, shown);
     }
+}
+
+/// One sidecar notice as a notification, worded in the person's language
+/// (`notifications::notice_wording`: `native-notice-<code>-*` in the
+/// catalogs, else the source's name and the English message).
+fn sidecar_notification(
+    app: &AppHandle,
+    kind: &'static str,
+    notice: &notifications::SidecarNotice,
+) -> notifications::OsNotice {
+    let locale = app.state::<LocaleState>().get();
+    notifications::OsNotice::from_sidecar(kind, notice, |key| native_i18n::lookup_opt(&locale, key))
 }
 
 /// Plugins that need the person now (src/lib/plugins/attention.ts): while any
@@ -1388,69 +1457,11 @@ fn fire_action_failed_notification(
             &[("source", source)],
         )
     };
-    show_os_notification_at(
+    show_os_notification(
         app,
-        "action-failed",
-        Some(notifications::NoticeTarget::for_attention_source(plugin)),
-        title,
-        body,
+        notifications::OsNotice::of_kind("action-failed", title, body)
+            .at(notifications::NoticeTarget::for_attention_source(plugin)),
     );
-}
-
-/// One plugin notice as a notification. Best-effort like the others.
-fn fire_plugin_notification(app: &AppHandle, notice: &serde_json::Value) {
-    let field = |name: &str| {
-        notice
-            .get(name)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-    };
-    let param = |name: &str| {
-        notice
-            .get("params")
-            .and_then(|params| params.get(name))
-            .and_then(serde_json::Value::as_str)
-    };
-    let name = field("name");
-    let connector = param("connector").unwrap_or(name);
-    let locale = app.state::<LocaleState>().get();
-    let (title, body) = match field("code") {
-        "connected" => (
-            native_i18n::t(
-                &locale,
-                "native-notify-connector-connected-title",
-                &[("connector", connector)],
-            ),
-            match param("account") {
-                Some(account) => native_i18n::t(
-                    &locale,
-                    "native-notify-connector-connected-body",
-                    &[("account", account)],
-                ),
-                None => native_i18n::tr(
-                    &locale,
-                    "native-notify-connector-connected-body-noaccount",
-                ),
-            },
-        ),
-        "sign-in-not-saved" => (
-            native_i18n::t(
-                &locale,
-                "native-notify-connector-not-saved-title",
-                &[("connector", connector)],
-            ),
-            native_i18n::t(
-                &locale,
-                "native-notify-connector-not-saved-body",
-                &[("connector", connector)],
-            ),
-        ),
-        _ => (name.to_owned(), field("message").to_owned()),
-    };
-    if title.is_empty() || body.is_empty() {
-        return;
-    }
-    show_os_notification(app, "plugin", title, body);
 }
 
 /// The one place Maximal shows an OS notification. Every notification goes
@@ -1459,48 +1470,18 @@ fn fire_plugin_notification(app: &AppHandle, notice: &serde_json::Value) {
 /// Appearance → Notifications (`notifications.os` in config.json) governs all
 /// of them: when it is off nothing is shown and the Dock doesn't bounce. The
 /// tray, its attention state and in-app notices don't come through here and
-/// keep working. Each `kind` asks for its own attention
-/// (`notifications::attention_for_kind`, `ask_attention`). Fire-and-forget:
+/// keep working. Each notice carries the attention it asks for (a shell
+/// notification's kind's, `notifications::attention_for_kind`, or a sidecar
+/// notice's level) and its target, which a click opens and reopening Maximal
+/// goes to until it is acted on (`RememberedNoticeTarget`). Fire-and-forget:
 /// the OS's answer is awaited on the async runtime and anything but a shown
 /// notification is logged; a caller that needs the answer awaits
 /// `deliver_os_notification`.
-fn show_os_notification(app: &AppHandle, kind: &'static str, title: String, body: String) {
-    show_os_notification_at(app, kind, None, title, body);
-}
-
-/// `show_os_notification` for a notification whose click opens its own
-/// `target` rather than its kind's section (`notifications::section_for_kind`).
-fn show_os_notification_at(
-    app: &AppHandle,
-    kind: &'static str,
-    target: Option<notifications::NoticeTarget>,
-    title: String,
-    body: String,
-) {
+fn show_os_notification(app: &AppHandle, notice: notifications::OsNotice) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let delivery = deliver_os_notification(&app, kind, title, body).await;
-        if let (Some(target), Some(id)) = (target, delivery.id()) {
-            app.state::<NoticeTargetsState>()
-                .lock()
-                .remember(id, target);
-        }
+        deliver_os_notification(&app, notice).await;
     });
-}
-
-/// The targets of shown notifications that carry one, for their clicks.
-struct NoticeTargetsState(Mutex<notifications::NoticeTargets>);
-
-impl NoticeTargetsState {
-    fn new() -> Self {
-        Self(Mutex::new(notifications::NoticeTargets::default()))
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, notifications::NoticeTargets> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
 }
 
 /// `show_os_notification`, reporting what became of the notification. The
@@ -1508,11 +1489,16 @@ impl NoticeTargetsState {
 /// waits for the answer before posting (`ask_notification_permission_first`).
 async fn deliver_os_notification(
     app: &AppHandle,
-    kind: &str,
-    title: String,
-    body: String,
+    notice: notifications::OsNotice,
 ) -> notifications::Delivery {
     use tauri_plugin_native_notify::{Delivery as Os, NativeNotifyExt, Notice};
+    let notifications::OsNotice {
+        kind,
+        title,
+        body,
+        attention,
+        target,
+    } = notice;
     let delivery = notifications::deliver(os_notifications_enabled(app), || async {
         ask_notification_permission_first(app).await;
         let notice = Notice {
@@ -1520,6 +1506,7 @@ async fn deliver_os_notification(
             title,
             body,
             sound: false,
+            target: target.clone(),
         };
         app.native_notify().show(notice).await
     })
@@ -1534,7 +1521,13 @@ async fn deliver_os_notification(
         }
     }
     if delivery.asks_attention() {
-        ask_attention(app, notifications::attention_for_kind(kind));
+        // Something to act on: reopening Maximal goes there until it is.
+        if attention.level != notifications::Attention::None {
+            if let Some(target) = target {
+                app.state::<RememberedNoticeTarget>().remember(target);
+            }
+        }
+        ask_attention(app, attention);
     }
     delivery
 }
@@ -1630,10 +1623,12 @@ async fn notification_permission(app: &AppHandle) -> notifications::Notification
     }
 }
 
-/// A click on one of Maximal's notifications opens the place it is about:
-/// its own target, else its kind's section (`notifications::section_for_kind`),
-/// including a click that launched Maximal: it is queued until the sidecar is
-/// ready, like a second-launch action. While the sidecar is stopped (Failed)
+/// A click on one of Maximal's notifications opens Maximal at its target
+/// (`notifications::NoticeTarget`: the page, the item and what to open),
+/// including a click that launched Maximal: it is queued until the sidecar
+/// is ready, like a second-launch action. A notification posted without a
+/// target (or an older one) opens where its kind leads
+/// (`notifications::target_for_kind`). While the sidecar is stopped (Failed)
 /// nothing can open, so the click retries startup first, the same as the
 /// tray's "Retry startup", and the place opens once Maximal is back.
 fn install_notification_clicks(app: &AppHandle) {
@@ -1651,13 +1646,18 @@ fn open_from_notification(app: &AppHandle, activation: tauri_plugin_native_notif
         return;
     }
     eprintln!("[shell] {} notification clicked", activation.kind);
-    let hash = app
-        .state::<NoticeTargetsState>()
-        .lock()
-        .take(&activation.id)
-        .map(|target| target.hash())
-        .or_else(|| notifications::section_for_kind(&activation.kind).map(str::to_owned));
-    let action = ShellAction::SettingsAt(hash);
+    app.state::<RememberedNoticeTarget>().clear();
+    let target = activation
+        .target
+        .filter(|hash| notifications::is_target_hash(hash))
+        .or_else(|| {
+            notifications::target_for_kind(&activation.kind).and_then(|target| target.hash())
+        });
+    eprintln!(
+        "[shell] opening Maximal at #{}",
+        target.as_deref().unwrap_or("(where it would open anyway)")
+    );
+    let action = ShellAction::SettingsAt(target);
     let dispatch_app = app.clone();
     if let Err(err) = app.run_on_main_thread(move || {
         let stopped = dispatch_app.state::<AppStatus>().get() == SidecarState::Failed;
@@ -1673,15 +1673,8 @@ fn open_from_notification(app: &AppHandle, activation: tauri_plugin_native_notif
 /// A test notification the sidecar queued (Settings' "Send test
 /// notification"): shown through the choke point like any other, then the
 /// OS's answer goes back to the sidecar, where Settings is waiting for it.
-async fn run_notification_test(app: AppHandle, id: String) {
-    let locale = app.state::<LocaleState>().get();
-    let delivery = deliver_os_notification(
-        &app,
-        "test",
-        native_i18n::tr(&locale, "native-notify-test-title"),
-        native_i18n::tr(&locale, "native-notify-test-body"),
-    )
-    .await;
+async fn run_notification_test(app: AppHandle, id: String, notice: notifications::OsNotice) {
+    let delivery = deliver_os_notification(&app, notice).await;
     let (status, reason) = notifications::test_outcome(&delivery);
     eprintln!("[shell] test notification: {status}");
     let Some(endpoint) = app.state::<ManagedEndpoint>().current() else {
@@ -1790,8 +1783,12 @@ fn bounce_dock(app: &AppHandle, level: notifications::Attention) {
 }
 
 /// The person opened Maximal (from the menu bar, the Dock or a
-/// notification): whatever the menu-bar dot was up for has been seen.
+/// notification): whatever the menu-bar dot was up for has been seen, and
+/// the last notification's target is no longer where reopening goes.
 fn acknowledge_notices(app: &AppHandle) {
+    if let Some(remembered) = app.try_state::<RememberedNoticeTarget>() {
+        remembered.clear();
+    }
     let Some(state) = app.try_state::<UnseenNoticeState>() else {
         return;
     };
@@ -1824,7 +1821,7 @@ fn fire_rejection_notification(app: &AppHandle, message: &str) {
             &[("message", message)],
         )
     };
-    show_os_notification(app, "rejection", title, body);
+    show_os_notification(app, notifications::OsNotice::of_kind("rejection", title, body));
 }
 
 /// Update check: GET `/settings/api/update-status` against the sidecar and
@@ -1952,7 +1949,7 @@ fn fire_update_notification(app: &AppHandle, latest: &str, url: &str) {
         )
     };
     let body = native_i18n::t(&locale, "native-notify-update-body", &[("url", url)]);
-    show_os_notification(app, "update", title, body);
+    show_os_notification(app, notifications::OsNotice::of_kind("update", title, body));
 }
 
 fn apply_setup_status(app: &AppHandle, status: &SetupStatusResponse) {
@@ -2080,7 +2077,10 @@ fn fire_failed_notification(app: &AppHandle, reason: Option<&str>, stopped: bool
         Some(r) if !r.is_empty() => native_i18n::t(&locale, with_reason, &[("reason", r)]),
         _ => native_i18n::tr(&locale, plain),
     };
-    show_os_notification(app, kind, native_i18n::tr(&locale, title), body);
+    show_os_notification(
+        app,
+        notifications::OsNotice::of_kind(kind, native_i18n::tr(&locale, title), body),
+    );
 }
 
 /// Maximal restarted itself after stopping unexpectedly more than once in a
@@ -2090,9 +2090,11 @@ fn fire_restarted_notification(app: &AppHandle) {
     let locale = app.state::<LocaleState>().get();
     show_os_notification(
         app,
-        "restarted",
-        native_i18n::tr(&locale, "native-notify-restarted-title"),
-        native_i18n::tr(&locale, "native-notify-restarted-body"),
+        notifications::OsNotice::of_kind(
+            "restarted",
+            native_i18n::tr(&locale, "native-notify-restarted-title"),
+            native_i18n::tr(&locale, "native-notify-restarted-body"),
+        ),
     );
 }
 
@@ -2104,9 +2106,11 @@ fn fire_revert_failed_notification(app: &AppHandle) {
     let locale = app.state::<LocaleState>().get();
     show_os_notification(
         app,
-        "claude-code-revert",
-        native_i18n::tr(&locale, "native-notify-claude-code-revert-title"),
-        native_i18n::tr(&locale, "native-notify-claude-code-revert-body"),
+        notifications::OsNotice::of_kind(
+            "claude-code-revert",
+            native_i18n::tr(&locale, "native-notify-claude-code-revert-title"),
+            native_i18n::tr(&locale, "native-notify-claude-code-revert-body"),
+        ),
     );
 }
 
@@ -2262,9 +2266,11 @@ fn fire_startup_notification(app: &AppHandle) {
     // No attention: the person just started Maximal.
     show_os_notification(
         app,
-        "startup",
-        native_i18n::tr(&locale, "native-notify-startup-title"),
-        native_i18n::tr(&locale, body_key),
+        notifications::OsNotice::of_kind(
+            "startup",
+            native_i18n::tr(&locale, "native-notify-startup-title"),
+            native_i18n::tr(&locale, body_key),
+        ),
     );
 }
 
@@ -2287,11 +2293,13 @@ fn fire_sign_in_notification(app: &AppHandle) {
     let locale = app.state::<LocaleState>().get();
     show_os_notification(
         app,
-        "sign-in",
-        native_i18n::tr(&locale, "native-notify-signin-title"),
-        native_i18n::tr(
-            &locale,
-            sign_in_notification_body_key(cfg!(target_os = "windows")),
+        notifications::OsNotice::of_kind(
+            "sign-in",
+            native_i18n::tr(&locale, "native-notify-signin-title"),
+            native_i18n::tr(
+                &locale,
+                sign_in_notification_body_key(cfg!(target_os = "windows")),
+            ),
         ),
     );
 }
@@ -2330,10 +2338,7 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
                 // deep-linking to account when the user still needs to sign
                 // in (mirrors the macOS RunEvent::Reopen nudge).
                 #[cfg(not(target_os = "macos"))]
-                {
-                    let app = tray.app_handle();
-                    open_settings_window(app, default_settings_section(app));
-                }
+                open_settings_at_reopen(tray.app_handle());
                 #[cfg(target_os = "macos")]
                 let _ = tray;
             }
@@ -3636,7 +3641,10 @@ fn open_settings_window_with_presentation(
         }
     };
 
-    let surface = match section {
+    // The section is the hash's first segment: a notification's target adds a
+    // sub-page and the item to focus (`rules?focus=daily`).
+    let section_id = section.map(|s| s.split(['/', '?']).next().unwrap_or_default());
+    let surface = match section_id {
         Some(main_surface::DASHBOARD) => main_surface::DASHBOARD,
         Some(main_surface::SESSIONS) => main_surface::SESSIONS,
         Some(main_surface::BUDGET) => main_surface::BUDGET,
@@ -3652,7 +3660,10 @@ fn open_settings_window_with_presentation(
         let _ = existing.set_title(&title);
         let _ = apply_main_surface_constraints(&existing, surface);
         let js = match section {
-            Some(s) => format!("window.location.hash = {:?};", s),
+            Some(s) => format!(
+                "window.location.hash = {};",
+                serde_json::Value::String(s.to_owned())
+            ),
             None => "window.dispatchEvent(new CustomEvent('maximal:open-settings'));".to_string(),
         };
         if existing.eval(&js).is_err() {
@@ -4247,10 +4258,10 @@ fn dispatch_shell_action(app: &AppHandle, action: ShellAction) {
         ShellAction::OpenDefault => focus_or_open_main_window(app),
         ShellAction::About => open_about_window(app),
         ShellAction::Settings => open_settings_window(app, None),
-        ShellAction::SettingsAt(section) => {
+        ShellAction::SettingsAt(target) => {
             open_settings_window(
                 app,
-                section.as_deref().or_else(|| default_settings_section(app)),
+                target.as_deref().or_else(|| default_settings_section(app)),
             );
         }
         ShellAction::Dashboard => open_dashboard_window(app),

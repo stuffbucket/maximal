@@ -10,9 +10,12 @@ import os from "node:os"
 import path from "node:path"
 
 import { writeConfig } from "~/lib/config/config"
+import { ShellNoticesResponse } from "~/lib/config/settings-types"
+import { __resetNotifyUserForTests } from "~/lib/notify/notify-user"
 import { composePluginGateway } from "~/lib/plugins/compose"
 import { takePluginNotices } from "~/lib/plugins/notices"
 import { startPlugins, stopPlugins } from "~/lib/plugins/runtime"
+import { state } from "~/lib/runtime-state/state"
 import { noticesRoutes } from "~/routes/settings/notices"
 
 import { definePlugin, waitFor } from "./helpers/plugins"
@@ -27,13 +30,18 @@ const noisy = definePlugin("noisy", (ctx) => {
 })
 
 let storageRoot: string
+const originalShellKey = state.shellApiKey
 
 beforeEach(() => {
   storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-notices-"))
   takePluginNotices()
+  __resetNotifyUserForTests()
+  // The menu-bar shell started this sidecar, so notices are queued for it.
+  state.shellApiKey = "plugin-notices-shell"
 })
 
 afterEach(async () => {
+  state.shellApiKey = originalShellKey
   await stopPlugins()
   writeConfig({})
   fs.rmSync(storageRoot, { recursive: true, force: true })
@@ -42,7 +50,7 @@ afterEach(async () => {
 async function take(): Promise<unknown> {
   const res = await noticesRoutes.request("/plugins", { method: "POST" })
   expect(res.status).toBe(200)
-  return ((await res.json()) as { notices: unknown }).notices
+  return ShellNoticesResponse.parse(await res.json()).notices
 }
 
 test("a plugin's notices are handed to the shell once, with its name", async () => {
@@ -57,14 +65,22 @@ test("a plugin's notices are handed to the shell once, with its name", async () 
       name: "NOISY",
       code: "connected",
       message: "Noisy is connected as ada@contoso.com.",
-      params: { connector: "Noisy", account: "ada@contoso.com" },
+      params: {
+        connector: "Noisy",
+        account: "ada@contoso.com",
+        connectorId: "noisy",
+      },
+      level: "none",
+      target: { surface: "settings", path: "connectors/noisy" },
     },
     {
       plugin: "noisy",
       name: "NOISY",
       code: "custom",
       message: "Something else.",
-      params: {},
+      params: { connector: "NOISY", connectorId: "noisy" },
+      level: "informational",
+      target: { surface: "settings", path: "connectors/noisy" },
     },
   ])
   expect(await take()).toEqual([])

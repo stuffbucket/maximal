@@ -15,11 +15,16 @@ export function canonicalSection(id: string): string {
 }
 
 /**
- * A location hash with its section canonicalised and any sub-page kept
- * (`#budget` becomes `#rules`, `#connectors/workiq` is unchanged). A hash that
- * is already current comes back as it is.
+ * A location hash with its section canonicalised and any sub-page and deep-link
+ * query kept (`#budget` becomes `#rules`, `#budget?focus=daily` becomes
+ * `#rules?focus=daily`, `#connectors/workiq` is unchanged). A hash that is
+ * already current comes back as it is.
  */
 export function canonicalHash(hash: string): string {
-  const [section = "", ...rest] = hash.replace(/^#/, "").split("/");
-  return `#${[canonicalSection(section), ...rest].join("/")}`;
+  const raw = hash.replace(/^#/, "");
+  const queryAt = raw.indexOf("?");
+  const path = queryAt === -1 ? raw : raw.slice(0, queryAt);
+  const query = queryAt === -1 ? "" : raw.slice(queryAt);
+  const [section = "", ...rest] = path.split("/");
+  return `#${[canonicalSection(section), ...rest].join("/")}${query}`;
 }

@@ -16,6 +16,7 @@
  */
 
 import type { PluginAttentionItem } from "~/lib/config/settings-types"
+import type { NoticeParams } from "~/lib/notify/codes"
 
 import type { RefusalUnit, SpendMetric } from "./metric"
 import type { OverrideRegistry } from "./overrides"
@@ -42,12 +43,18 @@ export const ALLOW_HOUR_MS = 3_600_000
 export type ApprovalChoice = "more" | "hour" | "keep" | "reset" | "resume"
 export type ApprovalState = "pending" | "declined"
 
-export interface BudgetNotice {
-  code: "rule-ask" | "rule-limit" | "rule-paused" | "rule-warning"
-  /** English text; the shell words the notification from it. */
-  message: string
-  params: Record<string, string>
-}
+type RuleCode = "rule-ask" | "rule-limit" | "rule-paused" | "rule-warning"
+
+/** A rule's notice: its code, the params that code takes (NOTICE_CODES in
+ *  ~/lib/notify/codes) and the English text. */
+export type BudgetNotice = {
+  [C in RuleCode]: {
+    code: C
+    /** English text; the shell words the notification from the params. */
+    message: string
+    params: NoticeParams<C>
+  }
+}[RuleCode]
 
 /** A limit that refused a call, or a warning, as the center is told. */
 export interface LimitEvent {
@@ -219,12 +226,39 @@ export function createApprovalCenter(deps: ApprovalCenterDeps): ApprovalCenter {
     return `Rule "${label}" is at ${percent}% of its limit: ${figures}.`
   }
 
-  const CODES = {
-    ask: "rule-ask",
-    limit: "rule-limit",
-    pause: "rule-paused",
-    warn: "rule-warning",
-  } as const
+  /** The notice for an entry, with what the code's wording fills in. */
+  function noticeFor(entry: Entry): BudgetNotice {
+    const { kind, label, event } = entry
+    const common = {
+      rule: event.limitId,
+      label,
+      used: money(event.used, event.unit),
+      limit: money(event.limit, event.unit),
+    }
+    const message = messageFor(entry)
+    if (kind === "ask") return { code: "rule-ask", message, params: common }
+    if (kind === "limit") return { code: "rule-limit", message, params: common }
+    if (kind === "pause") {
+      return {
+        code: "rule-paused",
+        message,
+        params: {
+          ...common,
+          count: String(deps.heldCount?.(event.limitId) ?? 1),
+        },
+      }
+    }
+    return {
+      code: "rule-warning",
+      message,
+      params: {
+        ...common,
+        percent: String(
+          Math.round((event.used / Math.max(1, event.limit)) * 100),
+        ),
+      },
+    }
+  }
 
   /** Record the event once per period and tell the person where the rule's
    *  `notify` setting says. */
@@ -247,11 +281,7 @@ export function createApprovalCenter(deps: ApprovalCenterDeps): ApprovalCenter {
     }
     entries.set(entryId(kind, event.limitId), entry)
     if (shows(channel, "notification")) {
-      deps.notice({
-        code: CODES[kind],
-        message: messageFor(entry),
-        params: { rule: event.limitId },
-      })
+      deps.notice(noticeFor(entry))
     }
     deps.changed()
   }

@@ -29,6 +29,7 @@ import {
   isOsNotificationsEnabled,
   writeConfig,
 } from "~/lib/config/config"
+import { noticeTargetFor } from "~/lib/notify/codes"
 import {
   type PluginNoticeView,
   queueNotice,
@@ -38,7 +39,7 @@ import {
 
 /** The notice source and code the shell recognises as a test. */
 export const TEST_NOTICE_SOURCE = "maximal"
-export const TEST_NOTICE_CODE = "notification-test"
+export const TEST_NOTICE_CODE = "notification-test" as const
 
 /** The shell takes notices every 5 s; one seen this recently is connected. */
 export const APP_CONNECTED_WINDOW_MS = 15_000
@@ -134,6 +135,11 @@ export function startNotificationTest(
     code: TEST_NOTICE_CODE,
     message: "This is a test notification from Maximal.",
     params: { testId: id },
+    level: "informational",
+    target: noticeTargetFor(TEST_NOTICE_CODE, { testId: id }) ?? {
+      surface: "settings",
+      path: "appearance",
+    },
   })
   return { id, status: "pending", reason: null }
 }

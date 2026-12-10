@@ -30,6 +30,8 @@ import { mountApiClients } from "./ui/islands/api-clients-island";
 import { mountApps } from "./ui/islands/apps-island";
 import { mountBrowserAuth } from "./ui/islands/browser-auth-island";
 import { canonicalHash, canonicalSection } from "./section-alias";
+import { type SectionId, isSectionId, readDeepLink } from "./deep-link";
+import { revealDeepLink } from "./ui/reveal";
 import { mountBudget } from "./ui/islands/budget-island";
 import { mountModels } from "./ui/islands/models-island";
 import { mountNotifications } from "./ui/islands/notifications-island";
@@ -47,22 +49,6 @@ import {
 import { subscribeToUpdateRequests } from "./ui/features/update/update-requests";
 import { waitForSidecarBack } from "./ui/restart";
 
-type SectionId =
-  | "account"
-  | "integrations"
-  | "models-keys"
-  | "appearance"
-  | "system"
-  | "dashboard"
-  | "sessions"
-  | "rules"
-  | "apps"
-  | "connectors"
-  | "endpoint"
-  | "api-clients"
-  | "models"
-  | "diagnostics";
-
 type TopTabId =
   | "account"
   | "integrations"
@@ -72,23 +58,6 @@ type TopTabId =
   | "dashboard"
   | "sessions"
   | "rules";
-
-const SECTIONS: ReadonlyArray<SectionId> = [
-  "account",
-  "integrations",
-  "models-keys",
-  "appearance",
-  "system",
-  "dashboard",
-  "sessions",
-  "rules",
-  "apps",
-  "connectors",
-  "endpoint",
-  "api-clients",
-  "models",
-  "diagnostics",
-];
 
 const TAB_SECTIONS: Record<TopTabId, ReadonlyArray<string>> = {
   account: ["account"],
@@ -105,10 +74,6 @@ const LAST_TAB_STORAGE_KEY = "maximal.lastTab";
 const LAST_SETTINGS_TAB_STORAGE_KEY = "maximal.lastSettingsTab";
 const DEFAULT_SECTION: SectionId = "account";
 let userExplicitlySelectedTab = false;
-
-function isSectionId(value: string): value is SectionId {
-  return (SECTIONS as ReadonlyArray<string>).includes(value);
-}
 
 function tabForSection(id: SectionId): TopTabId {
   switch (id) {
@@ -311,11 +276,11 @@ window.addEventListener("message", (event: MessageEvent<unknown>) => {
 });
 
 /** The section part of the hash. A section may own a sub-page after a
- *  slash (`#connectors/workiq` opens Work IQ's page in Connectors). */
+ *  slash (`#connectors/workiq` opens Work IQ's page in Connectors), and a
+ *  deep link adds the item to focus and what to open
+ *  (`#rules?focus=<rule>`; ./deep-link.ts). */
 function hashSection(): string {
-  return canonicalSection(
-    window.location.hash.replace(/^#/, "").split("/", 1)[0] ?? "",
-  );
+  return readDeepLink(window.location.hash).section;
 }
 
 /** Rewrite a renamed section's hash in place (`#budget` to `#rules`) so the
@@ -338,6 +303,8 @@ function readHashSection(): SectionId {
 function syncFromHash(options: { persist?: boolean } = {}): void {
   canonicalizeLocationHash();
   showSection(readHashSection(), options);
+  // A notification's target names an item on the page: bring it into view.
+  revealDeepLink(readDeepLink(window.location.hash));
 }
 
 /**

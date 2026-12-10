@@ -176,7 +176,13 @@ describe("telling the person about held requests", () => {
         code: "rule-paused",
         message:
           'Paused 3 requests: rule "Agents" reached its limit ($0.04 of $0.04 used). Resume, allow more or cancel them from the Maximal menu or Rules.',
-        params: { rule: "agents" },
+        params: {
+          rule: "agents",
+          label: "Agents",
+          used: "$0.04",
+          limit: "$0.04",
+          count: "3",
+        },
       },
     ])
     const [item] = r.center.items()

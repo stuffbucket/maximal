@@ -18,6 +18,13 @@ describe("renamed section ids", () => {
     expect(canonicalHash("#budget/limits")).toBe("#rules/limits")
   })
 
+  test("a notification's focus and open survive the rename", () => {
+    expect(canonicalHash("#budget?focus=daily")).toBe("#rules?focus=daily")
+    expect(canonicalHash("#connectors/figjam?open=request")).toBe(
+      "#connectors/figjam?open=request",
+    )
+  })
+
   test("current ids and unknown ids pass through unchanged", () => {
     expect(canonicalSection("rules")).toBe("rules")
     expect(canonicalHash("#rules")).toBe("#rules")

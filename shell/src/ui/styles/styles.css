@@ -1677,6 +1677,15 @@ html[data-os="macos"] .topbar {
   }
 }
 
+/* ---- Deep-link target ----
+   The item a notification points at (shell/src/ui/reveal.ts): the window's
+   focus ring, held for a moment after the page scrolls to it. It appears and
+   goes without animation, so reduced motion has nothing to turn off. */
+.deep-link-target {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
 /* ---- Motion ---- */
 @media (prefers-reduced-motion: reduce) {
   *,
