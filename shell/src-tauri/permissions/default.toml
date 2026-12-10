@@ -94,12 +94,12 @@ commands.allow = ["set_dock_visibility"]
 
 [[permission]]
 identifier = "allow-get-notification-permission"
-description = "Read the OS notification permission as the notification plugin reports it (Settings → Appearance → Notifications)."
+description = "Read the OS notification permission (Settings → Appearance → Notifications)."
 commands.allow = ["get_notification_permission"]
 
 [[permission]]
 identifier = "allow-request-notification-permission"
-description = "Ask the OS to allow Maximal's notifications through the notification plugin, then report the permission."
+description = "Ask the OS to allow Maximal's notifications, wait for the answer, then report the permission."
 commands.allow = ["request_notification_permission"]
 
 [[permission]]

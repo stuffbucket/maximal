@@ -44,7 +44,7 @@
   "appearance-notifications-label": "Уведомления",
   "appearance-notifications-sub": "{os, select, macos {Показывать оповещения Maximal как уведомления и подпрыгивать значком в Dock.} other {Показывать оповещения Maximal как системные уведомления.}}",
   "appearance-notifications-permission-denied": "Уведомления заблокированы в Системных настройках.",
-  "appearance-notifications-permission-not-asked": "Maximal ещё не запрашивал разрешение на уведомления.",
+  "appearance-notifications-permission-not-asked": "Уведомления Maximal ещё не разрешены.",
   "appearance-notifications-permission-quiet": "Уведомления попадают в Центр уведомлений без баннера.",
   "appearance-notifications-permission-unavailable": "Эта сборка для разработки не может показывать уведомления.",
   "appearance-notifications-permission-browser": "Для системных уведомлений нужно приложение Maximal.",

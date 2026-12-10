@@ -1,17 +1,19 @@
 //! OS notification policy, kept free of Tauri handles so it can be tested:
-//! the Settings switch as config.json stores it, how the notification
-//! plugin's permission answer is presented, what a test notification
-//! reports, and the Dock attention that keeps a menu-bar-only Maximal's Dock
-//! icon up while something needs the person (macOS).
+//! the Settings switch as config.json stores it, when to ask the OS for
+//! permission, how the OS's permission is presented, what a test
+//! notification reports, where a click on a notification leads, and the Dock
+//! attention that keeps a menu-bar-only Maximal's Dock icon up while
+//! something needs the person (macOS).
 //!
 //! `show_os_notification` in lib.rs is the one place that shows an OS
-//! notification; it applies all of this.
+//! notification; it applies all of this. The OS side is
+//! `tauri-plugin-native-notify` (packages/tauri-plugin-native-notify).
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::plugin::PermissionState;
+use tauri_plugin_native_notify::{Authorization, Availability, Permission};
 
 /// The notice source and code the sidecar uses for a test notification
 /// (`src/lib/os-notifications.ts`).
@@ -48,22 +50,74 @@ pub(super) fn enabled_in_config(data_dir: &Path) -> bool {
         .unwrap_or(true)
 }
 
-/// The OS permission as Settings shows it: tauri-plugin-notification's
-/// `permission_state`, taken at its word. (On desktop, 2.3 answers
-/// `Granted` without asking the OS.)
+/// Marks, in Maximal's data directory, that Maximal has asked the OS for
+/// permission, so a person who never answers the prompt isn't asked again at
+/// every launch. Settings' "Allow" asks regardless.
+pub(super) const PERMISSION_ASKED_FILE: &str = "notification-permission-asked";
+
+/// How long a notification waits for the person to answer the OS's
+/// permission prompt before it is posted anyway (and, unanswered, refused).
+pub(super) const PERMISSION_ANSWER_WAIT: Duration = Duration::from_secs(120);
+
+/// Whether a notification about to be shown first asks the OS for
+/// permission: only while the OS hasn't been asked (macOS prompts only
+/// then) and Maximal never has. In practice that is the first notification
+/// after the first launch ("Maximal is running" or the sign-in nudge). The
+/// post waits for the answer, so the prompt never swallows it.
+pub(super) fn should_ask_first(authorization: Authorization, asked_before: bool) -> bool {
+    authorization == Authorization::NotDetermined && !asked_before
+}
+
+/// The choke point's decision: with the switch off nothing reaches the OS
+/// (`show` isn't called); otherwise the OS's answer.
+pub(super) async fn deliver<F, Fut>(enabled: bool, show: F) -> Delivery
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = tauri_plugin_native_notify::Delivery>,
+{
+    if !enabled {
+        return Delivery::Off;
+    }
+    Delivery::Os(show().await)
+}
+
+/// The OS permission as Settings shows it.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum PermissionView {
     Allowed,
     Denied,
     NotAsked,
+    /// Allowed, but delivered without banners (alerts off, alert style
+    /// None, or provisional).
+    Quiet,
+    /// This build can't post (an unbundled development run).
+    Unavailable,
+    /// The OS can't say (Windows, Linux), or didn't answer.
+    Unknown,
 }
 
-pub(super) fn permission_view(state: PermissionState) -> PermissionView {
-    match state {
-        PermissionState::Granted => PermissionView::Allowed,
-        PermissionState::Denied => PermissionView::Denied,
-        PermissionState::Prompt | PermissionState::PromptWithRationale => PermissionView::NotAsked,
+pub(super) fn permission_view(
+    availability: &Availability,
+    permission: Option<&Permission>,
+) -> PermissionView {
+    if let Availability::Unavailable { .. } = availability {
+        return PermissionView::Unavailable;
+    }
+    let Some(permission) = permission else {
+        return PermissionView::Unknown;
+    };
+    match permission.authorization {
+        Authorization::NotDetermined => PermissionView::NotAsked,
+        Authorization::Denied => PermissionView::Denied,
+        Authorization::Unknown => PermissionView::Unknown,
+        Authorization::Authorized | Authorization::Provisional | Authorization::Ephemeral => {
+            if permission.quiet_reason().is_some() {
+                PermissionView::Quiet
+            } else {
+                PermissionView::Allowed
+            }
+        }
     }
 }
 
@@ -72,49 +126,64 @@ pub(super) fn permission_view(state: PermissionState) -> PermissionView {
 #[serde(rename_all = "camelCase")]
 pub(super) struct NotificationPermission {
     pub(super) state: PermissionView,
-    /// There is an OS settings page to open (macOS, Windows).
+    /// There is an OS page for Maximal's notifications to open (macOS).
     pub(super) can_open_settings: bool,
 }
 
-/// The OS page where the person allows or blocks Maximal's notifications.
-/// macOS opens Notifications with Maximal selected (a development build
-/// notifies as Terminal, so it opens the list); Windows opens Notifications.
-pub(super) fn settings_url(identifier: &str, dev_build: bool) -> Option<String> {
-    if cfg!(target_os = "macos") {
-        let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
-        Some(if dev_build {
-            pane.to_string()
-        } else {
-            format!("{pane}?id={identifier}")
-        })
-    } else if cfg!(target_os = "windows") {
-        Some("ms-settings:notifications".to_string())
-    } else {
-        None
-    }
+/// The OS page where the person allows or blocks Maximal's notifications:
+/// macOS opens Notifications with Maximal selected. Only macOS can report a
+/// problem there, so only macOS needs one.
+pub(super) fn settings_url(identifier: &str) -> Option<String> {
+    cfg!(target_os = "macos").then(|| {
+        format!(
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id={identifier}"
+        )
+    })
 }
 
 /// What the choke point did with one notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Delivery {
-    /// Handed to the OS through the notification plugin.
-    Sent,
     /// The switch is off; nothing was shown.
     Off,
-    Failed(String),
+    /// What the OS did with it.
+    Os(tauri_plugin_native_notify::Delivery),
+}
+
+impl Delivery {
+    /// Whether to bounce the Dock with it: whenever the switch is on and
+    /// nothing went wrong in Maximal or the OS, even if the OS blocks the
+    /// banner (as the plugin it replaces did).
+    pub(super) fn bounces(&self) -> bool {
+        use tauri_plugin_native_notify::Delivery as Os;
+        !matches!(self, Self::Off | Self::Os(Os::Failed { .. }))
+    }
 }
 
 /// A test notification's report to the sidecar: status and, for `failed`,
-/// the reason. `blocked` when the OS is known to refuse Maximal.
-pub(super) fn test_outcome(
-    delivery: &Delivery,
-    permission: PermissionView,
-) -> (&'static str, Option<String>) {
+/// the reason (`NotificationTestOutcome` in src/lib/config/settings-types.ts).
+pub(super) fn test_outcome(delivery: &Delivery) -> (&'static str, Option<String>) {
+    use tauri_plugin_native_notify::Delivery as Os;
     match delivery {
         Delivery::Off => ("off", None),
-        Delivery::Failed(reason) => ("failed", Some(reason.clone())),
-        Delivery::Sent if permission == PermissionView::Denied => ("blocked", None),
-        Delivery::Sent => ("sent", None),
+        Delivery::Os(Os::Shown { .. }) => ("shown", None),
+        Delivery::Os(Os::Sent) => ("sent", None),
+        Delivery::Os(Os::Quiet { .. }) => ("quiet", None),
+        Delivery::Os(Os::Blocked { .. }) => ("blocked", None),
+        Delivery::Os(Os::Unavailable { .. }) => ("unavailable", None),
+        Delivery::Os(Os::Failed { reason }) => ("failed", Some(reason.clone())),
+    }
+}
+
+/// The Settings section a click on a notification of `kind` opens; `None`
+/// opens Settings where it would open anyway.
+pub(super) fn section_for_kind(kind: &str) -> Option<&'static str> {
+    match kind {
+        "test" => Some("appearance"),
+        "sign-in" | "rejection" => Some("account"),
+        "plugin" => Some("connectors"),
+        "update" => Some("system"),
+        _ => None,
     }
 }
 
@@ -189,6 +258,7 @@ pub(super) fn attention_added<T: PartialEq>(prev: &[T], next: &[T]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri_plugin_native_notify::{AlertStyle, Setting};
 
     #[test]
     fn the_switch_defaults_on_and_reads_notifications_os() {
@@ -218,40 +288,140 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn permission(authorization: Authorization, alerts: Setting, style: AlertStyle) -> Permission {
+        Permission {
+            authorization,
+            alerts,
+            alert_style: style,
+        }
+    }
+
     #[test]
-    fn permission_follows_the_plugin() {
+    fn the_permission_view_follows_the_os() {
+        let available = Availability::Available;
+        let view = |p: Permission| permission_view(&available, Some(&p));
         assert_eq!(
-            permission_view(PermissionState::Granted),
+            view(permission(Authorization::Authorized, Setting::Enabled, AlertStyle::Banner)),
             PermissionView::Allowed
         );
         assert_eq!(
-            permission_view(PermissionState::Denied),
+            view(permission(Authorization::Denied, Setting::Disabled, AlertStyle::None)),
             PermissionView::Denied
         );
         assert_eq!(
-            permission_view(PermissionState::Prompt),
+            view(permission(Authorization::NotDetermined, Setting::NotSupported, AlertStyle::None)),
             PermissionView::NotAsked
+        );
+        assert_eq!(
+            view(permission(Authorization::Authorized, Setting::Disabled, AlertStyle::Banner)),
+            PermissionView::Quiet
+        );
+        assert_eq!(
+            view(permission(Authorization::Authorized, Setting::Enabled, AlertStyle::None)),
+            PermissionView::Quiet
+        );
+        assert_eq!(
+            view(permission(Authorization::Provisional, Setting::Enabled, AlertStyle::Banner)),
+            PermissionView::Quiet
+        );
+        assert_eq!(view(Permission::UNKNOWN), PermissionView::Unknown);
+        assert_eq!(permission_view(&available, None), PermissionView::Unknown);
+        let unbundled = Availability::Unavailable {
+            reason: "not a bundle".into(),
+        };
+        assert_eq!(
+            permission_view(&unbundled, Some(&Permission::UNKNOWN)),
+            PermissionView::Unavailable
         );
     }
 
     #[test]
-    fn test_outcomes_follow_the_switch_then_the_os() {
+    fn asks_first_only_once_and_only_while_the_os_hasnt_been_asked() {
+        use Authorization::*;
+        assert!(should_ask_first(NotDetermined, false));
+        assert!(!should_ask_first(NotDetermined, true));
+        for answered in [Denied, Authorized, Provisional, Ephemeral, Unknown] {
+            assert!(!should_ask_first(answered, false), "{answered:?}");
+        }
+    }
+
+    #[test]
+    fn the_choke_point_honours_the_switch() {
+        use tauri_plugin_native_notify::Delivery as Os;
+        let shown = || Os::Shown { id: "a".into() };
+        let called = std::cell::Cell::new(false);
+        let off = tauri::async_runtime::block_on(deliver(false, || async {
+            called.set(true);
+            shown()
+        }));
+        assert_eq!(off, Delivery::Off);
+        assert!(!called.get(), "nothing reaches the OS while the switch is off");
+        let on = tauri::async_runtime::block_on(deliver(true, || async {
+            called.set(true);
+            shown()
+        }));
+        assert_eq!(on, Delivery::Os(shown()));
+        assert!(called.get());
+    }
+
+    #[test]
+    fn test_outcomes_report_what_the_os_did() {
+        use tauri_plugin_native_notify::{Delivery as Os, QuietReason};
+        assert_eq!(test_outcome(&Delivery::Off), ("off", None));
         assert_eq!(
-            test_outcome(&Delivery::Off, PermissionView::Denied),
-            ("off", None)
+            test_outcome(&Delivery::Os(Os::Shown { id: "a".into() })),
+            ("shown", None)
+        );
+        assert_eq!(test_outcome(&Delivery::Os(Os::Sent)), ("sent", None));
+        assert_eq!(
+            test_outcome(&Delivery::Os(Os::Quiet {
+                id: "a".into(),
+                reason: QuietReason::AlertsOff
+            })),
+            ("quiet", None)
         );
         assert_eq!(
-            test_outcome(&Delivery::Failed("boom".into()), PermissionView::Allowed),
-            ("failed", Some("boom".to_string()))
-        );
-        assert_eq!(
-            test_outcome(&Delivery::Sent, PermissionView::Denied),
+            test_outcome(&Delivery::Os(Os::Blocked {
+                authorization: Authorization::Denied
+            })),
             ("blocked", None)
         );
         assert_eq!(
-            test_outcome(&Delivery::Sent, PermissionView::Allowed),
-            ("sent", None)
+            test_outcome(&Delivery::Os(Os::Unavailable {
+                reason: "unbundled".into()
+            })),
+            ("unavailable", None)
         );
+        assert_eq!(
+            test_outcome(&Delivery::Os(Os::Failed {
+                reason: "boom".into()
+            })),
+            ("failed", Some("boom".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_dock_bounces_unless_off_or_failed() {
+        use tauri_plugin_native_notify::Delivery as Os;
+        assert!(!Delivery::Off.bounces());
+        assert!(!Delivery::Os(Os::Failed { reason: "x".into() }).bounces());
+        assert!(Delivery::Os(Os::Shown { id: "a".into() }).bounces());
+        assert!(Delivery::Os(Os::Sent).bounces());
+        assert!(Delivery::Os(Os::Blocked {
+            authorization: Authorization::Denied
+        })
+        .bounces());
+    }
+
+    #[test]
+    fn a_click_opens_the_section_the_notification_is_about() {
+        assert_eq!(section_for_kind("test"), Some("appearance"));
+        assert_eq!(section_for_kind("sign-in"), Some("account"));
+        assert_eq!(section_for_kind("rejection"), Some("account"));
+        assert_eq!(section_for_kind("plugin"), Some("connectors"));
+        assert_eq!(section_for_kind("update"), Some("system"));
+        assert_eq!(section_for_kind("startup"), None);
+        assert_eq!(section_for_kind(""), None);
     }
 
     #[test]
@@ -278,20 +448,13 @@ mod tests {
     }
 
     #[test]
-    fn settings_url_selects_maximal_outside_development() {
-        let url = settings_url("co.stuffbucket.maximal", false);
-        let dev = settings_url("co.stuffbucket.maximal", true);
+    fn settings_url_selects_maximal_on_macos_only() {
+        let url = settings_url("co.stuffbucket.maximal");
         if cfg!(target_os = "macos") {
             assert_eq!(
                 url.as_deref(),
                 Some("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=co.stuffbucket.maximal")
             );
-            assert_eq!(
-                dev.as_deref(),
-                Some("x-apple.systempreferences:com.apple.Notifications-Settings.extension")
-            );
-        } else if cfg!(target_os = "windows") {
-            assert_eq!(url.as_deref(), Some("ms-settings:notifications"));
         } else {
             assert_eq!(url, None);
         }

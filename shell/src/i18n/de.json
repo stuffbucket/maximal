@@ -44,7 +44,7 @@
   "appearance-notifications-label": "Benachrichtigungen",
   "appearance-notifications-sub": "{os, select, macos {Zeigt Hinweise von Maximal als Benachrichtigungen und lässt das Dock-Symbol hüpfen.} other {Zeigt Hinweise von Maximal als Systembenachrichtigungen.}}",
   "appearance-notifications-permission-denied": "Benachrichtigungen sind in den Systemeinstellungen blockiert.",
-  "appearance-notifications-permission-not-asked": "Maximal hat noch nicht um Erlaubnis für Benachrichtigungen gebeten.",
+  "appearance-notifications-permission-not-asked": "Benachrichtigungen von Maximal sind noch nicht erlaubt.",
   "appearance-notifications-permission-quiet": "Benachrichtigungen erscheinen ohne Banner in der Mitteilungszentrale.",
   "appearance-notifications-permission-unavailable": "Dieser Entwicklungs-Build kann keine Benachrichtigungen anzeigen.",
   "appearance-notifications-permission-browser": "Systembenachrichtigungen erfordern die Maximal-App.",

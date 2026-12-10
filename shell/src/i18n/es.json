@@ -44,7 +44,7 @@
   "appearance-notifications-label": "Notificaciones",
   "appearance-notifications-sub": "{os, select, macos {Muestra los avisos de Maximal como notificaciones y hace rebotar su icono del Dock.} other {Muestra los avisos de Maximal como notificaciones del sistema.}}",
   "appearance-notifications-permission-denied": "Las notificaciones están bloqueadas en Ajustes del Sistema.",
-  "appearance-notifications-permission-not-asked": "Maximal aún no ha pedido permiso para mostrar notificaciones.",
+  "appearance-notifications-permission-not-asked": "Las notificaciones de Maximal aún no están permitidas.",
   "appearance-notifications-permission-quiet": "Las notificaciones llegan al Centro de notificaciones sin tira.",
   "appearance-notifications-permission-unavailable": "Esta versión de desarrollo no puede mostrar notificaciones.",
   "appearance-notifications-permission-browser": "Las notificaciones del sistema requieren la app Maximal.",

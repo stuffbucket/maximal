@@ -44,7 +44,7 @@
   "appearance-notifications-label": "通知",
   "appearance-notifications-sub": "{os, select, macos {将 Maximal 的提醒显示为通知，并让程序坞图标跳动。} other {将 Maximal 的提醒显示为系统通知。}}",
   "appearance-notifications-permission-denied": "通知已在系统设置中被阻止。",
-  "appearance-notifications-permission-not-asked": "Maximal 尚未请求显示通知的权限。",
+  "appearance-notifications-permission-not-asked": "尚未允许 Maximal 的通知。",
   "appearance-notifications-permission-quiet": "通知会进入通知中心，但不显示横幅。",
   "appearance-notifications-permission-unavailable": "此开发版本无法显示通知。",
   "appearance-notifications-permission-browser": "系统通知需要 Maximal 应用。",

@@ -44,7 +44,7 @@
   "appearance-notifications-label": "Notifications",
   "appearance-notifications-sub": "{os, select, macos {Affiche les alertes de Maximal en notifications et fait rebondir son icône du Dock.} other {Affiche les alertes de Maximal en notifications système.}}",
   "appearance-notifications-permission-denied": "Les notifications sont bloquées dans Réglages Système.",
-  "appearance-notifications-permission-not-asked": "Maximal n’a pas encore demandé à afficher des notifications.",
+  "appearance-notifications-permission-not-asked": "Les notifications de Maximal ne sont pas encore autorisées.",
   "appearance-notifications-permission-quiet": "Les notifications arrivent dans le Centre de notifications sans bannière.",
   "appearance-notifications-permission-unavailable": "Cette version de développement ne peut pas afficher de notifications.",
   "appearance-notifications-permission-browser": "Les notifications système nécessitent l’app Maximal.",

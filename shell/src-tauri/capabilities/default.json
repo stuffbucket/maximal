@@ -11,7 +11,6 @@
     "core:window:allow-internal-toggle-maximize",
     "core:webview:allow-create-webview-window",
     "opener:default",
-    "notification:default",
     "default"
   ]
 }

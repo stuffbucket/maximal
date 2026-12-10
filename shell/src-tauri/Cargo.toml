@@ -33,7 +33,6 @@ tauri-plugin-dialog = "2"
 # status, banners while frontmost, clicks), tauri-plugin-notification on
 # Windows and Linux. Its unit tests run with `bun run shell:test`.
 tauri-plugin-native-notify = { path = "../../packages/tauri-plugin-native-notify" }
-tauri-plugin-notification = "2"
 # Enforces one running process per Tauri identifier and routes second-launch
 # argv to the first instance. The second process exits after notification;
 # development replacement is handled by the external app:dev launcher.

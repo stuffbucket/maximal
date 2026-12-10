@@ -44,7 +44,7 @@
   "appearance-notifications-label": "Notifications",
   "appearance-notifications-sub": "{os, select, macos {Show Maximal’s alerts as notifications and bounce its Dock icon.} other {Show Maximal’s alerts as system notifications.}}",
   "appearance-notifications-permission-denied": "Notifications are blocked in System Settings.",
-  "appearance-notifications-permission-not-asked": "Maximal hasn’t asked to show notifications yet.",
+  "appearance-notifications-permission-not-asked": "Maximal’s notifications aren’t allowed yet.",
   "appearance-notifications-permission-quiet": "Notifications arrive in Notification Center without a banner.",
   "appearance-notifications-permission-unavailable": "This development build can’t show notifications.",
   "appearance-notifications-permission-browser": "OS notifications need the Maximal app.",

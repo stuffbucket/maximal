@@ -44,7 +44,7 @@
   "appearance-notifications-label": "通知",
   "appearance-notifications-sub": "{os, select, macos {Maximal からのお知らせを通知で表示し、Dock アイコンを弾ませます。} other {Maximal からのお知らせをシステム通知で表示します。}}",
   "appearance-notifications-permission-denied": "通知はシステム設定でブロックされています。",
-  "appearance-notifications-permission-not-asked": "Maximal はまだ通知の許可を求めていません。",
+  "appearance-notifications-permission-not-asked": "Maximal の通知はまだ許可されていません。",
   "appearance-notifications-permission-quiet": "通知はバナーなしで通知センターに届きます。",
   "appearance-notifications-permission-unavailable": "この開発ビルドでは通知を表示できません。",
   "appearance-notifications-permission-browser": "システム通知には Maximal アプリが必要です。",

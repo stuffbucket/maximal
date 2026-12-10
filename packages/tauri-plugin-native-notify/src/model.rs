@@ -1,5 +1,7 @@
 //! The plugin's public types and the pure mappings from the OS's raw values
-//! to them. Nothing here touches the OS, so it is tested on every platform.
+//! to them. Nothing here touches the OS, so it is tested on every platform;
+//! only the macOS backend uses the mappings.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::path::Path;
 
