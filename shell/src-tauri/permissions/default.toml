@@ -15,6 +15,8 @@ description = "Permissions for Maximal's own Tauri commands."
 permissions = [
   "allow-open-settings-at",
   "allow-open-dashboard",
+  "allow-set-main-surface",
+  "allow-save-text-file",
   "allow-reveal-config-dir",
   "allow-reveal-logs-dir",
   "allow-restart-sidecar",
@@ -46,6 +48,16 @@ commands.allow = ["open_settings_at"]
 identifier = "allow-open-dashboard"
 description = "Open the usage Dashboard."
 commands.allow = ["open_dashboard"]
+
+[[permission]]
+identifier = "allow-set-main-surface"
+description = "Tell the shell which surface (Settings, Dashboard, Sessions, Rules) the main window shows, so it can set the window title and size constraints."
+commands.allow = ["set_main_surface"]
+
+[[permission]]
+identifier = "allow-save-text-file"
+description = "Save text the page produced (e.g. an Activity export) through the system save dialog."
+commands.allow = ["save_text_file"]
 
 [[permission]]
 identifier = "allow-reveal-config-dir"
