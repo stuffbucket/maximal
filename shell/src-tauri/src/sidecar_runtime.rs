@@ -2169,8 +2169,6 @@ pub(super) fn retry_startup(app: &AppHandle) {
         return;
     }
     eprintln!("[shell] retry startup requested");
-    // A person asked: the automatic restarts get a fresh budget.
-    app.state::<CrashSupervisor>().reset();
     respawn_sidecar(app);
 }
 
@@ -2179,8 +2177,14 @@ pub(super) fn retry_startup(app: &AppHandle) {
 /// the `restart_sidecar` command (a deliberate reboot for account switch /
 /// sign-out — we reconstruct from the on-disk config rather than mutating the
 /// running instance, so no in-process auth state can leak across the change).
-/// Callers gate WHEN this is allowed; this function always reboots.
+/// Callers gate WHEN this is allowed; this function always reboots and gives
+/// the replacement a fresh automatic-restart budget.
 pub(super) fn respawn_sidecar(app: &AppHandle) {
+    // A deliberate reboot supersedes the earlier crash loop. This belongs in
+    // the shared core so Settings recovery, tray Retry, account changes and a
+    // failed update install cannot revive a process with an exhausted budget.
+    app.state::<CrashSupervisor>().reset();
+
     // Clear the previous failure reason so a stale message can't haunt this
     // attempt (it would otherwise reappear on the splash/notification if the
     // respawn also fails before printing its own error).
@@ -2343,6 +2347,32 @@ mod tests {
             CrashDecision::GiveUp
         );
         assert!(history.gave_up());
+    }
+
+    #[test]
+    fn a_deliberate_respawn_restores_the_crash_budget() {
+        use super::{CrashDecision, CrashSupervisor};
+        use std::time::{Duration, Instant};
+        let supervisor = CrashSupervisor::new();
+        let start = Instant::now();
+        for i in 0..5 {
+            supervisor
+                .lock()
+                .record_crash(start + Duration::from_secs(i));
+        }
+        assert!(supervisor.gave_up());
+
+        supervisor.reset();
+
+        assert_eq!(
+            supervisor
+                .lock()
+                .record_crash(start + Duration::from_secs(5)),
+            CrashDecision::Restart {
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
     }
 
     #[test]
