@@ -453,7 +453,7 @@ test("another gateway: Take over on the left, Close on the right and focused", a
   const takeOver = dialog(page)
 
   await expect(takeOver).toContainText(
-    "An existing gateway configuration was found. Use Maximal instead?",
+    "An existing gateway configuration was found. Use Maximal instead?",
   )
   await expect(takeOver).toContainText("Profile: Default")
   await expect(takeOver).not.toContainText("Cowork")

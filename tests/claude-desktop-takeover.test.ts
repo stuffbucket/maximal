@@ -720,7 +720,7 @@ describe("a person's own gateway on the marker's maximal entry stays theirs", ()
       path.join(import.meta.dir, "..", "shell", "src", "i18n", "en.json"),
     )
     expect(catalog["apps-takeover-body"]).toBe(
-      "An existing gateway configuration was found. Use Maximal instead?",
+      "An existing gateway configuration was found. Use Maximal instead?",
     )
     expect(catalog["apps-profile-name"]).toBe("Profile: {name}")
   })
