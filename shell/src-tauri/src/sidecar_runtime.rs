@@ -1281,7 +1281,6 @@ fn register_remote_capability(app: &AppHandle, port: u16) -> tauri::Result<()> {
         .permission("core:window:default")
         .permission("core:window:allow-start-dragging")
         .permission("core:window:allow-internal-toggle-maximize")
-        .permission("core:webview:allow-create-webview-window")
         .permission("opener:default")
         .permission("default");
     app.add_capability(capability)
