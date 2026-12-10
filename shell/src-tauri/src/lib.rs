@@ -1260,7 +1260,10 @@ async fn check_plugin_notices(app: &AppHandle, client: &reqwest::Client, url: &s
     let Ok(payload) = resp.json::<serde_json::Value>().await else {
         return;
     };
-    let Some(notices) = payload.get("notices").and_then(serde_json::Value::as_array) else {
+    let Some(notices) = payload
+        .get("notices")
+        .and_then(serde_json::Value::as_array)
+    else {
         return;
     };
     for notice in notices {
@@ -1424,9 +1427,10 @@ fn fire_plugin_notification(app: &AppHandle, notice: &serde_json::Value) {
                     "native-notify-connector-connected-body",
                     &[("account", account)],
                 ),
-                None => {
-                    native_i18n::tr(&locale, "native-notify-connector-connected-body-noaccount")
-                }
+                None => native_i18n::tr(
+                    &locale,
+                    "native-notify-connector-connected-body-noaccount",
+                ),
             },
         ),
         "sign-in-not-saved" => (
@@ -1695,18 +1699,9 @@ async fn run_notification_test(app: AppHandle, id: String) {
         report["reason"] = serde_json::Value::String(reason.chars().take(500).collect());
     }
     let key = app.state::<ShellApiKey>().value().to_owned();
-    match client
-        .post(&url)
-        .header("x-api-key", key)
-        .json(&report)
-        .send()
-        .await
-    {
+    match client.post(&url).header("x-api-key", key).json(&report).send().await {
         Ok(resp) if !resp.status().is_success() => {
-            eprintln!(
-                "[shell] test notification report answered {}",
-                resp.status()
-            );
+            eprintln!("[shell] test notification report answered {}", resp.status());
         }
         Err(err) => eprintln!("[shell] test notification report failed: {err}"),
         Ok(_) => {}
@@ -1724,9 +1719,7 @@ impl UnseenNoticeState {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, notifications::UnseenNotice> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn active(&self) -> bool {
@@ -4517,7 +4510,9 @@ async fn get_notification_permission(app: AppHandle) -> notifications::Notificat
 /// Tauri command — "Allow": ask the OS (macOS prompts while it hasn't been
 /// asked), wait for the answer, then report the permission again.
 #[tauri::command]
-async fn request_notification_permission(app: AppHandle) -> notifications::NotificationPermission {
+async fn request_notification_permission(
+    app: AppHandle,
+) -> notifications::NotificationPermission {
     use tauri_plugin_native_notify::{Availability, NativeNotifyExt};
     if app.native_notify().availability() == Availability::Available {
         let ask = app.state::<PermissionAsk>();
@@ -4556,12 +4551,7 @@ async fn check_notices_now(app: AppHandle) {
     else {
         return;
     };
-    check_plugin_notices(
-        &app,
-        &client,
-        &endpoint.http_url("/settings/api/notices/plugins"),
-    )
-    .await;
+    check_plugin_notices(&app, &client, &endpoint.http_url("/settings/api/notices/plugins")).await;
 }
 
 /// Tauri command — whether "Update to X.Y.Z" installs in place on this

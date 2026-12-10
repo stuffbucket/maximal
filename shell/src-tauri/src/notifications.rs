@@ -447,51 +447,27 @@ mod tests {
         let available = Availability::Available;
         let view = |p: Permission| permission_view(&available, Some(&p));
         assert_eq!(
-            view(permission(
-                Authorization::Authorized,
-                Setting::Enabled,
-                AlertStyle::Banner
-            )),
+            view(permission(Authorization::Authorized, Setting::Enabled, AlertStyle::Banner)),
             PermissionView::Allowed
         );
         assert_eq!(
-            view(permission(
-                Authorization::Denied,
-                Setting::Disabled,
-                AlertStyle::None
-            )),
+            view(permission(Authorization::Denied, Setting::Disabled, AlertStyle::None)),
             PermissionView::Denied
         );
         assert_eq!(
-            view(permission(
-                Authorization::NotDetermined,
-                Setting::NotSupported,
-                AlertStyle::None
-            )),
+            view(permission(Authorization::NotDetermined, Setting::NotSupported, AlertStyle::None)),
             PermissionView::NotAsked
         );
         assert_eq!(
-            view(permission(
-                Authorization::Authorized,
-                Setting::Disabled,
-                AlertStyle::Banner
-            )),
+            view(permission(Authorization::Authorized, Setting::Disabled, AlertStyle::Banner)),
             PermissionView::Quiet
         );
         assert_eq!(
-            view(permission(
-                Authorization::Authorized,
-                Setting::Enabled,
-                AlertStyle::None
-            )),
+            view(permission(Authorization::Authorized, Setting::Enabled, AlertStyle::None)),
             PermissionView::Quiet
         );
         assert_eq!(
-            view(permission(
-                Authorization::Provisional,
-                Setting::Enabled,
-                AlertStyle::Banner
-            )),
+            view(permission(Authorization::Provisional, Setting::Enabled, AlertStyle::Banner)),
             PermissionView::Quiet
         );
         assert_eq!(view(Permission::UNKNOWN), PermissionView::Unknown);
@@ -525,10 +501,7 @@ mod tests {
             shown()
         }));
         assert_eq!(off, Delivery::Off);
-        assert!(
-            !called.get(),
-            "nothing reaches the OS while the switch is off"
-        );
+        assert!(!called.get(), "nothing reaches the OS while the switch is off");
         let on = tauri::async_runtime::block_on(deliver(true, || async {
             called.set(true);
             shown()
@@ -755,10 +728,7 @@ mod tests {
         assert!(!unseen.active(now));
         assert!(!unseen.acknowledge(now), "nothing left to clear");
         unseen.raise(now);
-        assert!(
-            !unseen.acknowledge(now + UNSEEN_NOTICE_TTL),
-            "already expired"
-        );
+        assert!(!unseen.acknowledge(now + UNSEEN_NOTICE_TTL), "already expired");
     }
 
     #[test]
