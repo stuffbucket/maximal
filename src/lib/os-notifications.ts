@@ -47,7 +47,7 @@ export const APP_CONNECTED_WINDOW_MS = 15_000
 /** A test the shell hasn't reported on by now is given up. The absolute
  * deadline is sent with the notice so the shell never starts a bounded OS
  * delivery too late to report before settlement. */
-export const TEST_TIMEOUT_MS = 30_000
+export const TEST_TIMEOUT_MS = 35_000
 
 /** Finished tests are forgotten after this long. */
 const TEST_RETENTION_MS = 5 * 60_000
