@@ -49,6 +49,16 @@ function rule(id: string, extra: Partial<RuleLimitOptions> = {}) {
   })
 }
 
+/** Never called: the check is the compile error. */
+function notifyWithStrayParam() {
+  // @ts-expect-error plugins-unavailable has no params (`{}` would take any).
+  return notifyUser({
+    code: "plugins-unavailable",
+    message: "m",
+    params: { connectorId: "figjam" },
+  })
+}
+
 beforeEach(() => {
   now = 1_000_000
   __resetNotifyUserForTests(() => now)
@@ -279,6 +289,10 @@ describe("targets", () => {
     } finally {
       error.mockRestore()
     }
+  })
+
+  test("a code with no params takes none", () => {
+    expect(notifyWithStrayParam).toBeFunction()
   })
 
   test("a param that can't be a path segment is refused", () => {
