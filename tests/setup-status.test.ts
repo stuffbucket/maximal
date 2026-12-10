@@ -3,6 +3,11 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
+import {
+  accountKey,
+  registryPathFor,
+  writeRegistry,
+} from "~/lib/auth/github-token-store"
 import { evaluateSetup, type SetupPaths } from "~/lib/config/setup-status"
 
 interface Sandbox {
@@ -51,6 +56,28 @@ function writeValidToken(p: SetupPaths): void {
   writeFileSync(p.githubTokenPath, validTokenRecord)
 }
 
+async function writeAccountRegistry(
+  p: SetupPaths,
+  options: { active: boolean; needsReauth?: boolean },
+): Promise<void> {
+  const key = accountKey("octocat", "github.com")
+  await writeRegistry(registryPathFor(p.githubTokenPath), {
+    schemaVersion: 2,
+    activeKey: options.active ? key : null,
+    accounts: {
+      [key]: {
+        login: "octocat",
+        host: "github.com",
+        token: "ghu_FAKE_REGISTRY_TOKEN_FOR_UNIT_TESTS",
+        tokenType: "ghu_",
+        addedVia: "device-code",
+        obtainedAt: "2026-05-11T17:00:00.000Z",
+        needsReauth: options.needsReauth,
+      },
+    },
+  })
+}
+
 function writeValidConfig(p: SetupPaths): void {
   writeFileSync(p.configPath, JSON.stringify({}))
 }
@@ -88,6 +115,47 @@ describe("evaluateSetup", () => {
     expect(status.nextStep).toBe("githubAuth")
     expect(status.checks.githubAuth.ok).toBe(false)
     expect(status.checks.githubAuth.reason).toContain("missing")
+  })
+
+  test("a healthy active account is authenticated without the legacy token", async () => {
+    writeValidConfig(sandbox.paths)
+    writeNonEmptyDb(sandbox.paths)
+    await writeAccountRegistry(sandbox.paths, { active: true })
+
+    const status = await evaluateSetup(sandbox.paths)
+
+    expect(status.ready).toBe(true)
+    expect(status.checks.githubAuth.ok).toBe(true)
+  })
+
+  test("an active account needing reauthentication is not authenticated", async () => {
+    writeValidConfig(sandbox.paths)
+    writeNonEmptyDb(sandbox.paths)
+    writeValidToken(sandbox.paths)
+    await writeAccountRegistry(sandbox.paths, {
+      active: true,
+      needsReauth: true,
+    })
+
+    const status = await evaluateSetup(sandbox.paths)
+
+    expect(status.ready).toBe(false)
+    expect(status.nextStep).toBe("githubAuth")
+    expect(status.checks.githubAuth).toMatchObject({
+      ok: false,
+      reason: "active GitHub account needs reauthentication",
+    })
+  })
+
+  test("remembered accounts do not count as authenticated while signed out", async () => {
+    writeValidConfig(sandbox.paths)
+    writeNonEmptyDb(sandbox.paths)
+    await writeAccountRegistry(sandbox.paths, { active: false })
+
+    const status = await evaluateSetup(sandbox.paths)
+
+    expect(status.ready).toBe(false)
+    expect(status.nextStep).toBe("githubAuth")
   })
 
   test("missing appDir → nextStep appDir (failures masked by order)", async () => {

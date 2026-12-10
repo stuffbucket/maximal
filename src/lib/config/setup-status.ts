@@ -160,6 +160,16 @@ async function checkGithubAuth(file: string): Promise<SetupCheckResult> {
   // test passing a temp `file` stays isolated. `file` is still the reported
   // path for the diagnostics line.
   const active = getActiveRecord(await readRegistry(registryPathFor(file)))
+  // Auth-fatal accounts retain their credential so the Account screen can
+  // explain and reconnect them. Retention must not make the shell treat that
+  // provider as logged in or suppress its sign-in notice.
+  if (active?.needsReauth) {
+    return {
+      ok: false,
+      reason: "active GitHub account needs reauthentication",
+      path: file,
+    }
+  }
   const token =
     active?.token ?? (await readGitHubTokenRecord(file))?.accessToken
   if (!token) {
