@@ -769,6 +769,9 @@ export class GenerationSpoolStore {
 
   async #assertDirectory(path: string, base: string) {
     const pathInfo = await lstat(path)
+    // The lstat result is not trusted on its own: O_NOFOLLOW/O_DIRECTORY and
+    // the descriptor identity check below reject a replacement. See ADR-0001.
+    // codeql[js/file-system-race]
     const directory = await open(
       path,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
