@@ -193,7 +193,7 @@ describe("every notice code a plugin sends is registered", () => {
         ))
           sent.add(match[1])
         for (const match of text.matchAll(
-          /export const (?:CONNECTED_NOTICE|SIGN_IN_NOT_SAVED) = "([^"]+)"/g,
+          /export const (?:\w+_NOTICE|SIGN_IN_NOT_SAVED) = "([^"]+)"/g,
         )) {
           sent.add(match[1])
         }
@@ -209,6 +209,8 @@ describe("every notice code a plugin sends is registered", () => {
     expect([...sent].sort()).toEqual(
       [
         "connected",
+        "connector-error",
+        "connector-sign-in-needed",
         "figjam-pair-requested",
         "images-approval-requested",
         "sign-in-not-saved",

@@ -142,6 +142,16 @@ export interface PluginRunnerSupervisorOptions {
   readonly scheduler?: RunnerScheduler
   readonly nonce?: () => string
   readonly config?: Partial<PluginRunnerSupervisorConfig>
+  /**
+   * Told after each unintended exit (crash, lost heartbeat, startup timeout),
+   * once the supervisor has decided what comes next: `circuitOpen` when it
+   * stopped restarting for now (too many failures, or a process tree it
+   * could not prove dead).
+   */
+  readonly onCrash?: (
+    crash: RunnerCrashDiagnostic,
+    circuitOpen: boolean,
+  ) => void
 }
 
 interface Deferred<T> {
@@ -184,7 +194,6 @@ interface CurrentRunner {
   readonly rpc?: SupervisorRpcClient
   readonly machine: RunnerStateMachine
   readonly startup: Deferred<undefined>
-  readonly prepared: Deferred<PreparedRunnerSnapshot>
   unsubscribe: () => void
   unsubscribeClose: () => void
   cancelStartupTimer: () => void
@@ -592,14 +601,20 @@ export class PluginRunnerSupervisor {
         undefined,
         cause,
       )
-      this.#recordFailure(failure, { code: null, signal: null }, "startup", 0)
-      this.#scheduleRestart()
+      this.#afterCrash(
+        this.#recordFailure(
+          failure,
+          { code: null, signal: null },
+          "startup",
+          0,
+        ),
+        false,
+      )
       throw failure
     }
     const channel = this.#options.channelFactory.open(process)
     const rpc = this.#options.rpcFactory?.(process, nonce)
     const startup = deferred<undefined>()
-    const prepared = deferred<PreparedRunnerSnapshot>()
     const current: CurrentRunner = {
       token,
       nonce,
@@ -609,7 +624,6 @@ export class PluginRunnerSupervisor {
       ...(rpc === undefined ? {} : { rpc }),
       machine: new RunnerStateMachine(),
       startup,
-      prepared,
       unsubscribe: () => {},
       unsubscribeClose: () => {},
       cancelStartupTimer: () => {},
@@ -715,7 +729,6 @@ export class PluginRunnerSupervisor {
         )
         await this.#options.stateAuthority.validatePrepared(message.prepared)
         await this.#options.stateAuthority.installInitial(message.prepared)
-        current.prepared.resolve(message.prepared)
         this.#candidatePrepared.resolve(message.prepared)
         if (!this.#options.deferActivation || this.#activatedOnce) {
           this.#activatedOnce = true
@@ -789,10 +802,7 @@ export class PluginRunnerSupervisor {
     current.cancelStartupTimer()
     current.cancelHeartbeatTimer?.()
     current.startup.reject(failure)
-    if (this.#options.deferActivation) {
-      current.prepared.reject(failure)
-      this.#candidatePrepared.reject(failure)
-    }
+    if (this.#options.deferActivation) this.#candidatePrepared.reject(failure)
     try {
       current.process.kill("SIGKILL")
     } catch {
@@ -872,14 +882,24 @@ export class PluginRunnerSupervisor {
       return
     }
     current.startup.reject(failure)
-    this.#recordFailure(failure, exit, phase, indeterminate)
-    if (cleanupFailure !== undefined) {
+    this.#afterCrash(
+      this.#recordFailure(failure, exit, phase, indeterminate),
+      cleanupFailure !== undefined,
+    )
+  }
+
+  /** Restart, or open the circuit, then tell the observer which. */
+  #afterCrash(crash: RunnerCrashDiagnostic, cleanupFailed: boolean): void {
+    if (cleanupFailed) {
       // Never overlap a replacement with a process tree we could not prove dead.
       this.#availability = "circuit-open"
       this.#circuitOpenUntil = undefined
-      return
+    } else this.#scheduleRestart()
+    try {
+      this.#options.onCrash?.(crash, this.#availability === "circuit-open")
+    } catch {
+      // An observer must not stop supervision.
     }
-    this.#scheduleRestart()
   }
 
   // Keep the diagnostic's four independent fields explicit at call sites.
@@ -889,7 +909,7 @@ export class PluginRunnerSupervisor {
     exit: RunnerProcessExit,
     phase: RunnerCrashDiagnostic["phase"],
     indeterminateCalls: number,
-  ): void {
+  ): RunnerCrashDiagnostic {
     const at = this.#scheduler.now()
     this.#failures.push(at)
     this.#failures = this.#recentFailures()
@@ -901,6 +921,7 @@ export class PluginRunnerSupervisor {
       reason: failure.reason,
       indeterminateCalls,
     }
+    return this.#lastCrash
   }
 
   #scheduleRestart(): void {

@@ -9,14 +9,19 @@ import consola from "consola"
 
 import { getConfig } from "~/lib/config/config"
 import { settingsEventBus } from "~/lib/config/settings-events"
-import { notifyFromPlugin } from "~/lib/notify/notify-user"
+import {
+  notifyFromPlugin,
+  notifyUser,
+  resolveNotice,
+} from "~/lib/notify/notify-user"
+
+import type { RunnerCrashDiagnostic } from "./runner/supervisor"
 
 import { removeLegacyClaudeDesktopEntries } from "./clients/claude-desktop-cleanup"
 import { pluginClientDriver } from "./clients/drivers"
 import { syncPluginClient } from "./clients/sync"
 import { composePluginGateway, reloadComposedPluginInventory } from "./compose"
 import { getPluginGateway, setPluginGateway } from "./gateway"
-import { takePluginNotices } from "./notices"
 import { productionGenerationManagerOf } from "./runner/generation-manager"
 import {
   isPackagedPluginRuntime,
@@ -108,6 +113,57 @@ export async function importLegacyPluginConfigs(
   }
 }
 
+/** What every "no plugins" notice ends with: what is gone and what to do. */
+const PLUGINS_GONE =
+  "connectors, FigJam and Maximal's plugin tools are unavailable. Quit and reopen Maximal; if this keeps happening, check the log."
+
+/**
+ * A crash of the plugin runner: logged every time; the person is told once
+ * the supervisor stops restarting it for now (its circuit opened), not on
+ * each retry. A runner that keeps reopening its circuit notifies once per
+ * cooldown.
+ */
+export function reportRunnerCrash(
+  crash: RunnerCrashDiagnostic,
+  circuitOpen: boolean,
+): void {
+  const exit =
+    crash.signal ? `signal ${crash.signal}` : `exit code ${crash.code}`
+  consola.warn(
+    `The plugin runner stopped (${crash.reason}, ${exit}, while ${crash.phase})${
+      circuitOpen ?
+        "; it failed too often, so it isn't restarted for now"
+      : "; restarting it"
+    }`,
+  )
+  if (!circuitOpen) return
+  notifyUser({
+    code: "plugins-unavailable",
+    params: {},
+    message: `Maximal's plugin runner keeps stopping, so ${PLUGINS_GONE}`,
+  })
+}
+
+/**
+ * A plugin that failed to start (`lifecycle: failed`) is told once; it can
+ * be told again after it has run or been turned off.
+ */
+function noticeFailedPlugin(gateway: PluginGateway, pluginId: string): void {
+  const plugin = gateway.get(pluginId)
+  if (!plugin) return
+  const params = { connectorId: plugin.id, connector: plugin.displayName }
+  if (plugin.lifecycle === "failed") {
+    notifyUser({
+      code: "connector-error",
+      params,
+      message: `${plugin.displayName} couldn't start: ${plugin.error ?? "unknown error"}`,
+      cooldownMs: Number.POSITIVE_INFINITY,
+    })
+  } else if (plugin.lifecycle === "active" || plugin.lifecycle === "disabled") {
+    resolveNotice("connector-error", params)
+  }
+}
+
 export interface StartPluginsOptions {
   /** Use this gateway instead of composing the built-in plugins (the
    *  connectors bench passes one built from `composePluginGateway`). */
@@ -137,7 +193,7 @@ export async function startPlugins(
       try {
         const supervised = await (
           options.startRunner ?? startProductionPluginRunner
-        )()
+        )({ onRunnerCrash: reportRunnerCrash })
         if (supervised) gateway = supervised
         else if (packagedRuntime)
           throw new Error(
@@ -160,12 +216,16 @@ export async function startPlugins(
     }
   } catch (error) {
     consola.error("Plugins are unavailable", error)
+    notifyUser({
+      code: "plugins-unavailable",
+      params: {},
+      message: `Maximal's plugins couldn't start, so ${PLUGINS_GONE}`,
+      cooldownMs: Number.POSITIVE_INFINITY,
+    })
     return undefined
   }
   unsubscribeGateway?.()
   setPluginGateway(gateway)
-  // Notices belong to the gateway that raised them.
-  takePluginNotices()
   // Every event (lifecycle, status, tools, settings) changes what Settings
   // shows; bursts collapse into one `plugins.changed`.
   unsubscribeGateway = gateway.subscribe((event) => {
@@ -177,6 +237,7 @@ export async function startPlugins(
       )
       return
     }
+    if (event.type === "lifecycle") noticeFailedPlugin(gateway, event.pluginId)
     notifyPluginsChanged()
   })
   await reloadComposedPluginInventory(gateway, getConfig().pluginInventory)

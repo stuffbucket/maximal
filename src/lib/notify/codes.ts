@@ -59,6 +59,32 @@ export const NOTICE_CODES = {
     route: "connectors/:connectorId",
     level: "informational",
   },
+  // ── Connectors and the plugin runtime going quiet ──────────────────────
+  // A working connector lost its sign-in, or a browser sign-in timed out or
+  // was cancelled (packages/connector-kit/src/state.ts).
+  "connector-sign-in-needed": {
+    params: ["connectorId", "connector"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    level: "informational",
+  },
+  // A working connector broke (connector-kit), or a plugin failed to start
+  // (`lifecycle: failed`, src/lib/plugins/runtime.ts).
+  "connector-error": {
+    params: ["connectorId", "connector"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    level: "informational",
+  },
+  // No plugin runs: they couldn't start at boot, or the plugin runner kept
+  // crashing and its circuit opened (src/lib/plugins/runtime.ts).
+  "plugins-unavailable": {
+    params: [],
+    surface: "settings",
+    route: "connectors",
+    level: "informational",
+  },
+  // ───────────────────────────────────────────────────────────────────────
   // FigJam (packages/plugin-figjam): a panel asks to pair. `name` is the
   // panel's name.
   "figjam-pair-requested": {
@@ -136,9 +162,13 @@ type OptionalParam<C extends NoticeCode> =
   : never
 
 /** The params a notice of code `C` takes: its required ones must be given. */
-export type NoticeParams<C extends NoticeCode> = {
-  [K in RequiredParam<C> & string]: string
-} & { [K in OptionalParam<C> & string]?: string }
+export type NoticeParams<C extends NoticeCode> =
+  [ParamName<C>] extends [never] ?
+    // A code with no params takes none (`{}` would take anything).
+    Record<string, never>
+  : {
+      [K in RequiredParam<C> & string]: string
+    } & { [K in OptionalParam<C> & string]?: string }
 
 // A route placeholder or focus param that isn't a required param of its code
 // would leave a target unfillable: make that a compile error here.
