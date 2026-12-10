@@ -3,10 +3,17 @@ import { Button } from "../../components/Button";
 import { Callout } from "../../components/Callout";
 import { ProblemCallout } from "../../components/ProblemCallout";
 import { Switch } from "../../components/Switch";
+import { cx } from "../../components/cx";
 import { useLocale } from "../budget/hooks";
 
-import { type PermissionPrompt, notificationsView } from "./notifications-view";
-import { type TestState, useNotifications } from "./useNotifications";
+import {
+  type PermissionPrompt,
+  type TestButtonView,
+  type TestState,
+  notificationsView,
+  testButtonView,
+} from "./notifications-view";
+import { useNotifications } from "./useNotifications";
 
 interface PermissionLineProps {
   prompt: PermissionPrompt | null;
@@ -77,47 +84,77 @@ function PermissionLine({
   );
 }
 
-/** The test's outcome as a short status; empty before the first test. */
-function testStatus(test: TestState): string {
-  if (test.phase === "idle") return "";
-  if (test.phase === "sending") return t("appearance-notifications-test-sending");
-  const { status, reason } = test.result;
-  switch (status) {
-    case "shown":
-      return t("appearance-notifications-test-shown");
-    case "sent":
-      return t("appearance-notifications-test-sent");
-    case "quiet":
-      return t("appearance-notifications-test-quiet");
-    case "blocked":
-      return t("appearance-notifications-test-blocked");
-    case "off":
-      return t("appearance-notifications-test-off");
-    case "unavailable":
-      return t("appearance-notifications-test-unavailable");
-    case "no-app":
-      return t("appearance-notifications-test-no-app");
-    case "failed":
-    case "pending":
-      return t("appearance-notifications-test-failed", {
-        reason: reason ?? t("appearance-notifications-test-no-answer"),
-      });
-  }
+const TEST_LABELS: ReadonlyArray<TestButtonView["label"]> = [
+  "appearance-notifications-test",
+  "appearance-notifications-test-sent",
+  "appearance-notifications-test-not-shown",
+  "appearance-notifications-test-failed",
+];
+
+function detailText(detail: TestButtonView["detail"]): string {
+  if (!detail) return "";
+  return "reason" in detail ? detail.reason : t(detail.key);
+}
+
+/**
+ * "Send test notification", whose label briefly reports what happened
+ * ("Sent ✓", "Not shown", "Failed") and then reads as before. Every label
+ * shares one grid cell, so the button keeps the widest one's width and they
+ * crossfade (150ms; instant under reduced motion). Anything worth more than
+ * the label is in the tooltip, and a polite live region announces it.
+ */
+function TestButton({
+  test,
+  onSend,
+}: {
+  test: TestState;
+  onSend: () => void;
+}): JSX.Element {
+  const face = testButtonView(test, Date.now());
+  const detail = detailText(face.detail);
+  const announcement =
+    test.phase === "done" && face.label !== "appearance-notifications-test" ?
+      [t(face.label), detail].filter(Boolean).join(". ")
+    : "";
+  return (
+    <>
+      <Button
+        size="sm"
+        className={cx(face.confirmed && "btn--confirmed")}
+        disabled={face.busy}
+        aria-busy={face.busy}
+        aria-disabled={!face.pressable}
+        title={detail || undefined}
+        onClick={face.pressable ? onSend : undefined}
+        data-notifications-test
+      >
+        <span className="btn__labels">
+          {TEST_LABELS.map((label) => (
+            <span key={label} aria-hidden={label !== face.label}>
+              {t(label)}
+            </span>
+          ))}
+        </span>
+      </Button>
+      <span className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </span>
+    </>
+  );
 }
 
 /**
  * Settings → Appearance → Notifications, laid out like the Dock row above it
  * (`card__head`: title and one hint line beside the switch), then what the
- * OS needs from the person when it needs something, then the test: a status
- * line and its button. While macOS blocks Maximal the switch shows off and
- * the test can't be sent (`notificationsView`).
+ * OS needs from the person when it needs something, then the test button,
+ * only while a test can show something (`notificationsView`). While macOS
+ * blocks Maximal the switch shows off and the block is the row's focus.
  */
 export function Notifications(): JSX.Element {
   useLocale();
   const notifications = useNotifications();
   const { settings, test } = notifications;
   const view = notificationsView(notifications.inApp, settings, notifications.permission);
-  const status = testStatus(test);
   return (
     <div className="card" data-notifications-card>
       {notifications.problem && (
@@ -142,18 +179,11 @@ export function Notifications(): JSX.Element {
         onAllow={() => void notifications.allow()}
         onOpenSettings={() => void notifications.openSettings()}
       />
-      <div className="card__row notifications-row">
-        <p className="panel-status" role="status" data-notifications-test-result title={status}>
-          {status}
-        </p>
-        <Button
-          size="sm"
-          disabled={!view.canTest || test.phase === "sending"}
-          onClick={() => void notifications.sendTest()}
-        >
-          {t("appearance-notifications-test")}
-        </Button>
-      </div>
+      {view.showTest && (
+        <div className="card__row notifications-test">
+          <TestButton test={test} onSend={() => void notifications.sendTest()} />
+        </div>
+      )}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import {
   requestNotificationPermission,
 } from "../../../tauri/shell";
 import { type Problem, describeProblem, withRetry } from "../../problems";
+import { TEST_RESULT_MS, type TestState } from "./notifications-view";
 import type {
   NotificationSettings,
   NotificationTestResult,
@@ -17,11 +18,6 @@ import type {
 
 /** How long one wait for the test's result may take on the server. */
 const TEST_WAIT_MS = 10_000;
-
-export type TestState =
-  | { phase: "idle" }
-  | { phase: "sending" }
-  | { phase: "done"; result: NotificationTestResult };
 
 interface UseNotifications {
   settings: NotificationSettings | null;
@@ -40,6 +36,10 @@ interface UseNotifications {
 
 function failedTest(reason: string): NotificationTestResult {
   return { id: null, status: "failed", reason };
+}
+
+function done(result: NotificationTestResult): TestState {
+  return { phase: "done", result, until: Date.now() + TEST_RESULT_MS };
 }
 
 /**
@@ -97,7 +97,7 @@ export function useNotifications(): UseNotifications {
 
   // A test's result describes the permission it ran under: when that
   // changes (allowed or blocked in the OS's settings, or "Allow"), the
-  // old result goes, so "Shown" never sits beside "blocked".
+  // old result goes at once.
   const permissionState = permission?.state ?? null;
   const shownFor = useRef(permissionState);
   useEffect(() => {
@@ -105,6 +105,17 @@ export function useNotifications(): UseNotifications {
     shownFor.current = permissionState;
     setTest((current) => (current.phase === "done" ? { phase: "idle" } : current));
   }, [permissionState]);
+
+  // The button shows the result until `until`, then reads "Send test
+  // notification" again.
+  useEffect(() => {
+    if (test.phase !== "done") return;
+    const timer = window.setTimeout(
+      () => setTest({ phase: "idle" }),
+      Math.max(0, test.until - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [test]);
 
   const setEnabled = useCallback(async (enabled: boolean) => {
     setSaving(true);
@@ -134,7 +145,7 @@ export function useNotifications(): UseNotifications {
       path: "/settings/api/notifications/test",
     });
     if (!started.ok) {
-      setTest({ phase: "done", result: failedTest(started.error) });
+      setTest(done(failedTest(started.error)));
       return;
     }
     let result = started.data;
@@ -156,9 +167,9 @@ export function useNotifications(): UseNotifications {
       }
       result = next.data;
     }
-    setTest({ phase: "done", result });
-    // The test went by the saved switch; show that, not what this page last
-    // read, so the two can't disagree.
+    setTest(done(result));
+    // The test went by the saved switch and permission; show those, not
+    // what this page last read, so the two can't disagree.
     await load();
   }, [load]);
 

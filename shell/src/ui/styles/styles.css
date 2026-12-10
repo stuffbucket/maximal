@@ -4991,6 +4991,30 @@ html[data-os="macos"] .topbar {
   align-items: center;
 }
 
+/* The test button sits at the row's end, under the switch and the
+   permission actions. */
+.notifications-test {
+  justify-content: flex-end;
+}
+
+/* A button whose label briefly reports what happened (the notification
+   test): every label shares one grid cell, so the button keeps the widest
+   label's width and nothing around it moves. The labels crossfade at 150ms
+   ease-out per the motion contract; the global reduced-motion block makes
+   the swap instant. */
+.btn__labels {
+  display: inline-grid;
+}
+
+.btn__labels > * {
+  grid-area: 1 / 1;
+  transition: opacity 150ms ease-out;
+}
+
+.btn__labels > [aria-hidden="true"] {
+  opacity: 0;
+}
+
 .notifications-row > .panel-status {
   flex: 1 1 auto;
   min-width: 0;
