@@ -105,7 +105,13 @@ describe("GET /accounts", () => {
     seedTwoAccounts()
     const res = await makeApp().request("/accounts")
     expect(res.status).toBe(200)
-    const body = AccountsListResponse.parse(await res.json())
+    const raw = (await res.json()) as {
+      accounts?: Array<Record<string, unknown>>
+    }
+    for (const account of raw.accounts ?? []) {
+      expect(account).not.toHaveProperty("token")
+    }
+    const body = AccountsListResponse.parse(raw)
     expect(body.active_key).toBe("bob@github.com")
     expect(body.accounts).toHaveLength(2)
     const bob = body.accounts.find((a) => a.login === "bob")
@@ -116,10 +122,6 @@ describe("GET /accounts", () => {
       active: true,
     })
     expect(body.accounts.find((a) => a.login === "alice")?.active).toBe(false)
-    // No token leaks into the response.
-    for (const account of body.accounts) {
-      expect("token" in account).toBe(false)
-    }
   })
 
   test("empty registry → empty list, null active", async () => {
