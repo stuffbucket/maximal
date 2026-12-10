@@ -19,10 +19,20 @@ import type { AuthStatus, MaximalToolsView, PluginDetailView } from "../src/lib/
 import { type BudgetMock, createBudgetMock } from "./ui-harness-budget"
 import { type ModelfilesMock, createModelfilesMock } from "./ui-harness-modelfiles"
 import {
+  AccountKeyRequest,
+  AccountRemoveResponse,
+  AccountSwitchResponse,
+  ApiKeyCreateRequest,
+  ApiKeyEnforcementRequest,
+  ApiKeyEntry,
+  ApiKeyUpdateRequest,
   AppToggleRequest,
   ClaudeAutoModelsUpdateRequest,
-  PluginToolPermissionsRequest,
+  GhUseRequest,
+  GhUseResponse,
   MaximalToolsUpdateRequest,
+  OkResponse,
+  PluginToolPermissionsRequest,
   PluginUpdateRequest,
 } from "../src/lib/config/settings-types"
 import {
@@ -316,7 +326,7 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
     }
     if (path === "/settings/api/auth/github/sign-out" && method === "POST") {
       setAuth({ state: "unauthenticated" })
-      return json({ ok: true })
+      return json(OkResponse.parse({ ok: true }))
     }
     if (path === "/settings/api/auth/github/cancel" && method === "POST") {
       setAuth(fixture.auth)
@@ -536,20 +546,27 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
     // --- api-keys CRUD (mutate in-memory so the table reacts) ---
     const ks = state.apiKeys
     if (path === "/settings/api/api-keys" && method === "POST") {
-      const b = await body()
-      const entry = {
+      const parsed = ApiKeyCreateRequest.safeParse(await body())
+      if (!parsed.success)
+        return json({ error: { message: "Invalid create payload" } }, 400)
+      const entry = ApiKeyEntry.parse({
         id: `key_${Math.floor(performance.now())}`,
-        label: b.label ?? "New key",
-        key: b.key ?? `mxl_${Math.random().toString(36).slice(2, 14)}`,
-        enabled: b.enabled ?? true,
+        label: parsed.data.label,
+        key:
+          parsed.data.key
+          ?? `mxl_${Math.random().toString(36).slice(2, 14)}`,
+        enabled: parsed.data.enabled ?? true,
         created_at: new Date().toISOString(),
-      }
+      })
       ks.entries.push(entry)
       ks.enforcing = true
-      return json(entry)
+      return json(entry, 201)
     }
     if (path === "/settings/api/api-keys/enforce" && method === "PATCH") {
-      ks.enforcing = !!(await body()).enforcing
+      const parsed = ApiKeyEnforcementRequest.safeParse(await body())
+      if (!parsed.success)
+        return json({ error: { message: "Invalid enforcement payload" } }, 400)
+      ks.enforcing = parsed.data.enforce
       return json(ks)
     }
     const keyPath = /^\/settings\/api\/api-keys\/([^/]+)$/.exec(path)
@@ -561,23 +578,48 @@ export function createMockBackend(scenario: ScenarioId): MockBackend {
     if (keyPath && method === "PATCH") {
       const e = ks.entries.find((x) => x.id === keyPath[1])
       if (!e) return json({ error: { message: "not found" } }, 404)
-      Object.assign(e, await body())
-      return json(e)
+      const parsed = ApiKeyUpdateRequest.safeParse(await body())
+      if (!parsed.success)
+        return json({ error: { message: "Invalid update payload" } }, 400)
+      Object.assign(e, parsed.data)
+      return json(ApiKeyEntry.parse(e))
     }
 
-    // --- account switch / remove / gh-use: echo ok (no real reboot) ---
-    if (
-      path === "/settings/api/accounts/switch" ||
-      path === "/settings/api/gh/use"
-    ) {
-      return json({ ok: true })
+    // --- account switch / remove / gh-use (no real reboot) ---
+    if (path === "/settings/api/accounts/switch" && method === "POST") {
+      const parsed = AccountKeyRequest.safeParse(await body())
+      if (!parsed.success)
+        return json({ error: { message: "Expected { key } string." } }, 400)
+      return json(
+        AccountSwitchResponse.parse({ ok: true, key: parsed.data.key }),
+      )
+    }
+    if (path === "/settings/api/gh/use" && method === "POST") {
+      const parsed = GhUseRequest.safeParse(await body())
+      if (!parsed.success)
+        return json(
+          { error: { message: "Expected { login, host } strings." } },
+          400,
+        )
+      return json(GhUseResponse.parse({ ok: true, ...parsed.data }))
     }
     if (path === "/settings/api/accounts/remove" && method === "POST") {
-      const b = await body()
+      const parsed = AccountKeyRequest.safeParse(await body())
+      if (!parsed.success)
+        return json({ error: { message: "Expected { key } string." } }, 400)
+      const { key } = parsed.data
+      const wasActive = state.accounts.active_key === key
       state.accounts.accounts = state.accounts.accounts.filter(
-        (a) => a.key !== b.key,
+        (account) => account.key !== key,
       )
-      return json({ ok: true })
+      if (wasActive) state.accounts.active_key = null
+      return json(
+        AccountRemoveResponse.parse({
+          ok: true,
+          key,
+          was_active: wasActive,
+        }),
+      )
     }
 
     return json(

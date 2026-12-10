@@ -33,11 +33,20 @@ import { subscribeBrowserEvents } from "./browser-events";
  */
 
 import type {
+  AccountKeyRequest,
+  AccountRemoveResponse,
   AccountsListResponse,
-  AppEntry,
-  AppsListResponse,
+  AccountSwitchResponse,
+  ActiveApiClient,
+  ActiveApiClientsResponse,
+  ApiKeyCreateRequest,
+  ApiKeyEnforcementRequest,
   ApiKeyEntry,
   ApiKeysListResponse,
+  ApiKeyUpdateRequest,
+  AppEntry,
+  AppsListResponse,
+  AppToggleRequest,
   AuthStatus,
   BudgetActivityResponse,
   BudgetSessionsResponse,
@@ -50,8 +59,15 @@ import type {
   BudgetSettingsPatchRequest,
   BudgetStatusResponse,
   ClaudeAutoModelsUpdateRequest,
+  ClaudeCodeInstallRequest,
   ClaudeCodeInstallStatus,
+  ClaudeCodeToggleRequest,
+  ClaudeDesktopToggleRequest,
+  CodexToggleRequest,
   DiagnosticsResponse,
+  GhCliStatus,
+  GhUseRequest,
+  GhUseResponse,
   MaximalToolsUpdateRequest,
   MaximalToolsView,
   ModelfileEntry,
@@ -61,7 +77,7 @@ import type {
   NotificationSettings,
   NotificationSettingsUpdate,
   NotificationTestResult,
-  PluginActionResponse,
+  OkResponse,
   PluginDetailView,
   PluginsListResponse,
   PluginStatus,
@@ -105,59 +121,8 @@ export type PluginAttentionRequest = NonNullable<NonNullable<PluginStatus["atten
 
 const TIMEOUT_MS = 5000;
 
-interface AuthSignOutResponse {
-  ok: true;
-}
-
-/** Local GitHub CLI status — mirrors GhCliStatus in src/lib/system/gh-cli.ts
- *  (mirror by name, not import; see the note below). */
-export interface GhCliStatus {
-  installed: boolean;
-  version: string | null;
-  accounts: Array<{
-    login: string;
-    host: string;
-    active: boolean;
-    scopes: Array<string>;
-  }>;
-}
-
-interface GhUseResponse {
-  ok: true;
-  login: string;
-  host: string;
-}
-
-interface AccountSwitchResponse {
-  ok: true;
-  key: string;
-}
-
-interface AccountRemoveResponse {
-  ok: true;
-  key: string;
-  was_active: boolean;
-}
-
-/**
- * Active API clients (last-seen within a recency window). Contract is
- * jointly owned with `/settings/api/clients` on the proxy side; if the
- * server-side route ships under a different shape, update both ends.
- */
-export interface ActiveApiClient {
-  key: string;
-  label: string;
-  userAgent: string;
-  ageSeconds: number;
-}
-
-interface ActiveApiClientsResponse {
-  clients: Array<ActiveApiClient>;
-  total: number;
-}
-
-/** App integration wire types are owned by the shared runtime schema. */
-export type { AppEntry };
+/** Settings wire types are owned by the shared runtime schema. */
+export type { ActiveApiClient, AppEntry, GhCliStatus };
 export type AppId = AppEntry["id"];
 
 /** Endpoint catalog — adding a new call means adding a member here
@@ -211,7 +176,7 @@ type Endpoint =
       kind: "gh-use";
       method: "POST";
       path: "/settings/api/gh/use";
-      body: { login: string; host: string };
+      body: GhUseRequest;
     }
   | {
       kind: "accounts-list";
@@ -222,13 +187,13 @@ type Endpoint =
       kind: "accounts-switch";
       method: "POST";
       path: "/settings/api/accounts/switch";
-      body: { key: string };
+      body: AccountKeyRequest;
     }
   | {
       kind: "accounts-remove";
       method: "POST";
       path: "/settings/api/accounts/remove";
-      body: { key: string };
+      body: AccountKeyRequest;
     }
   | {
       kind: "api-keys-list";
@@ -239,13 +204,13 @@ type Endpoint =
       kind: "api-keys-create";
       method: "POST";
       path: "/settings/api/api-keys";
-      body: { label: string; key?: string; enabled?: boolean };
+      body: ApiKeyCreateRequest;
     }
   | {
       kind: "api-keys-update";
       method: "PATCH";
       path: `/settings/api/api-keys/${string}`;
-      body: { label?: string; key?: string; enabled?: boolean };
+      body: ApiKeyUpdateRequest;
     }
   | {
       kind: "api-keys-delete";
@@ -256,7 +221,7 @@ type Endpoint =
       kind: "api-keys-enforce";
       method: "PATCH";
       path: "/settings/api/api-keys/enforce";
-      body: { enforce: boolean };
+      body: ApiKeyEnforcementRequest;
     }
   | {
       kind: "active-clients";
@@ -299,29 +264,19 @@ type Endpoint =
       kind: "app-toggle";
       method: "POST";
       path: `/settings/api/apps/${AppId}/toggle`;
-      body: {
-        enabled: boolean;
-        overrideOtherMaximal?: boolean;
-        overrideForeignGateway?: boolean;
-        adoptExisting?: boolean;
-        configDirectory?: string;
-      };
+      body: AppToggleRequest;
     }
   | {
       kind: "claude-code-toggle";
       method: "POST";
       path: "/settings/api/apps/claude-code/toggle";
-      body: { enabled: boolean; overrideOtherMaximal?: boolean };
+      body: ClaudeCodeToggleRequest;
     }
   | {
       kind: "claude-desktop-toggle";
       method: "POST";
       path: "/settings/api/apps/claude-desktop/toggle";
-      body: {
-        enabled: boolean;
-        overrideOtherMaximal?: boolean;
-        overrideForeignGateway?: boolean;
-      };
+      body: ClaudeDesktopToggleRequest;
     }
   | {
       kind: "claude-code-install-status";
@@ -332,13 +287,13 @@ type Endpoint =
       kind: "claude-code-install-start";
       method: "POST";
       path: "/settings/api/apps/claude-code/install";
-      body: { method: "winget" };
+      body: ClaudeCodeInstallRequest;
     }
   | {
       kind: "codex-toggle";
       method: "POST";
       path: "/settings/api/apps/codex/toggle";
-      body: { enabled: boolean; overrideOtherMaximal?: boolean };
+      body: CodexToggleRequest;
     }
   | {
       kind: "plugins-list";
@@ -457,7 +412,7 @@ interface ResponseFor {
   "update-check": UpdateStatusResponse;
   "auth-status": AuthStatus;
   "auth-start": AuthStatus;
-  "auth-sign-out": AuthSignOutResponse;
+  "auth-sign-out": OkResponse;
   "auth-cancel": AuthStatus;
   "gh-status": GhCliStatus;
   "gh-use": GhUseResponse;
@@ -467,7 +422,7 @@ interface ResponseFor {
   "api-keys-list": ApiKeysListResponse;
   "api-keys-create": ApiKeyEntry;
   "api-keys-update": ApiKeyEntry;
-  "api-keys-delete": { ok: true };
+  "api-keys-delete": OkResponse;
   "api-keys-enforce": ApiKeysListResponse;
   "active-clients": ActiveApiClientsResponse;
   "apps-list": AppsListResponse;
@@ -481,7 +436,7 @@ interface ResponseFor {
   "plugins-detail": PluginDetailView;
   "plugins-update": PluginDetailView;
   "plugins-tool-permissions": PluginDetailView;
-  "plugins-action": PluginActionResponse;
+  "plugins-action": OkResponse;
   "claude-code-install-status": ClaudeCodeInstallStatus;
   "claude-code-install-start": ClaudeCodeInstallStatus;
   "models-list": ModelsListResponse;
@@ -909,7 +864,7 @@ export function setToolPermissions(
 export function runPluginAction(
   id: string,
   actionId: string,
-): Promise<ApiResult<PluginActionResponse>> {
+): Promise<ApiResult<OkResponse>> {
   return apiCall({
     kind: "plugins-action",
     method: "POST",

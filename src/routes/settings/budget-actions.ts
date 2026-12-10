@@ -35,10 +35,7 @@ import {
 import { BudgetLimitId, NanoAiuAmount } from "~/lib/budget/schema"
 import { displayToNanoAiu, resolveBudgetDisplay } from "~/lib/budget/units"
 import { getConfig } from "~/lib/config/config"
-import {
-  BudgetApproveRequest,
-  PluginActionResponse,
-} from "~/lib/config/settings-types"
+import { BudgetApproveRequest, OkResponse } from "~/lib/config/settings-types"
 import { forwardError } from "~/lib/errors/error"
 
 import {
@@ -192,7 +189,7 @@ budgetActionRoutes.post("/attention/:actionId", (c) => {
     c.status(202)
     return respondValidated(
       c,
-      { schema: PluginActionResponse, label: "budget attention action" },
+      { schema: OkResponse, label: "budget attention action" },
       { ok: true },
     )
   } catch (error) {

@@ -43,7 +43,7 @@ import { Hono } from "hono"
 import { coreAttention, runCoreAttentionAction } from "~/lib/attention"
 import { extractRequestApiKey } from "~/lib/auth/request-auth"
 import {
-  PluginActionResponse,
+  OkResponse,
   PluginDetailView,
   PluginsAttentionResponse,
   PluginsListResponse,
@@ -347,7 +347,7 @@ pluginsRoutes.post("/:id/actions/:actionId", async (c) => {
     c.status(202)
     return respondValidated(
       c,
-      { schema: PluginActionResponse, label: "plugin action" },
+      { schema: OkResponse, label: "plugin action" },
       { ok: true },
     )
   }
@@ -377,7 +377,7 @@ pluginsRoutes.post("/:id/actions/:actionId", async (c) => {
   c.status(202)
   return respondValidated(
     c,
-    { schema: PluginActionResponse, label: "plugin action" },
+    { schema: OkResponse, label: "plugin action" },
     { ok: true },
   )
 })

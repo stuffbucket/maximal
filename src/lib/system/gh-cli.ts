@@ -11,24 +11,9 @@
  *
  * The runner is injectable so tests exercise the parser without a real `gh`.
  */
+import type { GhAccount, GhCliStatus } from "~/lib/config/settings-types"
+
 import { type RunResult, runFile } from "~/lib/system/run-file"
-
-export interface GhAccount {
-  login: string
-  host: string
-  /** Whether this is gh's currently-active account for the host. */
-  active: boolean
-  scopes: Array<string>
-}
-
-export interface GhCliStatus {
-  installed: boolean
-  /** e.g. "2.92.0"; null when not installed or unparseable. */
-  version: string | null
-  /** Signed-in accounts gh knows about. Empty when not installed, not
-   *  signed in, or gh is too old to enumerate them (no `--json`). */
-  accounts: Array<GhAccount>
-}
 
 type GhRunResult = RunResult
 

@@ -14,8 +14,10 @@
 import { Hono } from "hono"
 import { z } from "zod"
 
+import { ActiveApiClientsResponse } from "~/lib/config/settings-types"
 import { forwardError } from "~/lib/errors/error"
 import { listActiveClients } from "~/lib/http/active-clients"
+import { respondValidated } from "~/routes/settings/respond-validated"
 
 const QuerySchema = z.object({
   maxAgeSeconds: z.coerce.number().int().min(5).max(600).default(60),
@@ -40,7 +42,11 @@ clientsRoutes.get("/", (c) => {
       )
     }
     const clients = listActiveClients(parsed.data.maxAgeSeconds)
-    return c.json({ clients, total: clients.length })
+    return respondValidated(
+      c,
+      { schema: ActiveApiClientsResponse, label: "Active clients" },
+      { clients, total: clients.length },
+    )
   } catch (error) {
     return forwardError(c, error)
   }

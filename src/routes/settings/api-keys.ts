@@ -33,12 +33,14 @@ import { getConfig, writeConfig } from "~/lib/config/config"
 import { API_KEY_VALUE_PATTERN } from "~/lib/config/config-schema"
 import {
   ApiKeyCreateRequest,
+  ApiKeyEnforcementRequest,
+  ApiKeyEntry,
   ApiKeysListResponse,
   ApiKeyUpdateRequest,
-  type ApiKeyEntry,
 } from "~/lib/config/settings-types"
 import { syncPluginClients } from "~/lib/plugins/runtime"
 import { pruneConnectionAccess } from "~/lib/plugins/settings"
+import { respondValidated } from "~/routes/settings/respond-validated"
 
 export const apiKeysRoutes = new Hono()
 
@@ -50,7 +52,11 @@ function buildListResponse(): ApiKeysListResponse {
 }
 
 apiKeysRoutes.get("/", (c) => {
-  return c.json(buildListResponse())
+  return respondValidated(
+    c,
+    { schema: ApiKeysListResponse, label: "API keys list" },
+    buildListResponse(),
+  )
 })
 
 apiKeysRoutes.post("/", async (c) => {
@@ -109,14 +115,18 @@ apiKeysRoutes.post("/", async (c) => {
   // Connector entries in Claude Code carry the Claude Code key too.
   syncPluginClients()
 
-  return c.json(entry, 201)
+  c.status(201)
+  return respondValidated(
+    c,
+    { schema: ApiKeyEntry, label: "API key creation" },
+    entry,
+  )
 })
 
 apiKeysRoutes.patch("/enforce", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as {
-    enforce?: unknown
-  } | null
-  if (!body || typeof body.enforce !== "boolean") {
+  const body: unknown = await c.req.json().catch(() => null)
+  const parsed = ApiKeyEnforcementRequest.safeParse(body)
+  if (!parsed.success) {
     return c.json(
       {
         error: {
@@ -130,12 +140,16 @@ apiKeysRoutes.patch("/enforce", async (c) => {
   const config = getConfig()
   writeConfig({
     ...config,
-    auth: { ...config.auth, enforce: body.enforce },
+    auth: { ...config.auth, enforce: parsed.data.enforce },
   })
   // Maximal's own MCP entry is registered without a key only while keys
   // aren't enforced, so client entries follow the switch.
   syncPluginClients()
-  return c.json(buildListResponse())
+  return respondValidated(
+    c,
+    { schema: ApiKeysListResponse, label: "API key enforcement" },
+    buildListResponse(),
+  )
 })
 
 apiKeysRoutes.patch("/:id", async (c) => {
@@ -208,7 +222,11 @@ apiKeysRoutes.patch("/:id", async (c) => {
   // Connector entries in Claude Code carry the Claude Code key too.
   syncPluginClients()
 
-  return c.json(updated)
+  return respondValidated(
+    c,
+    { schema: ApiKeyEntry, label: "API key update" },
+    updated,
+  )
 })
 
 apiKeysRoutes.delete("/:id", (c) => {

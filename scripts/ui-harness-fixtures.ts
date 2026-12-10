@@ -13,10 +13,12 @@
  */
 import type {
   AccountsListResponse,
+  ActiveApiClientsResponse,
   ApiKeysListResponse,
   AppsListResponse,
   AuthStatus,
   DiagnosticsResponse,
+  GhCliStatus,
   ModelsListResponse,
   UpdateStatusResponse,
 } from "../src/lib/config/settings-types"
@@ -47,21 +49,6 @@ import {
   modelfilesMixedSeed,
   modelfilesTwinsSeed,
 } from "./ui-harness-modelfiles"
-
-// gh-status isn't a settings-types export (it's typed in shell/src/proxy/client.ts),
-// so it's a plain shape here. installed:false hides the gh-reuse list.
-interface GhStatusFixture {
-  installed: boolean
-  accounts: Array<{ login: string; host: string; active: boolean }>
-}
-
-// Active clients and the dashboard's /usage + /token-usage payloads have no
-// Zod schema either (typed in shell/src/proxy/client.ts and
-// shell/src/dashboard/main.ts), so they're plain shapes mirrored by name.
-interface ActiveClientsFixture {
-  clients: Array<{ key: string; label: string; userAgent: string; ageSeconds: number }>
-  total: number
-}
 
 interface QuotaFixture {
   entitlement: number
@@ -123,11 +110,11 @@ export interface Scenario {
   models: ModelsListResponse
   diagnostics: DiagnosticsResponse
   updateStatus: UpdateStatusResponse
-  ghStatus: GhStatusFixture
+  ghStatus: GhCliStatus
   /** Optional on each scenario; `resolveScenario` fills the shared default.
    *  Each connector's full detail; the mock derives the list from it. */
   connectors?: Array<PluginDetailView>
-  clients?: ActiveClientsFixture
+  clients?: ActiveApiClientsResponse
   dashboard?: DashboardFixture
   /** The Rules window's rules (budget limits), enforcement switch, unit and provider windows
    *  (the mock service in ui-harness-budget.ts builds spend and activity). */
@@ -443,11 +430,22 @@ const twoAccounts: AccountsListResponse = {
   ],
 }
 
-const ghAvailable: GhStatusFixture = {
+const ghAvailable: GhCliStatus = {
   installed: true,
+  version: "2.92.0",
   accounts: [
-    { login: "octocat", host: "github.com", active: true },
-    { login: "monalisa", host: "github.com", active: false },
+    {
+      login: "octocat",
+      host: "github.com",
+      active: true,
+      scopes: ["repo", "read:org"],
+    },
+    {
+      login: "monalisa",
+      host: "github.com",
+      active: false,
+      scopes: ["repo"],
+    },
   ],
 }
 
@@ -1160,7 +1158,7 @@ export function pluginAttentionItems(plugins: ReadonlyArray<PluginDetailView>): 
 
 const workiqOff: Array<PluginDetailView> = [workiqDetail()]
 
-const recentClients: ActiveClientsFixture = {
+const recentClients: ActiveApiClientsResponse = {
   clients: [
     { key: "key_1", label: "Laptop", userAgent: "claude-cli/2.1.195 (external, cli)", ageSeconds: 12 },
     { key: "unlabeled", label: "", userAgent: "OpenAI/Python 1.99.0", ageSeconds: 340 },
@@ -1938,7 +1936,7 @@ export const SCENARIOS = {
     models: emptyModels,
     diagnostics: baseDiagnostics,
     updateStatus: upToDate,
-    ghStatus: { installed: false, accounts: [] },
+    ghStatus: { installed: false, version: null, accounts: [] },
   },
 
   "fresh-install": {

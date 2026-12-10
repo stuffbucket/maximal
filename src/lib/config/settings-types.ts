@@ -251,6 +251,10 @@ export const ApiErrorBody = z.object({
 })
 export type ApiErrorBody = z.infer<typeof ApiErrorBody>
 
+/** Generic acknowledgement for mutations that return only success. */
+export const OkResponse = z.object({ ok: z.literal(true) }).strict()
+export type OkResponse = z.infer<typeof OkResponse>
+
 /** Last non-fatal upstream rejection from a Copilot completion
  *  endpoint (quota exhausted, model not on plan, transient upstream
  *  error). Distinct from `error`/`remediation_url` on AuthStatus
@@ -334,6 +338,35 @@ export const AuthStatus = z.discriminatedUnion("state", [
 ])
 export type AuthStatus = z.infer<typeof AuthStatus>
 
+/** One account reported by the local GitHub CLI. No credential is exposed. */
+export const GhAccount = z.object({
+  login: z.string(),
+  host: z.string(),
+  active: z.boolean(),
+  scopes: z.array(z.string()),
+})
+export type GhAccount = z.infer<typeof GhAccount>
+
+export const GhCliStatus = z.object({
+  installed: z.boolean(),
+  /** e.g. "2.92.0"; null when not installed or unparseable. */
+  version: z.string().nullable(),
+  accounts: z.array(GhAccount),
+})
+export type GhCliStatus = z.infer<typeof GhCliStatus>
+
+export const GhUseRequest = z.object({
+  login: z.string().min(1),
+  host: z.string().min(1),
+})
+export type GhUseRequest = z.infer<typeof GhUseRequest>
+
+export const GhUseResponse = OkResponse.extend({
+  login: z.string(),
+  host: z.string(),
+})
+export type GhUseResponse = z.infer<typeof GhUseResponse>
+
 // ---------------------------------------------------------------------------
 // Multi-account roster — Settings → Account quick-switch (slice 3).
 //
@@ -360,6 +393,18 @@ export const AccountsListResponse = z.object({
   active_key: z.string().nullable(),
 })
 export type AccountsListResponse = z.infer<typeof AccountsListResponse>
+
+export const AccountKeyRequest = z.object({ key: z.string().min(1) })
+export type AccountKeyRequest = z.infer<typeof AccountKeyRequest>
+
+export const AccountSwitchResponse = OkResponse.extend({ key: z.string() })
+export type AccountSwitchResponse = z.infer<typeof AccountSwitchResponse>
+
+export const AccountRemoveResponse = OkResponse.extend({
+  key: z.string(),
+  was_active: z.boolean(),
+})
+export type AccountRemoveResponse = z.infer<typeof AccountRemoveResponse>
 
 /**
  * An API-key entry as managed by Settings → API clients. The key value
@@ -402,6 +447,24 @@ export const ApiKeyUpdateRequest = z.object({
   enabled: z.boolean().optional(),
 })
 export type ApiKeyUpdateRequest = z.infer<typeof ApiKeyUpdateRequest>
+
+export const ApiKeyEnforcementRequest = z.object({ enforce: z.boolean() })
+export type ApiKeyEnforcementRequest = z.infer<typeof ApiKeyEnforcementRequest>
+
+/** A recently authenticated client of the proxy. */
+export const ActiveApiClient = z.object({
+  key: z.string(),
+  label: z.string(),
+  userAgent: z.string(),
+  ageSeconds: z.number().int().nonnegative(),
+})
+export type ActiveApiClient = z.infer<typeof ActiveApiClient>
+
+export const ActiveApiClientsResponse = z.object({
+  clients: z.array(ActiveApiClient),
+  total: z.number().int().nonnegative(),
+})
+export type ActiveApiClientsResponse = z.infer<typeof ActiveApiClientsResponse>
 
 // ---------------------------------------------------------------------------
 // Apps integration — Settings → Apps.
@@ -524,6 +587,8 @@ export const AppToggleRequest = z
     configDirectory: z.string().trim().min(1).max(4096).optional(),
   })
   .strict()
+export type AppToggleRequest = z.infer<typeof AppToggleRequest>
+
 export const CodexToggleRequest = AppToggleRequest.pick({
   enabled: true,
   overrideOtherMaximal: true,
@@ -557,7 +622,7 @@ export type ClaudeDesktopToggleRequest = z.infer<
 //   GET   /settings/api/plugins/:id                    → PluginDetailView
 //   PATCH /settings/api/plugins/:id                    PluginUpdateRequest → PluginDetailView
 //   PUT   /settings/api/plugins/:id/tool-permissions   PluginToolPermissionsRequest → PluginDetailView
-//   POST  /settings/api/plugins/:id/actions/:actionId  → 202 PluginActionResponse
+//   POST  /settings/api/plugins/:id/actions/:actionId  → 202 OkResponse
 //   SSE   `plugins.changed` on /settings/api/events (lifecycle, status, tools
 //         or settings moved; the UI refetches the list and any open detail)
 //
@@ -937,9 +1002,6 @@ export const PluginValidationErrorResponse = z.object({
 export type PluginValidationErrorResponse = z.infer<
   typeof PluginValidationErrorResponse
 >
-
-export const PluginActionResponse = z.object({ ok: z.literal(true) })
-export type PluginActionResponse = z.infer<typeof PluginActionResponse>
 
 // ── Presence (/settings/api/presence) ───────────────────────────────────
 // Whether the person is at the machine, reported by the menu-bar shell and
