@@ -1,56 +1,73 @@
 import { t } from "../../../i18n";
 import { Button } from "../../components/Button";
+import { Callout } from "../../components/Callout";
 import { ProblemCallout } from "../../components/ProblemCallout";
 import { Switch } from "../../components/Switch";
 import { useLocale } from "../budget/hooks";
 
+import { type PermissionPrompt, notificationsView } from "./notifications-view";
 import { type TestState, useNotifications } from "./useNotifications";
-import type { NotificationPermission } from "../../../tauri/shell";
 
 interface PermissionLineProps {
-  inApp: boolean;
-  permission: NotificationPermission | null;
+  prompt: PermissionPrompt | null;
+  canOpenSettings: boolean;
   onAllow: () => void;
   onOpenSettings: () => void;
 }
 
-/** One line and at most one action, only when the OS side needs the
- *  person: macOS blocks Maximal, delivers without banners, or hasn't been
- *  asked yet; this build can't post; or there is no app (a plain browser).
- *  Nothing when all is well or the OS can't say (Windows, Linux). */
+/**
+ * What the OS side needs from the person, only when it needs something.
+ * macOS blocking Maximal is the row's focus: an error callout whose one
+ * remedy is Open System Settings. The rest are one quiet line with at most
+ * one action: not allowed yet (Allow), delivered without banners, a build
+ * that can't post, or a plain browser. Nothing when all is well or the OS
+ * can't say (Windows, Linux).
+ */
 function PermissionLine({
-  inApp,
-  permission,
+  prompt,
+  canOpenSettings,
   onAllow,
   onOpenSettings,
 }: PermissionLineProps): JSX.Element | null {
   const openSettings =
-    permission?.canOpenSettings ?
+    canOpenSettings ?
       <Button size="sm" onClick={onOpenSettings}>
         {t("appearance-notifications-open-settings")}
       </Button>
     : null;
+  if (prompt === "blocked") {
+    return (
+      <Callout
+        tone="error"
+        title={t("appearance-notifications-permission-denied")}
+        action={openSettings}
+        className="notifications-blocked"
+      />
+    );
+  }
   let text: string;
   let action: JSX.Element | null = null;
-  if (!inApp) {
-    text = t("appearance-notifications-permission-browser");
-  } else if (permission?.state === "denied") {
-    text = t("appearance-notifications-permission-denied");
-    action = openSettings;
-  } else if (permission?.state === "quiet") {
-    text = t("appearance-notifications-permission-quiet");
-    action = openSettings;
-  } else if (permission?.state === "not-asked") {
-    text = t("appearance-notifications-permission-not-asked");
-    action = (
-      <Button size="sm" onClick={onAllow}>
-        {t("appearance-notifications-allow")}
-      </Button>
-    );
-  } else if (permission?.state === "unavailable") {
-    text = t("appearance-notifications-permission-unavailable");
-  } else {
-    return null;
+  switch (prompt) {
+    case "browser":
+      text = t("appearance-notifications-permission-browser");
+      break;
+    case "quiet":
+      text = t("appearance-notifications-permission-quiet");
+      action = openSettings;
+      break;
+    case "not-asked":
+      text = t("appearance-notifications-permission-not-asked");
+      action = (
+        <Button size="sm" onClick={onAllow}>
+          {t("appearance-notifications-allow")}
+        </Button>
+      );
+      break;
+    case "unavailable":
+      text = t("appearance-notifications-permission-unavailable");
+      break;
+    case null:
+      return null;
   }
   return (
     <div className="card__row notifications-row" data-notifications-permission>
@@ -90,14 +107,16 @@ function testStatus(test: TestState): string {
 
 /**
  * Settings → Appearance → Notifications, laid out like the Dock row above it
- * (`card__head`: title and one hint line beside the switch), then the
- * permission line when there is a problem, then the test: a status line and
- * its button.
+ * (`card__head`: title and one hint line beside the switch), then what the
+ * OS needs from the person when it needs something, then the test: a status
+ * line and its button. While macOS blocks Maximal the switch shows off and
+ * the test can't be sent (`notificationsView`).
  */
 export function Notifications(): JSX.Element {
   useLocale();
   const notifications = useNotifications();
   const { settings, test } = notifications;
+  const view = notificationsView(notifications.inApp, settings, notifications.permission);
   const status = testStatus(test);
   return (
     <div className="card" data-notifications-card>
@@ -110,16 +129,16 @@ export function Notifications(): JSX.Element {
           <p className="card__hint">{t("appearance-notifications-sub")}</p>
         </div>
         <Switch
-          checked={settings?.enabled ?? true}
-          disabled={!settings || notifications.saving}
+          checked={view.switchChecked}
+          disabled={view.switchDisabled || notifications.saving}
           onCheckedChange={(next) => void notifications.setEnabled(next)}
           label={t("appearance-notifications-label")}
           hideLabel
         />
       </div>
       <PermissionLine
-        inApp={notifications.inApp}
-        permission={notifications.permission}
+        prompt={view.prompt}
+        canOpenSettings={notifications.permission?.canOpenSettings ?? false}
         onAllow={() => void notifications.allow()}
         onOpenSettings={() => void notifications.openSettings()}
       />
@@ -129,7 +148,7 @@ export function Notifications(): JSX.Element {
         </p>
         <Button
           size="sm"
-          disabled={test.phase === "sending"}
+          disabled={!view.canTest || test.phase === "sending"}
           onClick={() => void notifications.sendTest()}
         >
           {t("appearance-notifications-test")}

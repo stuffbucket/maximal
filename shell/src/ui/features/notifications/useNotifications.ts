@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { isNativeShell } from "../../../proxy/browser-auth";
 import { apiCall } from "../../../proxy/client";
@@ -84,9 +84,27 @@ export function useNotifications(): UseNotifications {
     // The switch may have changed elsewhere (another window, the API) and
     // the permission in the OS's settings: read both again on return.
     const onFocus = (): void => void load();
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") void load();
+    };
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [load]);
+
+  // A test's result describes the permission it ran under: when that
+  // changes (allowed or blocked in the OS's settings, or "Allow"), the
+  // old result goes, so "Shown" never sits beside "blocked".
+  const permissionState = permission?.state ?? null;
+  const shownFor = useRef(permissionState);
+  useEffect(() => {
+    if (shownFor.current === permissionState) return;
+    shownFor.current = permissionState;
+    setTest((current) => (current.phase === "done" ? { phase: "idle" } : current));
+  }, [permissionState]);
 
   const setEnabled = useCallback(async (enabled: boolean) => {
     setSaving(true);
