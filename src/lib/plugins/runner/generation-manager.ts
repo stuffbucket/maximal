@@ -23,7 +23,10 @@ import type { ParentHostServiceBroker } from "../host-service-broker"
 import type { ParentProviderBroker } from "../provider-broker"
 import type { PluginStateBroker } from "../state-broker"
 import type { TransportPluginGateway } from "../transport/remote-gateway"
-import type { ChildGenerationDiagnostics } from "./child-generation"
+import type {
+  ChildGenerationDeps,
+  ChildGenerationDiagnostics,
+} from "./child-generation"
 import type {
   GenerationSelection,
   RunnerChannelFactory,
@@ -73,6 +76,8 @@ export interface ProductionGenerationManagerOptions {
   readonly desiredSettings?: () => PluginSettings | undefined
   readonly cutover?: CutoverOptions
   readonly supervisorConfig?: Partial<PluginRunnerSupervisorConfig>
+  /** Told after each crash of a generation's runner (`onCrash`). */
+  readonly onRunnerCrash?: ChildGenerationDeps["onRunnerCrash"]
   readonly spawner?: RunnerProcessSpawner
   readonly channelFactory?: RunnerChannelFactory
   readonly containment?: RunnerContainmentHooks
@@ -174,6 +179,9 @@ function createChild(
     ...(options.supervisorConfig === undefined ?
       {}
     : { supervisorConfig: options.supervisorConfig }),
+    ...(options.onRunnerCrash === undefined ?
+      {}
+    : { onRunnerCrash: options.onRunnerCrash }),
     state: shared.state,
     provider: options.provider,
     host: options.host,

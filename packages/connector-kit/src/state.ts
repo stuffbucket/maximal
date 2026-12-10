@@ -91,9 +91,14 @@ export interface ControllerOptions {
 
 /** Notice code when a connector goes from signed out or broken to working. */
 export const CONNECTED_NOTICE = "connected"
+/** Notice code when a working connector loses its sign-in, or a browser
+ *  sign-in times out or is cancelled there. */
+export const SIGN_IN_NEEDED_NOTICE = "connector-sign-in-needed"
+/** Notice code when a working connector breaks (`error`). */
+export const CONNECTOR_ERROR_NOTICE = "connector-error"
 
-/** Fewest milliseconds between two "connected" notices from one connector. */
-const CONNECTED_NOTICE_INTERVAL_MS = 5 * 60_000
+/** Fewest milliseconds between two notices of one code from one connector. */
+const NOTICE_INTERVAL_MS = 5 * 60_000
 
 type Phase =
   | "starting"
@@ -136,7 +141,8 @@ export class ConnectorController {
   #phase: Phase = "starting"
   /** The last phase that waits on someone or something (not a step in between). */
   #settled: Phase | undefined
-  #lastConnectedNotice = Number.NEGATIVE_INFINITY
+  /** When each notice code last went out. */
+  readonly #lastNotice = new Map<string, number>()
   #account: ConnectorAccount | undefined
   #toolCount = 0
   /** Most tools a successful list returned for the current sign-in. */
@@ -387,22 +393,41 @@ export class ConnectorController {
         )
       : this.#options.toError(error)
     this.#options.logger.warn(`${this.#name}: ${failure.message}`)
+    // Working until now: its tools are about to vanish from every app, so
+    // say so. A start that fails, and the person's own sign-out, stay quiet.
+    const wasReady = this.#settled === "ready"
     this.#clearTools()
     switch (failure.code) {
       case "signed-out": {
         this.#account = undefined
         this.#showSignin(failure.message)
+        if (wasReady) this.#noticeSignInNeeded(failure)
         return
       }
       case "sign-in-cancelled":
       case "sign-in-timeout": {
+        // The browser sign-in ended without connecting; the person may have
+        // left Settings while it waited.
         this.#showSignin(failure.message)
+        this.#noticeSignInNeeded(failure)
         return
       }
       default: {
         this.#showError(failure)
+        if (wasReady)
+          this.#notice(
+            CONNECTOR_ERROR_NOTICE,
+            `${this.#name} stopped working: ${failure.message}`,
+          )
       }
     }
+  }
+
+  #noticeSignInNeeded(failure: ConnectorError): void {
+    this.#notice(
+      SIGN_IN_NEEDED_NOTICE,
+      `Sign in to ${this.#name} again: ${failure.message}`,
+    )
   }
 
   /** Accepted when `terms.json` records acceptance of the manifest's current terms URL. */
@@ -452,21 +477,34 @@ export class ConnectorController {
 
   /**
    * Signed out or broken, now working: worth a notification. A normal start
-   * with a saved sign-in, and token refreshes, stay quiet; a connection that
-   * keeps dropping and recovering says so at most every few minutes.
+   * with a saved sign-in, and token refreshes, stay quiet.
    */
   #noticeConnected(): void {
-    const now = Date.now()
-    if (now - this.#lastConnectedNotice < CONNECTED_NOTICE_INTERVAL_MS) return
-    this.#lastConnectedNotice = now
     const account = this.#account?.username
+    this.#notice(
+      CONNECTED_NOTICE,
+      account ?
+        `${this.#name} is connected as ${account}.`
+      : `${this.#name} is connected.`,
+      account ? { account } : {},
+    )
+  }
+
+  /** Raise a notice, at most once per code every few minutes, so a
+   *  connection that keeps dropping and recovering doesn't flood. */
+  #notice(
+    code: string,
+    message: string,
+    params: Record<string, string> = {},
+  ): void {
+    const now = Date.now()
+    const last = this.#lastNotice.get(code) ?? Number.NEGATIVE_INFINITY
+    if (now - last < NOTICE_INTERVAL_MS) return
+    this.#lastNotice.set(code, now)
     this.#options.notify?.({
-      code: CONNECTED_NOTICE,
-      message:
-        account ?
-          `${this.#name} is connected as ${account}.`
-        : `${this.#name} is connected.`,
-      params: { connector: this.#name, ...(account ? { account } : {}) },
+      code,
+      message,
+      params: { connector: this.#name, ...params },
     })
   }
 

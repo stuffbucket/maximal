@@ -85,6 +85,33 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
       lands: { page: "connectors" },
     },
   },
+  // Connectors and the plugin runtime going quiet: the connector's page,
+  // with its Sign in or Try again button.
+  "connector-sign-in-needed": {
+    scenario: "connectors-detail-signin-needed-cached",
+    params: { connectorId: "workiq", connector: "Work IQ" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", connector: "Retired" },
+      lands: { page: "connectors" },
+    },
+  },
+  "connector-error": {
+    scenario: "connectors-detail-failed",
+    params: { connectorId: "workiq", connector: "Work IQ" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", connector: "Retired" },
+      lands: { page: "connectors" },
+    },
+  },
+  // No plugin runs: the Connectors page, which says so.
+  "plugins-unavailable": {
+    scenario: "connectors-list",
+    params: {},
+    lands: { page: "connectors" },
+    gone: null,
+  },
   "figjam-pair-requested": {
     scenario: "figjam-pairing",
     params: {

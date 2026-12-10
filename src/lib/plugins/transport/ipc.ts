@@ -250,6 +250,10 @@ export class BunIpcTransport {
       this.#resolveConnected = resolve
       this.#rejectConnected = reject
     })
+    // A peer can go before anything was sent (a runner killed while it
+    // starts); `send` and `onClose` report that, so it must not also be an
+    // unhandled rejection that takes the whole process down.
+    this.connected.catch(() => undefined)
     this.#unsubscribers.push(
       port.onMessage((message) => this.#receive(message)),
       port.onDisconnect(() =>

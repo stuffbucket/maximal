@@ -306,6 +306,35 @@ describe("plugin IPC transport", () => {
     await tick()
     expect(disconnected.runner.closed).toBe(true)
   })
+
+  test("a peer that disconnects before the handshake leaves no unhandled rejection", async () => {
+    // A plugin runner killed while it starts: nothing has sent yet, so
+    // nothing awaits `connected`.
+    const unhandled: Array<unknown> = []
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason)
+    }
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      const ports = createInMemoryIpcPair()
+      const parent = new BunIpcTransport(ports.parent, {
+        role: "parent",
+        generation,
+        nonce,
+        heartbeatIntervalMs: 0,
+        heartbeatTimeoutMs: 0,
+      })
+      ports.runner.disconnect?.()
+      await tick()
+      await tick()
+      expect(parent.closed).toBe(true)
+      expect(unhandled).toEqual([])
+      // Whoever does wait for the connection still hears why it failed.
+      expect(await rejection(parent.connected)).toBeInstanceOf(Error)
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+    }
+  })
 })
 
 describe("duplex RPC dispatcher", () => {
