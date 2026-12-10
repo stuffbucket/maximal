@@ -12,7 +12,7 @@ the known weaknesses we want a review to pressure-test. It describes the system
 
 For the terse in-repo pointers this expands on, see
 [`docs/architecture.md` → *Testing gotchas*](../architecture.md) and the
-project root [`CLAUDE.md`](../../CLAUDE.md).
+project root [`AGENTS.md`](../../AGENTS.md).
 
 ---
 
@@ -153,7 +153,7 @@ and review the diff.
 
 **Runtime pin:** Bun is pinned via `.bun-version` (currently `1.4.3`) and the
 `bun-version:` input of every workflow (`.github/actions/setup-bun` defaults to
-`latest`, so callers pass the pin). These **move together** — a mismatch is a policy violation (see `CLAUDE.md` and
+`latest`, so callers pass the pin). These **move together** — a mismatch is a policy violation (see `AGENTS.md` and
 `docs/bun-version-policy.md`). Rationale: the test runner *is* the runtime, so a
 Bun version delta can change test outcomes.
 

@@ -1,0 +1,11 @@
+{
+  "name": "rigor",
+  "description": "Rigor mode: evidence-driven playbooks for investigations, bug fixes, features, refactors, performance work, and pull requests",
+  "version": "0.5.0",
+  "author": {
+    "name": "Stuffbucket",
+    "email": "contact@stuffbucket.co"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/stuffbucket/skills"
+}

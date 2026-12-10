@@ -38,7 +38,7 @@ module.exports = {
       name: "no-route-imports-from-lib-or-services",
       severity: "error",
       comment:
-        "Layering rule per CLAUDE.md: routes -> services -> lib. " +
+        "Layering rule per AGENTS.md: routes -> services -> lib. " +
         "Modules under src/lib and src/services must not import from src/routes.",
       from: { path: "^src/(lib|services)/" },
       to: { path: "^src/routes/" },
