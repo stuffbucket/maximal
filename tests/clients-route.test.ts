@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
 import { createAuthMiddleware } from "~/lib/auth/request-auth"
+import { ActiveApiClientsResponse } from "~/lib/config/settings-types"
 import {
   __resetActiveClientsForTests,
   recordClient,
@@ -48,10 +49,7 @@ describe("/settings/api/clients GET /", () => {
   test("returns empty list when nothing has been recorded", async () => {
     const res = await buildApp().request("/clients")
     expect(res.status).toBe(200)
-    const body = (await res.json()) as {
-      clients: Array<unknown>
-      total: number
-    }
+    const body = ActiveApiClientsResponse.parse(await res.json())
     expect(body.clients).toEqual([])
     expect(body.total).toBe(0)
   })
@@ -64,10 +62,7 @@ describe("/settings/api/clients GET /", () => {
     })
     const res = await buildApp().request("/clients")
     expect(res.status).toBe(200)
-    const body = (await res.json()) as {
-      clients: Array<{ label: string; userAgent: string }>
-      total: number
-    }
+    const body = ActiveApiClientsResponse.parse(await res.json())
     expect(body.total).toBe(1)
     expect(body.clients[0].label).toBe("Claude Code")
     expect(body.clients[0].userAgent).toBe("Claude-Code/2.0")
@@ -85,7 +80,7 @@ describe("/settings/api/clients GET /", () => {
     // time-window expiry itself is covered in active-clients.test.ts.
     const res = await buildApp().request("/clients?maxAgeSeconds=120")
     expect(res.status).toBe(200)
-    expect(((await res.json()) as { total: number }).total).toBe(1)
+    expect(ActiveApiClientsResponse.parse(await res.json()).total).toBe(1)
   })
 
   test("rejects out-of-range maxAgeSeconds", async () => {
@@ -103,10 +98,7 @@ describe("/settings/api/clients GET /", () => {
       headers: { "x-api-key": "secret-key-aaaa" },
     })
     expect(res.status).toBe(200)
-    const body = (await res.json()) as {
-      clients: Array<unknown>
-      total: number
-    }
+    const body = ActiveApiClientsResponse.parse(await res.json())
     expect(body.total).toBe(0)
   })
 })

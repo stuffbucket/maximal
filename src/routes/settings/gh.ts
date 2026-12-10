@@ -22,12 +22,17 @@ import {
   addAccountToDefaultRegistry as defaultAddAccountToDefaultRegistry,
   makeAccountRecord,
 } from "~/lib/auth/github-token-store"
+import {
+  GhCliStatus,
+  GhUseRequest,
+  GhUseResponse,
+} from "~/lib/config/settings-types"
 import { forwardError } from "~/lib/errors/error"
 import {
   detectGhCli as defaultDetectGhCli,
   getGhAccountToken as defaultGetGhAccountToken,
-  type GhCliStatus,
 } from "~/lib/system/gh-cli"
+import { respondValidated } from "~/routes/settings/respond-validated"
 
 export interface GhRoutesDeps {
   detectGhCli: () => Promise<GhCliStatus>
@@ -57,7 +62,11 @@ export function createGhRoutes(deps: Partial<GhRoutesDeps> = {}): Hono {
 
   routes.get("/status", async (c) => {
     try {
-      return c.json(await detectGhCli())
+      return respondValidated(
+        c,
+        { schema: GhCliStatus, label: "GitHub CLI status" },
+        await detectGhCli(),
+      )
     } catch (error) {
       return await forwardError(c, error)
     }
@@ -74,23 +83,15 @@ export function createGhRoutes(deps: Partial<GhRoutesDeps> = {}): Hono {
    */
   routes.post("/use", async (c) => {
     try {
-      const body = (await c.req.json().catch(() => null)) as {
-        login?: unknown
-        host?: unknown
-      } | null
-      const login = body?.login
-      const host = body?.host
-      if (
-        typeof login !== "string"
-        || !login
-        || typeof host !== "string"
-        || !host
-      ) {
+      const body: unknown = await c.req.json().catch(() => null)
+      const parsed = GhUseRequest.safeParse(body)
+      if (!parsed.success) {
         return c.json(
           { error: { message: "Expected { login, host } strings." } },
           400,
         )
       }
+      const { login, host } = parsed.data
 
       const status = await detectGhCli()
       const known = status.accounts.some(
@@ -124,7 +125,11 @@ export function createGhRoutes(deps: Partial<GhRoutesDeps> = {}): Hono {
       await addAccountToDefaultRegistry(
         makeAccountRecord({ login, host, token, addedVia: "gh-cli" }),
       )
-      return c.json({ ok: true, login, host })
+      return respondValidated(
+        c,
+        { schema: GhUseResponse, label: "GitHub CLI use" },
+        { ok: true, login, host },
+      )
     } catch (error) {
       return await forwardError(c, error)
     }

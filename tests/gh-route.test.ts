@@ -15,9 +15,9 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
-import type { GhCliStatus } from "~/lib/system/gh-cli"
 import type { GhRoutesDeps } from "~/routes/settings/gh"
 
+import { GhCliStatus, GhUseResponse } from "~/lib/config/settings-types"
 import { createGhRoutes } from "~/routes/settings/gh"
 
 interface AddAccountSpy {
@@ -90,7 +90,7 @@ describe("GET /settings/api/gh/status", () => {
     const app = mountAt(deps)
     const res = await app.request("/settings/api/gh/status")
     expect(res.status).toBe(200)
-    const body = (await res.json()) as GhCliStatus
+    const body = GhCliStatus.parse(await res.json())
     expect(body.installed).toBe(true)
     expect(body.accounts).toHaveLength(1)
     expect(body.accounts[0].login).toBe("alice")
@@ -250,7 +250,7 @@ describe("POST /settings/api/gh/use — success path", () => {
       body: JSON.stringify({ login: "alice", host: "github.com" }),
     })
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({
+    expect(GhUseResponse.parse(await res.json())).toEqual({
       ok: true,
       login: "alice",
       host: "github.com",

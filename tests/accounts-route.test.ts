@@ -13,6 +13,11 @@ import { Hono } from "hono"
 
 import type { AccountRegistry } from "~/lib/auth/github-token-store"
 
+import {
+  AccountRemoveResponse,
+  AccountsListResponse,
+  AccountSwitchResponse,
+} from "~/lib/config/settings-types"
 import { HTTPError } from "~/lib/errors/error"
 
 const actualStore = { ...(await import("~/lib/auth/github-token-store")) }
@@ -100,10 +105,13 @@ describe("GET /accounts", () => {
     seedTwoAccounts()
     const res = await makeApp().request("/accounts")
     expect(res.status).toBe(200)
-    const body = (await res.json()) as {
-      accounts: Array<Record<string, unknown>>
-      active_key: string | null
+    const raw = (await res.json()) as {
+      accounts?: Array<Record<string, unknown>>
     }
+    for (const account of raw.accounts ?? []) {
+      expect(account).not.toHaveProperty("token")
+    }
+    const body = AccountsListResponse.parse(raw)
     expect(body.active_key).toBe("bob@github.com")
     expect(body.accounts).toHaveLength(2)
     const bob = body.accounts.find((a) => a.login === "bob")
@@ -114,18 +122,11 @@ describe("GET /accounts", () => {
       active: true,
     })
     expect(body.accounts.find((a) => a.login === "alice")?.active).toBe(false)
-    // No token leaks into the response.
-    for (const a of body.accounts) {
-      expect(a.token).toBeUndefined()
-    }
   })
 
   test("empty registry → empty list, null active", async () => {
     const res = await makeApp().request("/accounts")
-    const body = (await res.json()) as {
-      accounts: Array<unknown>
-      active_key: null
-    }
+    const body = AccountsListResponse.parse(await res.json())
     expect(body.accounts).toEqual([])
     expect(body.active_key).toBeNull()
   })
@@ -159,6 +160,10 @@ describe("POST /accounts/switch", () => {
     usageImpl = () => Promise.resolve({}) // token usable
     const res = await postJson("/accounts/switch", { key: "alice@github.com" })
     expect(res.status).toBe(200)
+    expect(AccountSwitchResponse.parse(await res.json())).toEqual({
+      ok: true,
+      key: "alice@github.com",
+    })
     expect(fakeRegistry.activeKey).toBe("alice@github.com")
   })
 })
@@ -178,8 +183,12 @@ describe("POST /accounts/remove", () => {
     seedTwoAccounts()
     const res = await postJson("/accounts/remove", { key: "alice@github.com" })
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { was_active: boolean }
-    expect(body.was_active).toBe(false)
+    const body = AccountRemoveResponse.parse(await res.json())
+    expect(body).toEqual({
+      ok: true,
+      key: "alice@github.com",
+      was_active: false,
+    })
     expect("alice@github.com" in fakeRegistry.accounts).toBe(false)
     expect(fakeRegistry.activeKey).toBe("bob@github.com")
   })
@@ -188,8 +197,12 @@ describe("POST /accounts/remove", () => {
     seedTwoAccounts()
     const res = await postJson("/accounts/remove", { key: "bob@github.com" })
     expect(res.status).toBe(200)
-    const body = (await res.json()) as { was_active: boolean }
-    expect(body.was_active).toBe(true)
+    const body = AccountRemoveResponse.parse(await res.json())
+    expect(body).toEqual({
+      ok: true,
+      key: "bob@github.com",
+      was_active: true,
+    })
     expect(fakeRegistry.activeKey).toBeNull()
   })
 })

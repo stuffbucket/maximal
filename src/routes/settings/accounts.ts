@@ -21,19 +21,24 @@ import {
   setActive,
   writeDefaultRegistry,
 } from "~/lib/auth/github-token-store"
+import {
+  AccountKeyRequest,
+  AccountRemoveResponse,
+  AccountsListResponse,
+  AccountSwitchResponse,
+} from "~/lib/config/settings-types"
 import { forwardError } from "~/lib/errors/error"
+import { respondValidated } from "~/routes/settings/respond-validated"
 
 export const accountsRoutes = new Hono()
 
-/** Read `{ key }` from the JSON body, or null if it isn't a non-empty string. */
+/** Read `{ key }` from the JSON body, or null if it fails the wire schema. */
 async function readKey(c: {
   req: { json: () => Promise<unknown> }
 }): Promise<string | null> {
-  const body = (await c.req.json().catch(() => null)) as {
-    key?: unknown
-  } | null
-  const key = body?.key
-  return typeof key === "string" && key ? key : null
+  const body: unknown = await c.req.json().catch(() => null)
+  const parsed = AccountKeyRequest.safeParse(body)
+  return parsed.success ? parsed.data.key : null
 }
 
 accountsRoutes.get("/", async (c) => {
@@ -47,7 +52,11 @@ accountsRoutes.get("/", async (c) => {
       obtained_at: a.obtainedAt,
       active: a.active,
     }))
-    return c.json({ accounts, active_key: reg.activeKey })
+    return respondValidated(
+      c,
+      { schema: AccountsListResponse, label: "Accounts list" },
+      { accounts, active_key: reg.activeKey },
+    )
   } catch (error) {
     return await forwardError(c, error)
   }
@@ -78,7 +87,11 @@ accountsRoutes.post("/switch", async (c) => {
       return c.json({ error: { message: preflightError } }, 422)
     }
     await writeDefaultRegistry(setActive(reg, key))
-    return c.json({ ok: true, key })
+    return respondValidated(
+      c,
+      { schema: AccountSwitchResponse, label: "Account switch" },
+      { ok: true, key },
+    )
   } catch (error) {
     return await forwardError(c, error)
   }
@@ -101,7 +114,11 @@ accountsRoutes.post("/remove", async (c) => {
     }
     const wasActive = reg.activeKey === key
     await writeDefaultRegistry(removeAccount(reg, key))
-    return c.json({ ok: true, key, was_active: wasActive })
+    return respondValidated(
+      c,
+      { schema: AccountRemoveResponse, label: "Account removal" },
+      { ok: true, key, was_active: wasActive },
+    )
   } catch (error) {
     return await forwardError(c, error)
   }

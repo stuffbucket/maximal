@@ -13,6 +13,8 @@
  * No DI / singletons module — this mirrors `src/lib/state.ts` style.
  */
 
+import type { ActiveApiClient } from "~/lib/config/settings-types"
+
 import { CLAUDE_CLIENT_NAMES, classifyClaudeClient } from "./claude-client"
 
 interface ActiveClientRecord {
@@ -20,13 +22,6 @@ interface ActiveClientRecord {
   apiKeyId: string | null
   apiKeyLabel: string | null
   lastSeenAt: number
-}
-
-export interface ActiveClient {
-  key: string
-  label: string
-  userAgent: string
-  ageSeconds: number
 }
 
 const MAX_AGE_MS = 5 * 60 * 1000
@@ -53,10 +48,10 @@ export function recordClient(input: {
   })
 }
 
-export function listActiveClients(maxAgeSeconds = 60): Array<ActiveClient> {
+export function listActiveClients(maxAgeSeconds = 60): Array<ActiveApiClient> {
   const now = Date.now()
   const cutoff = now - maxAgeSeconds * 1000
-  const out: Array<ActiveClient> = []
+  const out: Array<ActiveApiClient> = []
   for (const [key, record] of clients.entries()) {
     if (record.lastSeenAt < cutoff) continue
     out.push({

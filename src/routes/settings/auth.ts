@@ -23,7 +23,9 @@ import {
   signOut,
   startDeviceFlow,
 } from "~/lib/auth/auth-controller"
+import { OkResponse } from "~/lib/config/settings-types"
 import { forwardError } from "~/lib/errors/error"
+import { respondValidated } from "~/routes/settings/respond-validated"
 
 export const authRoutes = new Hono()
 
@@ -43,7 +45,11 @@ authRoutes.post("/cancel", (c) => c.json(cancelDeviceFlow()))
 authRoutes.post("/sign-out", async (c) => {
   try {
     await signOut()
-    return c.json({ ok: true })
+    return respondValidated(
+      c,
+      { schema: OkResponse, label: "Auth sign-out" },
+      { ok: true },
+    )
   } catch (error) {
     return await forwardError(c, error)
   }
