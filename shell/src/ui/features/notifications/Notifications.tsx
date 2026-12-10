@@ -14,28 +14,32 @@ interface PermissionLineProps {
   onOpenSettings: () => void;
 }
 
-/** One line and one action, only when the OS side needs the person: the
- *  OS blocks Maximal, hasn't been asked yet, or there is no app (a plain
- *  browser). Nothing when all is well. */
+/** One line and at most one action, only when the OS side needs the
+ *  person: macOS blocks Maximal, delivers without banners, or hasn't been
+ *  asked yet; this build can't post; or there is no app (a plain browser).
+ *  Nothing when all is well or the OS can't say (Windows, Linux). */
 function PermissionLine({
   inApp,
   permission,
   onAllow,
   onOpenSettings,
 }: PermissionLineProps): JSX.Element | null {
+  const openSettings =
+    permission?.canOpenSettings ?
+      <Button size="sm" onClick={onOpenSettings}>
+        {t("appearance-notifications-open-settings")}
+      </Button>
+    : null;
   let text: string;
   let action: JSX.Element | null = null;
   if (!inApp) {
     text = t("appearance-notifications-permission-browser");
   } else if (permission?.state === "denied") {
     text = t("appearance-notifications-permission-denied");
-    if (permission.canOpenSettings) {
-      action = (
-        <Button size="sm" onClick={onOpenSettings}>
-          {t("appearance-notifications-open-settings")}
-        </Button>
-      );
-    }
+    action = openSettings;
+  } else if (permission?.state === "quiet") {
+    text = t("appearance-notifications-permission-quiet");
+    action = openSettings;
   } else if (permission?.state === "not-asked") {
     text = t("appearance-notifications-permission-not-asked");
     action = (
@@ -43,6 +47,8 @@ function PermissionLine({
         {t("appearance-notifications-allow")}
       </Button>
     );
+  } else if (permission?.state === "unavailable") {
+    text = t("appearance-notifications-permission-unavailable");
   } else {
     return null;
   }
@@ -60,12 +66,18 @@ function testStatus(test: TestState): string {
   if (test.phase === "sending") return t("appearance-notifications-test-sending");
   const { status, reason } = test.result;
   switch (status) {
+    case "shown":
+      return t("appearance-notifications-test-shown");
     case "sent":
       return t("appearance-notifications-test-sent");
+    case "quiet":
+      return t("appearance-notifications-test-quiet");
     case "blocked":
       return t("appearance-notifications-test-blocked");
     case "off":
       return t("appearance-notifications-test-off");
+    case "unavailable":
+      return t("appearance-notifications-test-unavailable");
     case "no-app":
       return t("appearance-notifications-test-no-app");
     case "failed":

@@ -222,6 +222,22 @@ describe("a test notification", () => {
     })
   })
 
+  test("passes on every outcome the shell can report", async () => {
+    await shellTakes()
+    for (const status of [
+      "shown",
+      "sent",
+      "quiet",
+      "blocked",
+      "off",
+      "unavailable",
+    ] as const) {
+      const { id } = await startTest()
+      expect((await report(id ?? "", { status })).status).toBe(204)
+      expect(await readTest(id ?? "")).toEqual({ id, status, reason: null })
+    }
+  })
+
   test("reports pending until the wait runs out", async () => {
     await shellTakes()
     const { id } = await startTest()
@@ -233,6 +249,7 @@ describe("a test notification", () => {
     await shellTakes()
     const { id } = await startTest()
     expect((await report(id ?? "", { status: "delivered" })).status).toBe(400)
+    expect((await report(id ?? "", { status: "granted" })).status).toBe(400)
     expect((await report("nope", { status: "sent" })).status).toBe(404)
     expect((await notificationsRoutes.request("/test/nope")).status).toBe(404)
   })

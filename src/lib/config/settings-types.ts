@@ -1001,14 +1001,22 @@ export type NotificationSettingsUpdate = z.infer<
   typeof NotificationSettingsUpdate
 >
 
-/** What the shell did with a test notification. */
+/** What became of a test notification, as far as the OS says. */
 export const NotificationTestOutcome = z.enum([
-  /** Handed to the OS, which allows Maximal's notifications. */
+  /** The OS accepted it and presents it as a banner (macOS). */
+  "shown",
+  /** Handed to the OS, which doesn't say whether it showed it (Windows,
+   *  Linux). */
   "sent",
-  /** The OS blocks Maximal's notifications. */
+  /** The OS accepted it, but it arrives without a banner: alerts are off or
+   *  delivery is provisional (macOS). */
+  "quiet",
+  /** The OS doesn't allow Maximal's notifications (macOS). */
   "blocked",
   /** The switch is off, so Maximal didn't show it. */
   "off",
+  /** This build can't post notifications (an unbundled development run). */
+  "unavailable",
   "failed",
 ])
 export type NotificationTestOutcome = z.infer<typeof NotificationTestOutcome>

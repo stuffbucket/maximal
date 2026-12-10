@@ -150,14 +150,22 @@ export async function setDockVisibility(
   }
 }
 
-/** The OS permission for Maximal's notifications: the notification
- *  plugin's `permission_state`, as the shell reports it
- *  (`notifications::PermissionView` in shell/src-tauri). */
-export type NotificationPermissionState = "allowed" | "denied" | "not-asked";
+/** The OS permission for Maximal's notifications, as the shell reads it
+ *  (`notifications::PermissionView` in shell/src-tauri). `quiet`: allowed,
+ *  but delivered without banners. `unavailable`: this build can't post (an
+ *  unbundled development run). `unknown`: the OS can't say (Windows,
+ *  Linux). */
+export type NotificationPermissionState =
+  | "allowed"
+  | "denied"
+  | "not-asked"
+  | "quiet"
+  | "unavailable"
+  | "unknown";
 
 export interface NotificationPermission {
   state: NotificationPermissionState;
-  /** There is an OS settings page to open. */
+  /** There is an OS page for Maximal's notifications to open (macOS). */
   canOpenSettings: boolean;
 }
 
@@ -170,7 +178,8 @@ export async function getNotificationPermission(): Promise<NotificationPermissio
   }
 }
 
-/** Ask the OS to allow notifications, then read the permission again. */
+/** Ask the OS to allow notifications (macOS shows its prompt while it
+ *  hasn't asked), wait for the answer, then read the permission again. */
 export async function requestNotificationPermission(): Promise<NotificationPermission | null> {
   try {
     return await invoke<NotificationPermission>("request_notification_permission");
