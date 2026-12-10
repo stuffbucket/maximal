@@ -34,10 +34,12 @@ SBOM.cdx.json
 .opencode/package-lock.json
 # eslint cache
 .eslintcache
-# Keep local Claude state ignored; project skills are shared configuration.
+# Keep local Claude state ignored; project skills and the vendored rigor plugin are shared configuration.
 .claude/*
 !.claude/skills/
 !.claude/skills/**
+!.claude/rigor/
+!.claude/rigor/**
 # Playwright output (tests/e2e)
 test-results/
 playwright-report/

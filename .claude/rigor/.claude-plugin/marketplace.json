@@ -1,0 +1,18 @@
+{
+  "name": "maximal",
+  "description": "Claude Code plugins vendored into the Maximal repository",
+  "owner": {
+    "name": "Stuffbucket"
+  },
+  "plugins": [
+    {
+      "name": "rigor",
+      "source": "./",
+      "author": {
+        "name": "Stuffbucket",
+        "email": "contact@stuffbucket.co"
+      },
+      "description": "Rigor mode: evidence-driven playbooks for investigations, bug fixes, features, refactors, performance work, and pull requests"
+    }
+  ]
+}

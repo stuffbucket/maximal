@@ -3,7 +3,7 @@
  *
  * These tests drive `reconcileClaudeCodeOnBoot` / `OnShutdown` directly via
  * their injectable `intended` + `filePath` params — no `mock.module`, so
- * there's no cross-file bleed risk (CLAUDE.md → prefer injectable options).
+ * there's no cross-file bleed risk (AGENTS.md → prefer injectable options).
  * We assert the on-disk effect through the real `claude-code-settings`
  * reader, the same way `apps-route.test.ts` does.
  */
