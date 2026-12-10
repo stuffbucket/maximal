@@ -75,14 +75,26 @@ pub(super) fn waits_for_permission(kind: &str) -> bool {
     kind != "test"
 }
 
-/// The choke point's decision: with the switch off nothing reaches the OS
-/// (`show` isn't called); otherwise the OS's answer.
-pub(super) async fn deliver<F, Fut>(enabled: bool, show: F) -> Delivery
+/// The choke point's decision. The switch is read before any preparation for
+/// a fast `Off`, then again immediately before the OS call in case it changed
+/// while a first-run permission prompt was open.
+pub(super) async fn deliver<Enabled, Prepare, Prepared, Show, Shown>(
+    enabled: Enabled,
+    prepare: Prepare,
+    show: Show,
+) -> Delivery
 where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = tauri_plugin_native_notify::Delivery>,
+    Enabled: Fn() -> bool,
+    Prepare: FnOnce() -> Prepared,
+    Prepared: std::future::Future<Output = ()>,
+    Show: FnOnce() -> Shown,
+    Shown: std::future::Future<Output = tauri_plugin_native_notify::Delivery>,
 {
-    if !enabled {
+    if !enabled() {
+        return Delivery::Off;
+    }
+    prepare().await;
+    if !enabled() {
         return Delivery::Off;
     }
     Delivery::Os(show().await)
@@ -772,22 +784,48 @@ mod tests {
     }
 
     #[test]
-    fn the_choke_point_honours_the_switch() {
+    fn the_choke_point_honours_the_switch_before_and_after_preparation() {
         use tauri_plugin_native_notify::Delivery as Os;
         let shown = || Os::Shown { id: "a".into() };
-        let called = std::cell::Cell::new(false);
-        let off = tauri::async_runtime::block_on(deliver(false, || async {
-            called.set(true);
-            shown()
-        }));
-        assert_eq!(off, Delivery::Off);
-        assert!(!called.get(), "nothing reaches the OS while the switch is off");
-        let on = tauri::async_runtime::block_on(deliver(true, || async {
-            called.set(true);
-            shown()
-        }));
-        assert_eq!(on, Delivery::Os(shown()));
-        assert!(called.get());
+        let enabled = std::cell::Cell::new(false);
+        let prepared = std::cell::Cell::new(false);
+        let posted = std::cell::Cell::new(false);
+        let deliver_now = || {
+            tauri::async_runtime::block_on(deliver(
+                || enabled.get(),
+                || async { prepared.set(true) },
+                || async {
+                    posted.set(true);
+                    shown()
+                },
+            ))
+        };
+
+        assert_eq!(deliver_now(), Delivery::Off);
+        assert!(!prepared.get(), "off skips permission preparation");
+        assert!(!posted.get());
+
+        enabled.set(true);
+        assert_eq!(deliver_now(), Delivery::Os(shown()));
+        assert!(prepared.get());
+        assert!(posted.get());
+
+        prepared.set(false);
+        posted.set(false);
+        let switched_off = tauri::async_runtime::block_on(deliver(
+            || enabled.get(),
+            || async {
+                prepared.set(true);
+                enabled.set(false);
+            },
+            || async {
+                posted.set(true);
+                shown()
+            },
+        ));
+        assert_eq!(switched_off, Delivery::Off);
+        assert!(prepared.get());
+        assert!(!posted.get(), "turning the switch off prevents the OS call");
     }
 
     #[test]

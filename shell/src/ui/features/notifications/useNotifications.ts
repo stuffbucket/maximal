@@ -81,7 +81,19 @@ export function useNotifications(): UseNotifications {
   }, [readPermission]);
 
   useEffect(() => {
-    void load();
+    let disposed = false;
+    let unlisten = (): void => undefined;
+    // Subscribe before the initial read: a permission request can finish while
+    // this island is mounting, and its event must not fall into that gap.
+    void onNotificationPermissionChange(() => void readPermission()).then(
+      (stop) => {
+        if (disposed) stop();
+        else {
+          unlisten = stop;
+          void load();
+        }
+      },
+    );
     // The switch may have changed elsewhere (another window, the API) and
     // the permission in the OS's settings: read both again on return.
     const onFocus = (): void => void load();
@@ -91,25 +103,12 @@ export function useNotifications(): UseNotifications {
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      disposed = true;
+      unlisten();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [load]);
-
-  useEffect(() => {
-    let disposed = false;
-    let unlisten = (): void => undefined;
-    void onNotificationPermissionChange(() => void readPermission()).then(
-      (stop) => {
-        if (disposed) stop();
-        else unlisten = stop;
-      },
-    );
-    return () => {
-      disposed = true;
-      unlisten();
-    };
-  }, [readPermission]);
+  }, [load, readPermission]);
 
   // A test's result describes the permission it ran under: when that
   // changes (allowed or blocked in the OS's settings, or "Allow"), the
