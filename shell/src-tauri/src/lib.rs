@@ -1508,19 +1508,24 @@ async fn deliver_os_notification(
         attention,
         target,
     } = notice;
-    let delivery = notifications::deliver(os_notifications_enabled(app), || async {
-        if notifications::waits_for_permission(&kind) {
-            ask_notification_permission_first(app).await;
-        }
-        let notice = Notice {
-            kind: kind.to_owned(),
-            title,
-            body,
-            sound: false,
-            target: target.clone(),
-        };
-        app.native_notify().show(notice).await
-    })
+    let delivery = notifications::deliver(
+        || os_notifications_enabled(app),
+        || async {
+            if notifications::waits_for_permission(&kind) {
+                ask_notification_permission_first(app).await;
+            }
+        },
+        || async {
+            let notice = Notice {
+                kind: kind.to_owned(),
+                title,
+                body,
+                sound: false,
+                target: target.clone(),
+            };
+            app.native_notify().show(notice).await
+        },
+    )
     .await;
     match &delivery {
         notifications::Delivery::Off => {
