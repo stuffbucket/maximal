@@ -717,7 +717,7 @@ fn start_runtime_event_loop(
     });
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_shell_api_key(state: State<'_, ShellApiKey>) -> String {
     sidecar_runtime::get_shell_api_key(state)
 }
@@ -4035,24 +4035,53 @@ fn request_quit(app: &AppHandle) {
     request_native_quit_dialog(app);
 }
 
-#[tauri::command]
+/// Run `work` on the main thread and wait for its result, from a command body.
+///
+/// Commands are async (`#[tauri::command(async)]` or `async fn`) so their
+/// bodies run on the async runtime, never inline in the webview's IPC handler
+/// (wry's `extern "C"` custom-protocol callback, where a panic aborts). Work
+/// that belongs on the main thread comes here: off the main thread
+/// `run_on_main_thread` queues it on the event loop, the same path the tray
+/// and menus take.
+async fn on_main_thread<T: Send + 'static>(
+    app: &AppHandle,
+    name: &str,
+    work: impl FnOnce(&AppHandle) -> T + Send + 'static,
+) -> Result<T, String> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    let main_app = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = done.send(work(&main_app));
+    })
+    .map_err(|err| {
+        eprintln!("[shell] {name}: main-thread dispatch failed: {err}");
+        err.to_string()
+    })?;
+    result
+        .await
+        .map_err(|_| format!("{name} did not finish on the main thread"))
+}
+
+#[tauri::command(async)]
 fn has_quit_request(state: State<'_, PendingQuitPrompt>) -> bool {
     state.pending()
 }
 
 /// Tauri command — Settings takes the tray's queued update request (true at
 /// most once per request), on load and when signalled.
-#[tauri::command]
+#[tauri::command(async)]
 fn take_update_request(state: State<'_, PendingUpdateRequest>) -> bool {
     state.take()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn take_quit_request(state: State<'_, PendingQuitPrompt>) -> bool {
     state.take()
 }
 
-#[tauri::command]
+/// `app.exit` is safe from any thread; on Windows `exit_gracefully` already
+/// waits for the sidecar on the async runtime.
+#[tauri::command(async)]
 fn confirm_quit(app: AppHandle) {
     exit_gracefully(app);
 }
@@ -4106,25 +4135,28 @@ fn focus_or_open_main_window(app: &AppHandle) {
 /// section (`account`, `proxy`, etc.). Same behavior as the tray's
 /// "Sign in to GitHub…" item.
 #[tauri::command]
-fn open_settings_at(app: AppHandle, section: String) {
-    let section_trimmed = section.trim();
-    let section_opt = if section_trimmed.is_empty() {
-        None
-    } else {
-        Some(section_trimmed)
-    };
-    open_settings_window(&app, section_opt);
+async fn open_settings_at(app: AppHandle, section: String) {
+    let _ = on_main_thread(&app, "open_settings_at", move |app| {
+        let section_trimmed = section.trim();
+        let section_opt = if section_trimmed.is_empty() {
+            None
+        } else {
+            Some(section_trimmed)
+        };
+        open_settings_window(app, section_opt);
+    })
+    .await;
 }
 
 /// Tauri command — open (or focus) the usage dashboard.
 #[tauri::command]
-fn open_dashboard(app: AppHandle) {
-    open_dashboard_window(&app);
+async fn open_dashboard(app: AppHandle) {
+    let _ = on_main_thread(&app, "open_dashboard", open_dashboard_window).await;
 }
 
 /// Keep the OS-drawn title in sync with the unified frontend surface.
 #[tauri::command]
-fn set_main_surface(app: AppHandle, surface: String) -> Result<(), String> {
+async fn set_main_surface(app: AppHandle, surface: String) -> Result<(), String> {
     let normalized = match surface.as_str() {
         main_surface::DASHBOARD => main_surface::DASHBOARD,
         main_surface::SESSIONS => main_surface::SESSIONS,
@@ -4132,14 +4164,18 @@ fn set_main_surface(app: AppHandle, surface: String) -> Result<(), String> {
         main_surface::SETTINGS => main_surface::SETTINGS,
         _ => return Err("unknown main surface".to_string()),
     };
-    app.state::<MainSurfaceState>().set(normalized);
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
-        window
-            .set_title(&main_surface_title(&app, normalized))
-            .map_err(|error| error.to_string())?;
-        apply_main_surface_constraints(&window, normalized).map_err(|error| error.to_string())?;
-    }
-    Ok(())
+    on_main_thread(&app, "set_main_surface", move |app| {
+        app.state::<MainSurfaceState>().set(normalized);
+        if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
+            window
+                .set_title(&main_surface_title(app, normalized))
+                .map_err(|error| error.to_string())?;
+            apply_main_surface_constraints(&window, normalized)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// Tauri command: ask where to save `contents` (the Rules window's CSV export)
@@ -4184,14 +4220,14 @@ async fn save_text_file(
 
 /// Tauri command — reveal the maximal config directory in Finder/Explorer.
 /// Wired to the "Reveal config" button in the Settings footer.
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal_config_dir(app: AppHandle) {
     do_reveal_config_dir(&app);
 }
 
 /// Tauri command — reveal the maximal logs directory in Finder/Explorer.
 /// Wired to the "Open logs" buttons in the Settings UI.
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal_logs_dir(app: AppHandle) {
     do_reveal_logs_dir(&app);
 }
@@ -4204,7 +4240,7 @@ fn reveal_logs_dir(app: AppHandle) {
 /// refresh-loop / cached-model teardown can't be done half-way. Unlike
 /// `retry_startup`, this runs from any state including Ready — the UI gates the
 /// intent (an explicit user action), not this command.
-#[tauri::command]
+#[tauri::command(async)]
 fn restart_sidecar(app: AppHandle) {
     eprintln!("[shell] sidecar restart requested");
     respawn_sidecar(&app);
@@ -4269,7 +4305,11 @@ async fn uninstall_maximal(app: AppHandle, purge: bool) -> Result<(), String> {
 /// `native_i18n::AVAILABLE`) is rejected so a typo can't strand the native UI
 /// on a locale we don't ship.
 #[tauri::command]
-fn set_locale(app: AppHandle, locale: State<'_, LocaleState>, tag: String) -> Result<(), String> {
+async fn set_locale(
+    app: AppHandle,
+    locale: State<'_, LocaleState>,
+    tag: String,
+) -> Result<(), String> {
     if !native_i18n::AVAILABLE.contains(&tag.as_str()) {
         return Err(format!("unsupported locale: {tag}"));
     }
@@ -4287,17 +4327,20 @@ fn set_locale(app: AppHandle, locale: State<'_, LocaleState>, tag: String) -> Re
     // Re-render the OS-drawn chrome NOW: rebuild the tray menu/tooltip and
     // retitle any open Settings/Dashboard window so the switch is live, not
     // deferred to the next open. Later notifications/dialogs read LocaleState.
-    let state = app.state::<AppStatus>().get();
-    if let Err(err) = refresh_tray(&app, state) {
-        eprintln!("[shell] tray refresh after locale change failed: {err}");
-    }
-    #[cfg(target_os = "windows")]
-    install_windows_jump_list(&app);
-    retitle_windows(&app);
+    let _ = on_main_thread(&app, "set_locale", |app| {
+        let state = app.state::<AppStatus>().get();
+        if let Err(err) = refresh_tray(app, state) {
+            eprintln!("[shell] tray refresh after locale change failed: {err}");
+        }
+        #[cfg(target_os = "windows")]
+        install_windows_jump_list(app);
+        retitle_windows(app);
+    })
+    .await;
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_dock_visibility(state: State<'_, DockVisibilityState>) -> String {
     state.get()
 }
@@ -4325,7 +4368,7 @@ async fn request_notification_permission(
 
 /// Tauri command — open the OS page where Maximal's notifications are
 /// allowed or blocked. False where there is none.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_notification_settings(app: AppHandle) -> bool {
     let Some(url) = notifications::settings_url(&app.config().identifier) else {
         return false;
@@ -4358,7 +4401,7 @@ async fn check_notices_now(app: AppHandle) {
 /// Tauri command — whether "Update to X.Y.Z" installs in place on this
 /// build (Windows, macOS) or opens the download page. The Settings window
 /// reads it for the button's tooltip.
-#[tauri::command]
+#[tauri::command(async)]
 fn update_installs_in_place(profile: State<'_, AppProfile>) -> bool {
     profile.updates_enabled() && IN_PLACE_UPDATE
 }
@@ -4405,7 +4448,7 @@ async fn install_update(
 }
 
 #[tauri::command]
-fn set_dock_visibility(
+async fn set_dock_visibility(
     app: AppHandle,
     state: State<'_, DockVisibilityState>,
     mode: String,
@@ -4417,10 +4460,7 @@ fn set_dock_visibility(
     };
     state.set(normalized.to_string());
     write_dock_visibility(&app, normalized);
-    let app_for_main = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        update_activation_policy(&app_for_main);
-    });
+    let _ = on_main_thread(&app, "set_dock_visibility", update_activation_policy).await;
     Ok(normalized.to_string())
 }
 
