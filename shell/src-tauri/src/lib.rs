@@ -81,11 +81,11 @@ use sidecar_runtime::{
     fetch_update_payload, kill_sidecar, manual_check_outcome, parse_attention_menu_id,
     parse_update_status, profile_data_override, read_preferred_port, runtime_event_channel,
     spawn_sidecar, update_status_endpoint, AppDataDir, AppProfile, AppStatus, AttentionEntry,
-    LastRejection, LastSidecarError, LatestUpdate, ManagedEndpoint, ManualCheck, PluginAttention,
-    RejectionSnapshot, RejectionTransition, RuntimeEvent, RuntimeExiting, SetupStatusResponse,
-    ShellApiKey, Sidecar, SidecarEndpoint, SidecarFailureStop, SidecarHandoff, SidecarRestarting,
-    SidecarState, TokenUsageEvent, UpdateCheck, UpdateSnapshot, DASHBOARD_WINDOW_LABEL,
-    LOOPBACK_HOST, SETTINGS_WINDOW_LABEL, UPDATE_PAGE_URL,
+    CrashSupervisor, LastRejection, LastSidecarError, LatestUpdate, ManagedEndpoint, ManualCheck,
+    PluginAttention, RejectionSnapshot, RejectionTransition, RuntimeEvent, RuntimeExiting,
+    SetupStatusResponse, ShellApiKey, Sidecar, SidecarEndpoint, SidecarFailureStop, SidecarHandoff,
+    SidecarRestarting, SidecarState, TokenUsageEvent, UpdateCheck, UpdateSnapshot,
+    DASHBOARD_WINDOW_LABEL, LOOPBACK_HOST, SETTINGS_WINDOW_LABEL, UPDATE_PAGE_URL,
 };
 
 /// Brand-minimum time the splash stays on screen once the sidecar reaches a
@@ -763,6 +763,8 @@ fn start_runtime_event_loop(
                     let _ = app.emit_to("splash", "splash:status", message);
                 }
                 RuntimeEvent::Exit(code) => app.exit(code),
+                RuntimeEvent::RecoveredFromCrash => fire_restarted_notification(&app),
+                RuntimeEvent::ClaudeCodeRevertFailed => fire_revert_failed_notification(&app),
             }
         }
     });
@@ -874,6 +876,7 @@ pub fn run() {
         .manage(UpdateInstall::new())
         .manage(SidecarHandoff::new())
         .manage(LastSidecarError::new())
+        .manage(CrashSupervisor::new())
         .manage(LocaleState::new())
         .manage(MainSurfaceState::new())
         .manage(DockVisibilityState::new())
@@ -1384,6 +1387,12 @@ fn run_plugin_action(app: &AppHandle, plugin: &str, action: &str) {
     };
     let action_url = endpoint.http_url(&format!("/settings/api/plugins/{plugin}/actions/{action}"));
     let attention_url = endpoint.http_url("/settings/api/plugins/attention");
+    let entry = app
+        .state::<PluginAttention>()
+        .get()
+        .into_iter()
+        .find(|entry| entry.plugin == plugin && entry.action == action);
+    let plugin = plugin.to_owned();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let Ok(client) = reqwest::Client::builder()
@@ -1404,14 +1413,55 @@ fn run_plugin_action(app: &AppHandle, plugin: &str, action: &str) {
                     "[shell] plugin action {action_url} answered {}",
                     resp.status()
                 );
+                let gone = resp.status() == reqwest::StatusCode::NOT_FOUND;
+                fire_action_failed_notification(&app, entry.as_ref(), &plugin, gone);
             }
-            Err(err) => eprintln!("[shell] plugin action {action_url} failed: {err}"),
+            Err(err) => {
+                eprintln!("[shell] plugin action {action_url} failed: {err}");
+                fire_action_failed_notification(&app, entry.as_ref(), &plugin, false);
+            }
             Ok(_) => {}
         }
         // The action runs on after the 202; give it a moment to settle.
         tokio::time::sleep(Duration::from_millis(300)).await;
         check_plugin_attention(&app, &client, &attention_url).await;
     });
+}
+
+/// A tray action (approving a FigJam panel, a Rules "Allow") didn't go
+/// through: say so, since the person believes it did. `gone`: the request
+/// was no longer waiting (404). A click opens where the request is answered
+/// (`NoticeTarget::for_attention_source`).
+fn fire_action_failed_notification(
+    app: &AppHandle,
+    entry: Option<&AttentionEntry>,
+    plugin: &str,
+    gone: bool,
+) {
+    let locale = app.state::<LocaleState>().get();
+    let title = match entry {
+        Some(entry) => native_i18n::t(
+            &locale,
+            "native-notify-action-failed-title",
+            &[("action", entry.label.as_str())],
+        ),
+        None => native_i18n::tr(&locale, "native-notify-action-failed-title-generic"),
+    };
+    let source = entry.map_or(plugin, |entry| entry.plugin_name.as_str());
+    let body = if gone {
+        native_i18n::tr(&locale, "native-notify-action-failed-body-gone")
+    } else {
+        native_i18n::t(
+            &locale,
+            "native-notify-action-failed-body",
+            &[("source", source)],
+        )
+    };
+    show_os_notification(
+        app,
+        notifications::OsNotice::of_kind("action-failed", title, body)
+            .at(notifications::NoticeTarget::for_attention_source(plugin)),
+    );
 }
 
 /// The one place Maximal shows an OS notification. Every notification goes
@@ -1578,7 +1628,9 @@ async fn notification_permission(app: &AppHandle) -> notifications::Notification
 /// including a click that launched Maximal: it is queued until the sidecar
 /// is ready, like a second-launch action. A notification posted without a
 /// target (or an older one) opens where its kind leads
-/// (`notifications::target_for_kind`).
+/// (`notifications::target_for_kind`). While the sidecar is stopped (Failed)
+/// nothing can open, so the click retries startup first, the same as the
+/// tray's "Retry startup", and the place opens once Maximal is back.
 fn install_notification_clicks(app: &AppHandle) {
     use tauri_plugin_native_notify::NativeNotifyExt;
     let notify = app.native_notify();
@@ -1607,9 +1659,13 @@ fn open_from_notification(app: &AppHandle, activation: tauri_plugin_native_notif
     );
     let action = ShellAction::SettingsAt(target);
     let dispatch_app = app.clone();
-    if let Err(err) =
-        app.run_on_main_thread(move || dispatch_or_queue_shell_action(&dispatch_app, action))
-    {
+    if let Err(err) = app.run_on_main_thread(move || {
+        let stopped = dispatch_app.state::<AppStatus>().get() == SidecarState::Failed;
+        dispatch_or_queue_shell_action(&dispatch_app, action);
+        if stopped {
+            retry_startup(&dispatch_app);
+        }
+    }) {
         eprintln!("[shell] could not open Settings from a notification: {err}");
     }
 }
@@ -1932,7 +1988,10 @@ fn apply_state(app: &AppHandle, next: SidecarState) {
         SidecarState::RunningAuthenticated | SidecarState::RunningUnauthenticated
     ) && app.state::<StartupAnnounced>().claim();
 
-    if next == SidecarState::RunningUnauthenticated {
+    // Coming back from a crash restart to the state it interrupted resumes
+    // it: nothing new to announce.
+    let resumed = app.state::<CrashSupervisor>().resumes(next);
+    if next == SidecarState::RunningUnauthenticated && !resumed {
         // Fires on first launch AND on a later drop to unauthenticated
         // (sign-out / token expiry). apply_state only runs on state CHANGES,
         // so this is once per entry into the unauthenticated state, not
@@ -1982,7 +2041,8 @@ fn apply_state(app: &AppHandle, next: SidecarState) {
                 .clone()
                 .unwrap_or_else(|| "The proxy could not start.".to_string()),
         );
-        fire_failed_notification(app, reason.as_deref());
+        let stopped = app.state::<CrashSupervisor>().gave_up();
+        fire_failed_notification(app, reason.as_deref(), stopped);
     }
 }
 
@@ -1991,22 +2051,65 @@ fn apply_state(app: &AppHandle, next: SidecarState) {
 /// notifications' best-effort caveats: if the user denied notification
 /// permission nothing shows (the shell logs it), but the tray icon + menu ("Retry startup",
 /// "Show logs…") are always there as the durable surface.
-fn fire_failed_notification(app: &AppHandle, reason: Option<&str>) {
+///
+/// `stopped`: it had been running and kept stopping, so the shell stopped
+/// restarting it ("stopped unexpectedly", not "couldn't start"). A click
+/// retries startup (`open_from_notification`), since Settings can't open
+/// while the sidecar is down.
+fn fire_failed_notification(app: &AppHandle, reason: Option<&str>, stopped: bool) {
     let locale = app.state::<LocaleState>().get();
-    let body = match reason {
-        Some(r) if !r.is_empty() => native_i18n::t(
-            &locale,
+    let (kind, title, plain, with_reason) = if stopped {
+        (
+            "stopped",
+            "native-notify-stopped-title",
+            "native-notify-stopped-body",
+            "native-notify-stopped-body-reason",
+        )
+    } else {
+        (
+            "failed-start",
+            "native-notify-failed-title",
+            "native-notify-failed-body",
             "native-notify-failed-body-reason",
-            &[("reason", r)],
-        ),
-        _ => native_i18n::tr(&locale, "native-notify-failed-body"),
+        )
+    };
+    let body = match reason {
+        Some(r) if !r.is_empty() => native_i18n::t(&locale, with_reason, &[("reason", r)]),
+        _ => native_i18n::tr(&locale, plain),
     };
     show_os_notification(
         app,
+        notifications::OsNotice::of_kind(kind, native_i18n::tr(&locale, title), body),
+    );
+}
+
+/// Maximal restarted itself after stopping unexpectedly more than once in a
+/// short time (`CrashHistory::recovered`); a single quick recovery is only
+/// logged. A click opens System → Diagnostics, where the logs are.
+fn fire_restarted_notification(app: &AppHandle) {
+    let locale = app.state::<LocaleState>().get();
+    show_os_notification(
+        app,
         notifications::OsNotice::of_kind(
-            "failed-start",
-            native_i18n::tr(&locale, "native-notify-failed-title"),
-            body,
+            "restarted",
+            native_i18n::tr(&locale, "native-notify-restarted-title"),
+            native_i18n::tr(&locale, "native-notify-restarted-body"),
+        ),
+    );
+}
+
+/// Maximal stopped and couldn't point Claude Code away from it, so Claude
+/// Code fails outside Maximal until Maximal runs again or its integration is
+/// turned off. A click opens Integrations → Apps (Claude Code), retrying
+/// startup first while Maximal is stopped.
+fn fire_revert_failed_notification(app: &AppHandle) {
+    let locale = app.state::<LocaleState>().get();
+    show_os_notification(
+        app,
+        notifications::OsNotice::of_kind(
+            "claude-code-revert",
+            native_i18n::tr(&locale, "native-notify-claude-code-revert-title"),
+            native_i18n::tr(&locale, "native-notify-claude-code-revert-body"),
         ),
     );
 }

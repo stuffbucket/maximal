@@ -36,9 +36,7 @@ tauri-plugin-native-notify = { path = "../../packages/tauri-plugin-native-notify
 # Enforces one running process per Tauri identifier and routes second-launch
 # argv to the first instance. The second process exits after notification;
 # development replacement is handled by the external app:dev launcher.
-# `deep-link` feature is opt-in scaffolding for a future deep-link
-# integration; it's cheap (no extra runtime cost) and harmless today.
-tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
+tauri-plugin-single-instance = "2"
 # Persists only the unified main window's size, position, and maximized state.
 # Visibility stays owned by the close-to-tray lifecycle; decorations and
 # fullscreen remain builder/user-session concerns rather than restored state.

@@ -205,6 +205,24 @@ impl NoticeTarget {
         self
     }
 
+    pub(super) fn rules() -> Self {
+        Self {
+            surface: "rules".into(),
+            path: "rules".into(),
+            focus: None,
+            open: None,
+        }
+    }
+
+    /// Where a request from a tray attention source is answered: the Rules
+    /// surface for budget approvals, else the plugin's Connectors page.
+    pub(super) fn for_attention_source(source: &str) -> Self {
+        match source {
+            "budget" => Self::rules(),
+            plugin => Self::settings(&format!("connectors/{plugin}")),
+        }
+    }
+
     /// The location hash (without `#`) that opens it, built like
     /// `targetHash` in src/lib/notify/target.ts:
     /// `<path>[?focus=<item>&open=<detail|request>]`, each segment and the
@@ -292,6 +310,9 @@ pub(super) fn target_for_kind(kind: &str) -> Option<NoticeTarget> {
         "plugin" => Some(NoticeTarget::settings("connectors")),
         "update" => Some(NoticeTarget::settings("system")),
         "working" => Some(NoticeTarget::settings("apps")),
+        "restarted" => Some(NoticeTarget::settings("diagnostics")),
+        // Claude Code is still set to use a stopped Maximal.
+        "claude-code-revert" => Some(NoticeTarget::settings("apps").focused("claude-code")),
         _ => None,
     }
 }
@@ -427,6 +448,12 @@ impl OsNotice {
         }
     }
 
+    /// The same notification, opening `target` instead of its kind's place.
+    pub(super) fn at(mut self, target: NoticeTarget) -> Self {
+        self.target = target.hash().or(self.target);
+        self
+    }
+
     /// A notice from the sidecar: worded by `notice_wording`, at its level,
     /// opening its target (else Connectors, as any plugin notification).
     pub(super) fn from_sidecar(
@@ -527,8 +554,9 @@ pub(super) fn attention_for_kind(kind: &str) -> NoticeAttention {
         // The person just started Maximal, or it only confirms that apps
         // were set up: the banner is enough.
         "startup" | "working" => NoticeAttention::level(Attention::None),
-        // Maximal can't run at all until the person looks.
-        "failed-start" => NoticeAttention::level(Attention::Critical),
+        // Maximal can't run at all until the person looks: it couldn't
+        // start, or it kept stopping and the shell stopped restarting it.
+        "failed-start" | "stopped" => NoticeAttention::level(Attention::Critical),
         // A connector or a FigJam panel may need an answer.
         "plugin" => NoticeAttention {
             level: Attention::Informational,
@@ -772,6 +800,35 @@ mod tests {
         assert_eq!(hash("working").as_deref(), Some("apps"));
         assert_eq!(hash("startup"), None);
         assert_eq!(hash(""), None);
+        assert_eq!(hash("restarted").as_deref(), Some("diagnostics"));
+        assert_eq!(
+            hash("claude-code-revert").as_deref(),
+            Some("apps?focus=claude-code")
+        );
+        assert_eq!(hash("stopped"), None);
+    }
+
+    #[test]
+    fn a_tray_action_s_failure_opens_where_its_request_is_answered() {
+        let hash = |source: &str| NoticeTarget::for_attention_source(source).hash();
+        assert_eq!(hash("figjam").as_deref(), Some("connectors/figjam"));
+        assert_eq!(hash("budget").as_deref(), Some("rules"));
+        let notice = OsNotice::of_kind("action-failed", "t".into(), "b".into())
+            .at(NoticeTarget::for_attention_source("figjam"));
+        assert_eq!(notice.target.as_deref(), Some("connectors/figjam"));
+    }
+
+    #[test]
+    fn a_stopped_sidecar_asks_for_critical_attention() {
+        assert_eq!(attention_for_kind("stopped").level, Attention::Critical);
+        assert_eq!(
+            attention_for_kind("failed-start").level,
+            Attention::Critical
+        );
+        assert_eq!(
+            attention_for_kind("restarted").level,
+            Attention::Informational
+        );
     }
 
     #[test]

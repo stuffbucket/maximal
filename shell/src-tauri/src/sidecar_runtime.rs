@@ -41,6 +41,224 @@ pub(super) enum RuntimeEvent {
     Ready(SidecarEndpoint),
     BootStatus(String),
     Exit(i32),
+    /// A sidecar restarted after a crash came back, and the crashes are
+    /// frequent enough to say so (`CrashHistory::recovered`).
+    RecoveredFromCrash,
+    /// Maximal stopped and couldn't point Claude Code away from it
+    /// (`maximal app claude-code --disable` failed).
+    ClaudeCodeRevertFailed,
+}
+
+/// How long the shell waits before each automatic restart after the
+/// sidecar stops unexpectedly: the first crash in `CRASH_WINDOW` restarts at
+/// once, later ones back off. One more crash inside the window gives up.
+pub(super) const CRASH_RESTART_DELAYS: [Duration; 4] = [
+    Duration::ZERO,
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+/// The span in which crashes count toward the restart limit.
+pub(super) const CRASH_WINDOW: Duration = Duration::from_secs(120);
+/// An error line counts as a crash's reason only if the crashed process
+/// printed it this shortly before it exited.
+const CRASH_REASON_WINDOW: Duration = Duration::from_secs(15);
+
+/// What to do about one unexpected exit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CrashDecision {
+    /// Start a replacement after `delay`; `attempt` counts from 1.
+    Restart { attempt: usize, delay: Duration },
+    /// Too many crashes in `CRASH_WINDOW`: stay stopped until the person
+    /// retries.
+    GiveUp,
+}
+
+/// Recent unexpected exits, for the restart backoff and the crash-loop cap.
+#[derive(Debug, Default)]
+pub(super) struct CrashHistory {
+    crashes: std::collections::VecDeque<std::time::Instant>,
+    announced_at: Option<std::time::Instant>,
+    gave_up: bool,
+    /// The running state the sidecar had when it crashed, until a restart
+    /// reports a running state again (`resumes`).
+    crashed_in: Option<SidecarState>,
+}
+
+impl CrashHistory {
+    fn prune(&mut self, now: std::time::Instant) {
+        while self
+            .crashes
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= CRASH_WINDOW)
+        {
+            self.crashes.pop_front();
+        }
+    }
+
+    /// Count a crash at `now` and say whether to restart, and when.
+    pub(super) fn record_crash(&mut self, now: std::time::Instant) -> CrashDecision {
+        self.prune(now);
+        self.crashes.push_back(now);
+        match CRASH_RESTART_DELAYS.get(self.crashes.len() - 1) {
+            Some(&delay) => CrashDecision::Restart {
+                attempt: self.crashes.len(),
+                delay,
+            },
+            None => {
+                self.gave_up = true;
+                CrashDecision::GiveUp
+            }
+        }
+    }
+
+    /// A restarted sidecar is ready. True when it's worth telling the
+    /// person: a single crash that recovered at once isn't, a second crash
+    /// inside `CRASH_WINDOW` is, at most once per window.
+    pub(super) fn recovered(&mut self, now: std::time::Instant) -> bool {
+        self.prune(now);
+        let announce = self.crashes.len() >= 2
+            && self
+                .announced_at
+                .is_none_or(|at| now.saturating_duration_since(at) >= CRASH_WINDOW);
+        if announce {
+            self.announced_at = Some(now);
+        }
+        announce
+    }
+
+    /// A restart couldn't come up (it didn't get ready, or couldn't spawn).
+    pub(super) fn give_up(&mut self) {
+        self.gave_up = true;
+    }
+
+    /// Remember the state a crash interrupted, if it was a running one.
+    pub(super) fn crashed_while(&mut self, state: SidecarState) {
+        if matches!(
+            state,
+            SidecarState::RunningAuthenticated | SidecarState::RunningUnauthenticated
+        ) {
+            self.crashed_in = Some(state);
+        }
+    }
+
+    /// The shell reaches a running state: true when it is the one a crash
+    /// interrupted, so the restart only resumes it and announcements for
+    /// entering it (the sign-in nudge) aren't repeated. Any running state
+    /// ends the recovery.
+    pub(super) fn resumes(&mut self, state: SidecarState) -> bool {
+        if !matches!(
+            state,
+            SidecarState::RunningAuthenticated | SidecarState::RunningUnauthenticated
+        ) {
+            return false;
+        }
+        self.crashed_in.take() == Some(state)
+    }
+
+    /// Whether the sidecar is stopped because it kept stopping after it
+    /// had been running (rather than because it never started).
+    pub(super) fn gave_up(&self) -> bool {
+        self.gave_up
+    }
+}
+
+/// The shell's `CrashHistory`, shared by the exit handler, the restart
+/// timer and the presentation that words the Failed notification.
+pub(super) struct CrashSupervisor(Mutex<CrashHistory>);
+
+impl CrashSupervisor {
+    pub(super) fn new() -> Self {
+        Self(Mutex::new(CrashHistory::default()))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, CrashHistory> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(super) fn gave_up(&self) -> bool {
+        self.lock().gave_up()
+    }
+
+    /// `CrashHistory::resumes`.
+    pub(super) fn resumes(&self, state: SidecarState) -> bool {
+        self.lock().resumes(state)
+    }
+
+    fn reset(&self) {
+        *self.lock() = CrashHistory::default();
+    }
+}
+
+/// The facts about one sidecar exit that decide what happens next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ExitFacts {
+    /// An update or Windows Quit stopped it and waits for the exit.
+    pub(super) handed_off: bool,
+    /// The shell stopped it because its start already failed.
+    pub(super) failure_stop: bool,
+    /// `respawn_sidecar` stopped it to start a replacement.
+    pub(super) restarting: bool,
+    /// The shell itself is quitting.
+    pub(super) exiting: bool,
+    /// Exit code 0.
+    pub(super) clean: bool,
+    /// It had printed a valid ready line (it was running).
+    pub(super) was_ready: bool,
+    /// It was itself an automatic restart after a crash.
+    pub(super) recovery: bool,
+    pub(super) profile: AppProfile,
+}
+
+/// What a sidecar exit means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExitKind {
+    /// Its owner (an update, Windows Quit) handles it.
+    HandedOff,
+    /// Stays Failed: the shell stopped a start that had already failed.
+    FailureStop,
+    /// A deliberate restart: start the replacement.
+    Replace,
+    /// A clean exit: the whole app shuts down.
+    Shutdown,
+    /// Killed while the shell quits: nothing more to do.
+    Quitting,
+    /// Never got running (or a development shell): the startup-failure path.
+    StartFailed,
+    /// Stopped unexpectedly after it was running, or while coming back from
+    /// that: restart it (`CrashHistory`).
+    Crashed,
+}
+
+pub(super) fn classify_exit(facts: ExitFacts) -> ExitKind {
+    if facts.handed_off {
+        ExitKind::HandedOff
+    } else if facts.failure_stop {
+        ExitKind::FailureStop
+    } else if facts.restarting {
+        ExitKind::Replace
+    } else if facts.clean {
+        ExitKind::Shutdown
+    } else if facts.exiting {
+        ExitKind::Quitting
+    } else if facts.profile != AppProfile::Development && (facts.was_ready || facts.recovery) {
+        // Development shells exit after a crash instead, so `app:dev` can
+        // replace them.
+        ExitKind::Crashed
+    } else {
+        ExitKind::StartFailed
+    }
+}
+
+/// The exit status as a failure reason, for when the process said nothing.
+pub(super) fn describe_exit(code: Option<i32>, signal: Option<i32>) -> String {
+    match (code, signal) {
+        (_, Some(signal)) => format!("The proxy was stopped by signal {signal}"),
+        (Some(code), None) => format!("The proxy exited with code {code}"),
+        (None, None) => "The proxy exited".to_string(),
+    }
 }
 
 pub(super) struct RuntimeEvents(tokio::sync::mpsc::UnboundedSender<RuntimeEvent>);
@@ -223,6 +441,7 @@ struct EndpointState {
     generation: u64,
     selected_port: Option<u16>,
     current: Option<SidecarEndpoint>,
+    pending: bool,
     capability_ports: HashSet<u16>,
 }
 
@@ -238,6 +457,7 @@ impl ManagedEndpoint {
             generation: 0,
             selected_port: None,
             current: None,
+            pending: false,
             capability_ports: HashSet::new(),
         }))
     }
@@ -258,18 +478,20 @@ impl ManagedEndpoint {
         }
     }
 
-    fn begin_generation(&self, profile: AppProfile) -> SpawnGeneration {
+    fn begin_generation(&self, profile: AppProfile, recovery: bool) -> SpawnGeneration {
         // Generate before locking: nothing that can panic runs under the lock.
         let nonce = generate_nonce();
         let mut state = self.lock();
         state.generation = state.generation.wrapping_add(1);
         state.current = None;
+        state.pending = true;
         SpawnGeneration {
             generation: state.generation,
             requested_port: state
                 .selected_port
                 .unwrap_or_else(|| profile.initial_port()),
             nonce,
+            recovery,
         }
     }
 
@@ -277,17 +499,30 @@ impl ManagedEndpoint {
         self.lock().current
     }
 
+    /// Whether `generation` is the newest one and has an endpoint.
+    fn is_active(&self, generation: u64) -> bool {
+        self.lock()
+            .current
+            .is_some_and(|endpoint| endpoint.generation == generation)
+    }
+
+    /// Whether no generation has started since `generation`.
+    fn is_latest(&self, generation: u64) -> bool {
+        self.lock().generation == generation
+    }
+
     fn is_pending(&self, generation: u64) -> bool {
         let state = self.lock();
-        state.generation == generation && state.current.is_none()
+        state.generation == generation && state.pending
     }
 
     fn expire_pending(&self, generation: u64) -> bool {
         let mut state = self.lock();
-        if state.generation != generation || state.current.is_some() {
+        if state.generation != generation || !state.pending {
             return false;
         }
         state.generation = state.generation.wrapping_add(1);
+        state.pending = false;
         true
     }
 
@@ -295,6 +530,7 @@ impl ManagedEndpoint {
         let mut state = self.lock();
         if state.generation == generation {
             state.current = None;
+            state.pending = false;
         }
     }
 
@@ -325,11 +561,12 @@ impl ManagedEndpoint {
 
     fn activate(&self, generation: u64, port: u16) -> bool {
         let mut state = self.lock();
-        if state.generation != generation || state.current.is_some() {
+        if state.generation != generation || !state.pending {
             return false;
         }
         state.selected_port = Some(port);
         state.current = Some(SidecarEndpoint { generation, port });
+        state.pending = false;
         true
     }
 }
@@ -339,6 +576,8 @@ struct SpawnGeneration {
     generation: u64,
     requested_port: u16,
     nonce: String,
+    /// Started automatically after the previous generation crashed.
+    recovery: bool,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -719,24 +958,85 @@ impl SidecarHandoff {
     }
 }
 
-/// Holds the most recent error-looking line the sidecar printed to stderr,
-/// so a Starting→Failed transition can tell the user *why* it failed (on the
-/// splash and in the OS notification) instead of a generic "couldn't start".
-/// Cleared when a retry begins so a stale reason can't haunt a fresh attempt.
-pub(super) struct LastSidecarError(Mutex<Option<String>>);
+/// Holds the most recent failure reason, so a transition to Failed can tell
+/// the user *why* (on the splash and in the OS notification) instead of a
+/// generic "couldn't start". A reason is current only for the attempt that
+/// produced it: it is cleared when a retry begins and when a generation gets
+/// ready, and a crash replaces it with what that process printed just before
+/// it exited, or else its exit status (`reason_for_exit`).
+pub(super) struct LastSidecarError(Mutex<Option<SidecarError>>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SidecarError {
+    reason: String,
+    /// The generation that printed it; 0 for a reason the shell found.
+    generation: u64,
+    at: std::time::Instant,
+}
 
 impl LastSidecarError {
     pub(super) fn new() -> Self {
         Self(Mutex::new(None))
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<SidecarError>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// A reason the shell itself determined, current as of now.
     fn set(&self, reason: Option<String>) {
-        *self.0.lock().expect("sidecar-error mutex poisoned") = reason;
+        *self.lock() = reason.map(|reason| SidecarError {
+            reason,
+            generation: 0,
+            at: std::time::Instant::now(),
+        });
+    }
+
+    /// An error line one generation printed.
+    fn note(&self, generation: u64, reason: String) {
+        *self.lock() = Some(SidecarError {
+            reason,
+            generation,
+            at: std::time::Instant::now(),
+        });
     }
 
     pub(super) fn get(&self) -> Option<String> {
-        self.0.lock().expect("sidecar-error mutex poisoned").clone()
+        self.lock().as_ref().map(|error| error.reason.clone())
     }
+
+    /// Replace the reason with this crash's own: the line `generation`
+    /// printed within `CRASH_REASON_WINDOW` of `now`, else the exit status.
+    fn settle_for_exit(
+        &self,
+        generation: u64,
+        now: std::time::Instant,
+        exit_status: String,
+    ) -> String {
+        let mut slot = self.lock();
+        let reason = reason_for_exit(slot.as_ref(), generation, now).unwrap_or(exit_status);
+        *slot = Some(SidecarError {
+            reason: reason.clone(),
+            generation: 0,
+            at: now,
+        });
+        reason
+    }
+}
+
+/// The remembered error line, if `generation` printed it shortly before `now`.
+fn reason_for_exit(
+    last: Option<&SidecarError>,
+    generation: u64,
+    now: std::time::Instant,
+) -> Option<String> {
+    last.filter(|error| {
+        error.generation == generation
+            && now.saturating_duration_since(error.at) <= CRASH_REASON_WINDOW
+    })
+    .map(|error| error.reason.clone())
 }
 
 /// Tracks the current SidecarState behind a Mutex so the polling task
@@ -993,6 +1293,13 @@ pub(super) struct SetupStatusResponse {
     pub(super) checks: SetupChecks,
 }
 pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
+    spawn_generation(app, false)
+}
+
+/// Start one sidecar generation; `recovery` marks an automatic restart after
+/// a crash. Every start, first or restart, goes through here, so containment,
+/// the readiness nonce, the port and the capability are the same each time.
+fn spawn_generation(app: &AppHandle, recovery: bool) -> tauri::Result<()> {
     // sidecar("maximal") resolves `maximal` next to this executable: the
     // arch-suffixed `bundle.externalBin` copy Tauri places there on macOS and
     // Windows, and the `maximal` package's /usr/bin/maximal for the Linux
@@ -1001,7 +1308,9 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
     let data_dir = app_data_dir(app).ok_or_else(|| {
         tauri::Error::Anyhow(std::io::Error::other("the app-data directory is not resolved").into())
     })?;
-    let spawn = app.state::<ManagedEndpoint>().begin_generation(profile);
+    let spawn = app
+        .state::<ManagedEndpoint>()
+        .begin_generation(profile, recovery);
     let port = spawn.requested_port.to_string();
     let identifier = app.config().identifier.clone();
     let args = if profile == AppProfile::Production {
@@ -1070,10 +1379,15 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
                     // reason for the splash + notification. Best-effort heuristic
                     // over consola's output; falls back to a generic message.
                     if let Some(reason) = extract_error_reason(&text) {
-                        handle.state::<LastSidecarError>().set(Some(reason));
+                        handle
+                            .state::<LastSidecarError>()
+                            .note(event_spawn.generation, reason);
                     }
                 }
                 CommandEvent::Terminated(payload) => {
+                    let was_ready = handle
+                        .state::<ManagedEndpoint>()
+                        .is_active(event_spawn.generation);
                     handle
                         .state::<Sidecar>()
                         .clear_generation(event_spawn.generation);
@@ -1081,99 +1395,13 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
                         .state::<ManagedEndpoint>()
                         .clear_generation(event_spawn.generation);
                     eprintln!("[maximal] sidecar exited: {:?}", payload);
-                    // An owning lifecycle (in-place update or Windows Quit)
-                    // stopped it and is waiting for proof that it is gone. Hand
-                    // off the event and leave the app-level decision to that caller.
-                    if let Some(tx) = handle.state::<SidecarHandoff>().take() {
-                        let _ = tx.send(());
-                        break;
-                    }
-                    // A startup timeout or capability failure deliberately
-                    // stopped this generation. Its clean SIGTERM exit must keep
-                    // the shell's Failed state instead of quitting the app.
-                    if handle
-                        .state::<SidecarFailureStop>()
-                        .consume(event_spawn.generation)
-                    {
-                        eprintln!("[maximal] (startup failure — keeping the app in Failed)");
-                        break;
-                    }
-                    // Intentional restart (account switch / sign-in / sign-out
-                    // reboot)? Start the replacement only after this termination
-                    // event proves the old listener released the persisted port.
-                    if handle
-                        .state::<SidecarRestarting>()
-                        .consume(event_spawn.generation)
-                    {
-                        eprintln!("[maximal] intentional restart — starting replacement");
-                        if let Err(err) = spawn_sidecar(&handle) {
-                            eprintln!("[shell] sidecar respawn failed: {err}");
-                            send_event(&handle, RuntimeEvent::State(SidecarState::Failed));
-                        }
-                        break;
-                    }
-                    let profile = *handle.state::<AppProfile>();
-                    if payload.code != Some(0)
-                        && !handle.state::<RuntimeExiting>().get()
-                        && profile != AppProfile::Production
-                        && handle.state::<ManagedEndpoint>().prepare_dynamic_retry(
-                            event_spawn.generation,
-                            event_spawn.requested_port,
-                        )
-                    {
-                        eprintln!(
-                            "[shell] preferred port {} failed before readiness; retrying with a kernel-selected port",
-                            event_spawn.requested_port
-                        );
-                        if let Some(data_dir) = app_data_dir(&handle) {
-                            if let Err(err) = std::fs::remove_file(preferred_port_file(&data_dir)) {
-                                if err.kind() != std::io::ErrorKind::NotFound {
-                                    eprintln!(
-                                        "[shell] could not clear failed preferred port: {err}"
-                                    );
-                                }
-                            }
-                        }
-                        send_event(&handle, RuntimeEvent::State(SidecarState::Starting));
-                        if let Err(err) = spawn_sidecar(&handle) {
-                            eprintln!("[shell] dynamic-port retry failed: {err}");
-                            send_event(&handle, RuntimeEvent::State(SidecarState::Failed));
-                        }
-                        break;
-                    }
-                    // Clean exit signals an intentional shutdown — either
-                    // we just sent SIGTERM via kill_sidecar (Quit flow),
-                    // or an external caller hit /_internal/shutdown
-                    // (a fresh `bun run app:dev` evicting a previous
-                    // session, the `maximal start --replace` CLI flow,
-                    // etc.). In both cases the user wants the WHOLE app
-                    // to come down, not a tray + windows stranded over a
-                    // dead backend. handle.exit(0) is idempotent so
-                    // overlapping with our own ExitRequested path is
-                    // fine.
-                    //
-                    // A clean sidecar exit is an intentional whole-app shutdown.
-                    // Development shells also exit after a crash so the external
-                    // app:dev launcher can replace them without signaling a stale
-                    // recorded PID. Production/test builds keep the tray alive in
-                    // Failed state so the user can inspect logs and retry.
-                    if payload.code == Some(0) {
-                        send_event(&handle, RuntimeEvent::Exit(0));
-                    } else {
-                        // Crash / SIGKILL: the sidecar never reached its
-                        // graceful-shutdown reconciler, so a Claude Code
-                        // base URL it wrote may be stranded over a now-dead
-                        // proxy. We outlive the sidecar, so revert it on its
-                        // behalf via the shared CLI subcommand. Ownership-
-                        // guarded and intent-neutral: it only removes the
-                        // base URL we wrote, and leaves the persisted routing
-                        // intent alone so a future restart re-applies it.
-                        let exit_after_revert = profile == AppProfile::Development;
-                        reconcile_claude_code_revert(&handle, exit_after_revert);
-                        if !exit_after_revert {
-                            send_event(&handle, RuntimeEvent::State(SidecarState::Failed));
-                        }
-                    }
+                    handle_sidecar_exit(
+                        &handle,
+                        &event_spawn,
+                        payload.code,
+                        payload.signal,
+                        was_ready,
+                    );
                     break;
                 }
                 _ => {}
@@ -1183,11 +1411,17 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
 
     let timeout_handle = app.clone();
     let generation = spawn.generation;
+    let recovery = spawn.recovery;
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SIDECAR_READY_TIMEOUT).await;
-        if timeout_handle
-            .state::<ManagedEndpoint>()
-            .expire_pending(generation)
+        // Only a process that is still running without a ready line has
+        // timed out; one that already exited was handled by its exit (a
+        // crash restart may be waiting on this very generation).
+        let still_running = timeout_handle.state::<Sidecar>().generation() == Some(generation);
+        if still_running
+            && timeout_handle
+                .state::<ManagedEndpoint>()
+                .expire_pending(generation)
         {
             let reason = format!(
                 "sidecar did not emit a valid {READY_MARKER} line within {} seconds",
@@ -1195,6 +1429,10 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
             );
             eprintln!("[shell] {reason}");
             timeout_handle.state::<LastSidecarError>().set(Some(reason));
+            if recovery {
+                // A restart after a crash that never came up: stop retrying.
+                timeout_handle.state::<CrashSupervisor>().lock().give_up();
+            }
             timeout_handle
                 .state::<SidecarFailureStop>()
                 .begin(generation);
@@ -1204,6 +1442,176 @@ pub(super) fn spawn_sidecar(app: &AppHandle) -> tauri::Result<()> {
     });
 
     Ok(())
+}
+
+/// Decide what one sidecar exit means (`classify_exit`) and act on it.
+fn handle_sidecar_exit(
+    handle: &AppHandle,
+    spawn: &SpawnGeneration,
+    code: Option<i32>,
+    signal: Option<i32>,
+    was_ready: bool,
+) {
+    let profile = *handle.state::<AppProfile>();
+    // An owning lifecycle (in-place update or Windows Quit) stopped it and is
+    // waiting for proof that it is gone. Hand off the event and leave the
+    // app-level decision to that caller.
+    let handoff = handle.state::<SidecarHandoff>().take();
+    let facts = ExitFacts {
+        handed_off: handoff.is_some(),
+        failure_stop: handle
+            .state::<SidecarFailureStop>()
+            .consume(spawn.generation),
+        restarting: handle
+            .state::<SidecarRestarting>()
+            .consume(spawn.generation),
+        exiting: handle.state::<RuntimeExiting>().get(),
+        clean: code == Some(0),
+        was_ready,
+        recovery: spawn.recovery,
+        profile,
+    };
+    match classify_exit(facts) {
+        ExitKind::HandedOff => {
+            if let Some(tx) = handoff {
+                let _ = tx.send(());
+            }
+        }
+        // A startup timeout or capability failure deliberately stopped this
+        // generation. Its exit must keep the shell's Failed state instead of
+        // quitting the app.
+        ExitKind::FailureStop => {
+            eprintln!("[maximal] (startup failure — keeping the app in Failed)");
+        }
+        // Intentional restart (account switch / sign-in / sign-out reboot)?
+        // Start the replacement only after this termination event proves
+        // the old listener released the persisted port.
+        ExitKind::Replace => {
+            eprintln!("[maximal] intentional restart — starting replacement");
+            if let Err(err) = spawn_sidecar(handle) {
+                eprintln!("[shell] sidecar respawn failed: {err}");
+                send_event(handle, RuntimeEvent::State(SidecarState::Failed));
+            }
+        }
+        // A clean exit signals an intentional shutdown: either kill_sidecar's
+        // SIGTERM (Quit) or an external caller hit /_internal/shutdown (a
+        // fresh `bun run app:dev` evicting a previous session, the `maximal
+        // start --replace` CLI flow). The user wants the WHOLE app to come
+        // down, not a tray over a dead backend. handle.exit(0) is idempotent,
+        // so overlapping with our own ExitRequested path is fine.
+        ExitKind::Shutdown => send_event(handle, RuntimeEvent::Exit(0)),
+        // Quit escalated to a hard kill. Nothing restarts; the revert below
+        // still undoes a Claude Code base URL the sidecar couldn't.
+        ExitKind::Quitting => reconcile_claude_code_revert(handle, RevertThen::Nothing),
+        ExitKind::Crashed => {
+            let now = std::time::Instant::now();
+            let reason = handle.state::<LastSidecarError>().settle_for_exit(
+                spawn.generation,
+                now,
+                describe_exit(code, signal),
+            );
+            let interrupted = handle.state::<AppStatus>().get();
+            let supervisor = handle.state::<CrashSupervisor>();
+            let decision = {
+                let mut history = supervisor.lock();
+                history.crashed_while(interrupted);
+                history.record_crash(now)
+            };
+            match decision {
+                CrashDecision::Restart { attempt, delay } => {
+                    eprintln!(
+                        "[shell] sidecar stopped unexpectedly ({reason}); restart {attempt} in {delay:?}"
+                    );
+                    // No Claude Code revert here: the replacement re-applies
+                    // the routing it owns at boot, and a revert racing that
+                    // boot could undo it while Maximal runs.
+                    send_event(handle, RuntimeEvent::State(SidecarState::Starting));
+                    schedule_crash_restart(handle, spawn.generation, delay);
+                }
+                CrashDecision::GiveUp => {
+                    eprintln!("[shell] sidecar kept stopping ({reason}); not restarting it again");
+                    reconcile_claude_code_revert(handle, RevertThen::Report);
+                    send_event(handle, RuntimeEvent::State(SidecarState::Failed));
+                }
+            }
+        }
+        ExitKind::StartFailed => {
+            if !was_ready
+                && profile != AppProfile::Production
+                && handle
+                    .state::<ManagedEndpoint>()
+                    .prepare_dynamic_retry(spawn.generation, spawn.requested_port)
+            {
+                eprintln!(
+                    "[shell] preferred port {} failed before readiness; retrying with a kernel-selected port",
+                    spawn.requested_port
+                );
+                if let Some(data_dir) = app_data_dir(handle) {
+                    if let Err(err) = std::fs::remove_file(preferred_port_file(&data_dir)) {
+                        if err.kind() != std::io::ErrorKind::NotFound {
+                            eprintln!("[shell] could not clear failed preferred port: {err}");
+                        }
+                    }
+                }
+                send_event(handle, RuntimeEvent::State(SidecarState::Starting));
+                if let Err(err) = spawn_sidecar(handle) {
+                    eprintln!("[shell] dynamic-port retry failed: {err}");
+                    send_event(handle, RuntimeEvent::State(SidecarState::Failed));
+                }
+                return;
+            }
+            // The sidecar never reached its graceful-shutdown reconciler, so a
+            // Claude Code base URL it wrote may be stranded over a dead proxy.
+            // We outlive it, so revert on its behalf via the shared CLI
+            // subcommand: ownership-guarded and intent-neutral (it removes only
+            // the base URL we wrote and keeps the routing intent, so a later
+            // start re-applies it). Development shells then exit so the
+            // external app:dev launcher can replace them without signaling a
+            // stale recorded PID; production and test builds keep the tray in
+            // Failed so the user can inspect logs and retry.
+            if profile == AppProfile::Development {
+                reconcile_claude_code_revert(handle, RevertThen::Exit);
+            } else {
+                handle.state::<LastSidecarError>().settle_for_exit(
+                    spawn.generation,
+                    std::time::Instant::now(),
+                    describe_exit(code, signal),
+                );
+                reconcile_claude_code_revert(handle, RevertThen::Report);
+                send_event(handle, RuntimeEvent::State(SidecarState::Failed));
+            }
+        }
+    }
+}
+
+/// Start a replacement for `crashed` after `delay`, unless something else
+/// has started a sidecar since (Retry, a deliberate restart) or the shell is
+/// quitting. The replacement goes through `spawn_generation` like every
+/// start, on the same selected port.
+fn schedule_crash_restart(app: &AppHandle, crashed: u64, delay: Duration) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        let superseded = app.state::<RuntimeExiting>().get()
+            || !app.state::<ManagedEndpoint>().is_latest(crashed)
+            || app.state::<Sidecar>().generation().is_some();
+        if superseded {
+            eprintln!(
+                "[shell] automatic restart skipped: the sidecar was started or stopped since"
+            );
+            return;
+        }
+        if let Err(err) = spawn_generation(&app, true) {
+            let reason = format!("could not restart the proxy: {err}");
+            eprintln!("[shell] {reason}");
+            app.state::<LastSidecarError>().set(Some(reason));
+            app.state::<CrashSupervisor>().lock().give_up();
+            reconcile_claude_code_revert(&app, RevertThen::Report);
+            send_event(&app, RuntimeEvent::State(SidecarState::Failed));
+        }
+    });
 }
 
 fn handle_sidecar_stdout(app: &AppHandle, spawn: &SpawnGeneration, identifier: &str, raw: &str) {
@@ -1254,6 +1662,18 @@ fn handle_sidecar_stdout(app: &AppHandle, spawn: &SpawnGeneration, identifier: &
             endpoints.mark_capability(ready.port);
         }
         if endpoints.activate(spawn.generation, ready.port) {
+            // Running: an earlier failure reason no longer applies.
+            app.state::<LastSidecarError>().set(None);
+            if spawn.recovery {
+                eprintln!("[shell] sidecar restarted after a crash");
+                let announce = app
+                    .state::<CrashSupervisor>()
+                    .lock()
+                    .recovered(std::time::Instant::now());
+                if announce {
+                    send_event(app, RuntimeEvent::RecoveredFromCrash);
+                }
+            }
             send_event(
                 app,
                 RuntimeEvent::Ready(SidecarEndpoint {
@@ -1281,21 +1701,35 @@ fn register_remote_capability(app: &AppHandle, port: u16) -> tauri::Result<()> {
         .permission("core:window:default")
         .permission("core:window:allow-start-dragging")
         .permission("core:window:allow-internal-toggle-maximize")
-        .permission("core:webview:allow-create-webview-window")
         .permission("opener:default")
         .permission("default");
     app.add_capability(capability)
 }
 
-/// Run `maximal app claude-code --disable` as a one-shot sidecar
-/// command. Called when the proxy sidecar *crashes* (non-zero exit) — it
-/// can't revert its own Claude Code base URL in that path, so the shell
-/// does it. Best-effort: a missing binary or non-zero exit is logged and
-/// swallowed (the worst case is a stranded base URL the next clean boot
-/// re-applies or the user toggles off). Fire-and-forget on a Tokio task so
-/// the Terminated handler stays synchronous. Development waits for this
-/// one-shot before exiting, allowing app:dev to replace the failed shell.
-fn reconcile_claude_code_revert(app: &AppHandle, exit_after: bool) {
+/// What happens after the shell's Claude Code revert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RevertThen {
+    /// The shell is quitting anyway: only log a failure.
+    Nothing,
+    /// The shell stays up over a stopped sidecar: a failure is reported
+    /// (`RuntimeEvent::ClaudeCodeRevertFailed`), because Claude Code is left
+    /// pointing at a proxy that isn't there.
+    Report,
+    /// A development shell: exit with code 1 once the revert finishes.
+    Exit,
+}
+
+/// Run `maximal app claude-code --disable` as a one-shot sidecar command,
+/// when the proxy sidecar stopped without reaching its own graceful revert
+/// and won't be restarted. Best-effort: a missing binary, a non-zero exit or
+/// a 5 s timeout is logged, and reported when `then` says so. Fire-and-forget
+/// on a Tokio task so the Terminated handler stays synchronous.
+fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
+    let finish = move |app: &AppHandle, ok: bool| match then {
+        RevertThen::Exit => send_event(app, RuntimeEvent::Exit(1)),
+        RevertThen::Report if !ok => send_event(app, RuntimeEvent::ClaudeCodeRevertFailed),
+        RevertThen::Report | RevertThen::Nothing => {}
+    };
     let command = match (app.shell().sidecar("maximal"), app_data_dir(app)) {
         (Ok(c), Some(data_dir)) => c
             .args(["app", "claude-code", "--disable"])
@@ -1304,16 +1738,12 @@ fn reconcile_claude_code_revert(app: &AppHandle, exit_after: bool) {
             .env("COPILOT_API_HOME", data_dir.as_os_str()),
         (Ok(_), None) => {
             eprintln!("[shell] could not build claude-code revert command: the app-data directory is not resolved");
-            if exit_after {
-                send_event(app, RuntimeEvent::Exit(1));
-            }
+            finish(app, false);
             return;
         }
         (Err(err), _) => {
             eprintln!("[shell] could not build claude-code revert command: {err}");
-            if exit_after {
-                send_event(app, RuntimeEvent::Exit(1));
-            }
+            finish(app, false);
             return;
         }
     };
@@ -1321,9 +1751,7 @@ fn reconcile_claude_code_revert(app: &AppHandle, exit_after: bool) {
         Ok(spawned) => spawned,
         Err(err) => {
             eprintln!("[shell] claude-code revert failed to start: {err}");
-            if exit_after {
-                send_event(app, RuntimeEvent::Exit(1));
-            }
+            finish(app, false);
             return;
         }
     };
@@ -1346,21 +1774,22 @@ fn reconcile_claude_code_revert(app: &AppHandle, exit_after: bool) {
         })
         .await;
 
-        match completed {
+        let ok = match completed {
             Ok((Some(0), _)) => {
-                eprintln!("[shell] reverted Claude Code base URL after sidecar crash");
+                eprintln!("[shell] reverted Claude Code base URL after the sidecar stopped");
+                true
             }
             Ok((code, stderr)) => {
-                eprintln!("[shell] claude-code revert exited {code:?}: {stderr}",);
+                eprintln!("[shell] claude-code revert exited {code:?}: {stderr}");
+                false
             }
             Err(_) => {
                 eprintln!("[shell] claude-code revert exceeded 5s; terminating it");
                 let _ = child.kill();
+                false
             }
-        }
-        if exit_after {
-            send_event(&app, RuntimeEvent::Exit(1));
-        }
+        };
+        finish(&app, ok);
     });
 }
 
@@ -1740,6 +2169,8 @@ pub(super) fn retry_startup(app: &AppHandle) {
         return;
     }
     eprintln!("[shell] retry startup requested");
+    // A person asked: the automatic restarts get a fresh budget.
+    app.state::<CrashSupervisor>().reset();
     respawn_sidecar(app);
 }
 
@@ -1884,6 +2315,247 @@ mod tests {
     }
 
     #[test]
+    fn restarts_after_crashes_with_backoff_then_gives_up() {
+        use super::{CrashDecision, CrashHistory, CRASH_RESTART_DELAYS};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut history = CrashHistory::default();
+        let delays: Vec<Duration> = (0..4u64)
+            .map(
+                |i| match history.record_crash(start + Duration::from_secs(10 * i)) {
+                    CrashDecision::Restart { attempt, delay } => {
+                        assert_eq!(attempt as u64, i + 1);
+                        delay
+                    }
+                    CrashDecision::GiveUp => panic!("gave up after {i} crashes"),
+                },
+            )
+            .collect();
+        assert_eq!(delays, CRASH_RESTART_DELAYS.to_vec());
+        assert_eq!(
+            delays,
+            [0, 2, 5, 15].map(Duration::from_secs).to_vec(),
+            "immediately, then 2 s, 5 s and 15 s"
+        );
+        assert!(!history.gave_up());
+        assert_eq!(
+            history.record_crash(start + Duration::from_secs(40)),
+            CrashDecision::GiveUp
+        );
+        assert!(history.gave_up());
+    }
+
+    #[test]
+    fn crashes_older_than_the_window_stop_counting() {
+        use super::{CrashDecision, CrashHistory, CRASH_WINDOW};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut history = CrashHistory::default();
+        for i in 0..4u64 {
+            history.record_crash(start + Duration::from_secs(i));
+        }
+        // Two minutes after the first four, a crash is the first again.
+        assert_eq!(
+            history.record_crash(start + CRASH_WINDOW + Duration::from_secs(4)),
+            CrashDecision::Restart {
+                attempt: 1,
+                delay: Duration::ZERO
+            }
+        );
+        // A sidecar that crashes now and then is restarted every time.
+        let mut sparse = CrashHistory::default();
+        for i in 0..20u32 {
+            let at = start + CRASH_WINDOW * i;
+            assert!(matches!(
+                sparse.record_crash(at),
+                CrashDecision::Restart { attempt: 1, .. }
+            ));
+        }
+        assert!(!sparse.gave_up());
+    }
+
+    #[test]
+    fn a_single_quick_recovery_is_quiet_and_repeats_are_announced_once() {
+        use super::{CrashHistory, CRASH_WINDOW};
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut history = CrashHistory::default();
+        history.record_crash(start);
+        assert!(!history.recovered(start + Duration::from_secs(1)));
+        history.record_crash(start + Duration::from_secs(30));
+        assert!(history.recovered(start + Duration::from_secs(33)));
+        history.record_crash(start + Duration::from_secs(40));
+        assert!(
+            !history.recovered(start + Duration::from_secs(46)),
+            "one announcement per window"
+        );
+        // Long after, a lone crash is quiet again.
+        let later = start + CRASH_WINDOW * 3;
+        history.record_crash(later);
+        assert!(!history.recovered(later + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_restart_resumes_only_the_state_the_crash_interrupted() {
+        use super::{CrashHistory, SidecarState};
+        let mut history = CrashHistory::default();
+        assert!(
+            !history.resumes(SidecarState::RunningUnauthenticated),
+            "no crash"
+        );
+        history.crashed_while(SidecarState::RunningUnauthenticated);
+        assert!(!history.resumes(SidecarState::Starting));
+        assert!(history.resumes(SidecarState::RunningUnauthenticated));
+        assert!(
+            !history.resumes(SidecarState::RunningUnauthenticated),
+            "once"
+        );
+        // A restart that comes back signed out after running signed in is
+        // news, not a resume.
+        history.crashed_while(SidecarState::RunningAuthenticated);
+        assert!(!history.resumes(SidecarState::RunningUnauthenticated));
+        // A crash before the restart got running keeps the earlier state.
+        history.crashed_while(SidecarState::RunningAuthenticated);
+        history.crashed_while(SidecarState::Starting);
+        assert!(history.resumes(SidecarState::RunningAuthenticated));
+    }
+
+    #[test]
+    fn tells_unexpected_exits_from_deliberate_ones() {
+        use super::{classify_exit, AppProfile, ExitFacts, ExitKind};
+        let crash_after_running = ExitFacts {
+            handed_off: false,
+            failure_stop: false,
+            restarting: false,
+            exiting: false,
+            clean: false,
+            was_ready: true,
+            recovery: false,
+            profile: AppProfile::Production,
+        };
+        assert_eq!(classify_exit(crash_after_running), ExitKind::Crashed);
+        let test_build = ExitFacts {
+            profile: AppProfile::Test,
+            ..crash_after_running
+        };
+        assert_eq!(classify_exit(test_build), ExitKind::Crashed);
+        // A restart that dies before it is ready is part of the same crash loop.
+        let restart_died = ExitFacts {
+            was_ready: false,
+            recovery: true,
+            ..crash_after_running
+        };
+        assert_eq!(classify_exit(restart_died), ExitKind::Crashed);
+
+        // Deliberate stops never restart it.
+        let deliberate = [
+            (
+                ExitFacts {
+                    handed_off: true,
+                    ..crash_after_running
+                },
+                ExitKind::HandedOff,
+            ),
+            (
+                ExitFacts {
+                    failure_stop: true,
+                    ..crash_after_running
+                },
+                ExitKind::FailureStop,
+            ),
+            (
+                ExitFacts {
+                    restarting: true,
+                    ..crash_after_running
+                },
+                ExitKind::Replace,
+            ),
+            (
+                ExitFacts {
+                    clean: true,
+                    ..crash_after_running
+                },
+                ExitKind::Shutdown,
+            ),
+            (
+                ExitFacts {
+                    exiting: true,
+                    ..crash_after_running
+                },
+                ExitKind::Quitting,
+            ),
+        ];
+        for (facts, expected) in deliberate {
+            assert_eq!(classify_exit(facts), expected, "{facts:?}");
+        }
+        // Never running is a failed start, and development shells keep exiting.
+        let never_ready = ExitFacts {
+            was_ready: false,
+            ..crash_after_running
+        };
+        assert_eq!(classify_exit(never_ready), ExitKind::StartFailed);
+        let development = ExitFacts {
+            profile: AppProfile::Development,
+            ..crash_after_running
+        };
+        assert_eq!(classify_exit(development), ExitKind::StartFailed);
+    }
+
+    #[test]
+    fn a_crash_reason_is_this_process_s_own_and_recent() {
+        use super::{describe_exit, reason_for_exit, LastSidecarError, SidecarError};
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let line = |generation: u64, age: u64| SidecarError {
+            reason: "port 4141 is in use".into(),
+            generation,
+            at: now - Duration::from_secs(age),
+        };
+        assert_eq!(
+            reason_for_exit(Some(&line(3, 2)), 3, now).as_deref(),
+            Some("port 4141 is in use")
+        );
+        assert_eq!(
+            reason_for_exit(Some(&line(3, 3600)), 3, now),
+            None,
+            "hours old"
+        );
+        assert_eq!(
+            reason_for_exit(Some(&line(2, 1)), 3, now),
+            None,
+            "an earlier process"
+        );
+        assert_eq!(reason_for_exit(None, 3, now), None);
+
+        assert_eq!(
+            describe_exit(None, Some(9)),
+            "The proxy was stopped by signal 9"
+        );
+        assert_eq!(describe_exit(Some(1), None), "The proxy exited with code 1");
+
+        // The stale-reason bug: an old line no longer becomes the reason.
+        let last = LastSidecarError::new();
+        last.note(1, "an error from this morning".into());
+        let reason = last.settle_for_exit(
+            1,
+            now + Duration::from_secs(3 * 3600),
+            describe_exit(None, Some(9)),
+        );
+        assert_eq!(reason, "The proxy was stopped by signal 9");
+        assert_eq!(
+            last.get().as_deref(),
+            Some("The proxy was stopped by signal 9")
+        );
+        // A fresh line is kept.
+        last.note(2, "out of memory".into());
+        let reason = last.settle_for_exit(2, Instant::now(), describe_exit(Some(1), None));
+        assert_eq!(reason, "out of memory");
+        // Getting ready clears it.
+        last.set(None);
+        assert_eq!(last.get(), None);
+    }
+
+    #[test]
     fn failure_stop_is_scoped_to_one_generation() {
         use super::SidecarFailureStop;
         let failures = SidecarFailureStop::new();
@@ -1900,6 +2572,7 @@ mod tests {
             generation: 1,
             requested_port: 0,
             nonce: "secret".into(),
+            recovery: false,
         };
         let mut lines = StdoutLines::default();
         assert!(lines
@@ -1931,6 +2604,7 @@ mod tests {
             generation: 2,
             requested_port: 4141,
             nonce: "secret".into(),
+            recovery: false,
         };
         assert!(validate_ready(&invalid, &fixed, "co.stuffbucket.maximal.dev.maximal-1").is_err());
     }
@@ -1950,12 +2624,24 @@ mod tests {
     fn reuses_the_selected_port_for_later_generations() {
         use super::{AppProfile, ManagedEndpoint};
         let endpoints = ManagedEndpoint::new();
-        let first = endpoints.begin_generation(AppProfile::Development);
+        let first = endpoints.begin_generation(AppProfile::Development, false);
         assert_eq!(first.requested_port, 0);
         assert!(endpoints.activate(first.generation, 43210));
-        let second = endpoints.begin_generation(AppProfile::Development);
+        let second = endpoints.begin_generation(AppProfile::Development, false);
         assert_eq!(second.requested_port, 43210);
         assert!(!endpoints.activate(first.generation, 43211));
+    }
+
+    #[test]
+    fn ready_watchdog_ignores_a_generation_after_it_stops() {
+        use super::{AppProfile, ManagedEndpoint};
+        let endpoints = ManagedEndpoint::new();
+        let generation = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(endpoints.is_pending(generation.generation));
+        assert!(endpoints.activate(generation.generation, 43210));
+        endpoints.clear_generation(generation.generation);
+        assert!(!endpoints.is_pending(generation.generation));
+        assert!(!endpoints.expire_pending(generation.generation));
     }
 
     #[test]
@@ -1963,19 +2649,19 @@ mod tests {
         use super::{AppProfile, ManagedEndpoint};
         let endpoints = ManagedEndpoint::new();
         endpoints.set_preferred_port(Some(43210));
-        let first = endpoints.begin_generation(AppProfile::Development);
+        let first = endpoints.begin_generation(AppProfile::Development, false);
         assert_eq!(first.requested_port, 43210);
         assert!(endpoints.prepare_dynamic_retry(first.generation, 43210));
         assert_eq!(
             endpoints
-                .begin_generation(AppProfile::Development)
+                .begin_generation(AppProfile::Development, false)
                 .requested_port,
             0
         );
 
         let endpoints = ManagedEndpoint::new();
         endpoints.set_preferred_port(Some(43210));
-        let first = endpoints.begin_generation(AppProfile::Development);
+        let first = endpoints.begin_generation(AppProfile::Development, false);
         endpoints.mark_capability(43210);
         assert!(!endpoints.prepare_dynamic_retry(first.generation, 43210));
     }
