@@ -67,12 +67,15 @@ mod native_i18n;
 /// OS notification policy: the Settings switch, the permission view, test
 /// outcomes and Dock attention. `show_os_notification` applies it.
 mod notifications;
+/// Catches panics before they unwind into Objective-C callback frames.
+mod objc_boundary;
 /// Screen lock and idle time, reported to the sidecar (local only).
 mod presence;
 mod sidecar_runtime;
 #[cfg(target_os = "windows")]
 mod windows_jump_list;
 
+use objc_boundary::guard_objc_boundary;
 use sidecar_runtime::{
     begin_exit, extract_error_reason, fetch_plugin_attention, fetch_rejection, fetch_setup_status,
     fetch_update_payload, kill_sidecar, manual_check_outcome, parse_attention_menu_id,
@@ -189,6 +192,11 @@ fn main_window_constraints(surface: &str) -> WindowSizeConstraints {
     }
 }
 
+fn is_usable_scale_factor(scale_factor: f64) -> bool {
+    scale_factor.is_finite() && scale_factor > 0.0
+}
+
+/// `scale_factor` must satisfy `is_usable_scale_factor`.
 fn fitted_main_window_inner_size(
     work_area_size: PhysicalSize<u32>,
     scale_factor: f64,
@@ -273,6 +281,12 @@ fn normalize_restored_main_window_geometry(window: &WebviewWindow) -> tauri::Res
     let Some(monitor) = monitor else {
         return Ok(());
     };
+    // `LogicalSize::to_physical` asserts a finite, positive scale. A monitor
+    // reporting anything else leaves the restored geometry as it is.
+    let scale_factor = monitor.scale_factor();
+    if !is_usable_scale_factor(scale_factor) {
+        return Ok(());
+    }
     let work_area = monitor.work_area();
     let inner_size = window.inner_size()?;
     let outer_size = window.outer_size()?;
@@ -281,7 +295,7 @@ fn normalize_restored_main_window_geometry(window: &WebviewWindow) -> tauri::Res
         outer_size.height.saturating_sub(inner_size.height),
     );
     let margin = LogicalSize::new(MAIN_WINDOW_WORK_AREA_MARGIN, MAIN_WINDOW_WORK_AREA_MARGIN)
-        .to_physical::<u32>(monitor.scale_factor());
+        .to_physical::<u32>(scale_factor);
     let available_outer = PhysicalSize::new(
         work_area.size.width.saturating_sub(margin.width),
         work_area.size.height.saturating_sub(margin.height),
@@ -292,8 +306,7 @@ fn normalize_restored_main_window_geometry(window: &WebviewWindow) -> tauri::Res
     );
 
     if inner_size.width > available_inner.width || inner_size.height > available_inner.height {
-        let fitted =
-            fitted_main_window_inner_size(work_area.size, monitor.scale_factor(), frame_size);
+        let fitted = fitted_main_window_inner_size(work_area.size, scale_factor, frame_size);
         let fitted_outer = outer_size_for_inner(fitted, frame_size);
         window.set_size(fitted)?;
         window.set_position(centered_main_window_position(fitted_outer, work_area))?;
@@ -714,7 +727,7 @@ fn start_runtime_event_loop(
     });
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_shell_api_key(state: State<'_, ShellApiKey>) -> String {
     sidecar_runtime::get_shell_api_key(state)
 }
@@ -877,85 +890,18 @@ pub fn run() {
         ])
     };
     let app = builder
+        // Tauri runs setup inside AppKit's applicationDidFinishLaunching:, and
+        // panics if setup returns Err. Neither may unwind into Objective-C, so
+        // setup always returns Ok: a failure or panic exits cleanly instead.
         .setup(move |app| {
-            if let Some(action) = initial_shell_action {
-                app.state::<PendingShellAction>().request(action);
+            let handle = app.handle().clone();
+            let outcome =
+                guard_objc_boundary("setup", Err("setup panicked".to_string()), move || {
+                    setup_shell(app, profile, initial_shell_action, runtime_event_rx)
+                });
+            if let Err(reason) = outcome {
+                exit_after_failed_setup(&handle, &reason);
             }
-            start_runtime_event_loop(app.handle(), runtime_event_rx);
-            let data_dir = app.path().app_data_dir()?;
-            let preferred_port = (!profile.updates_enabled())
-                .then(|| read_preferred_port(&data_dir))
-                .flatten();
-            app.manage(AppDataDir(data_dir));
-            app.state::<ManagedEndpoint>()
-                .set_preferred_port(preferred_port);
-            install_notification_clicks(app.handle());
-            // Seed persisted Dock/taskbar visibility mode ("always" by default,
-            // or "when-window-open"). Applied immediately via
-            // update_activation_policy below.
-            if let Some(mode) = persisted_dock_visibility(app.handle()) {
-                app.state::<DockVisibilityState>().set(mode);
-            }
-            #[cfg(target_os = "macos")]
-            {
-                let want_regular = app.state::<DockVisibilityState>().always_visible();
-                POLICY_IS_REGULAR.store(want_regular, std::sync::atomic::Ordering::SeqCst);
-                let initial_policy = if want_regular {
-                    tauri::ActivationPolicy::Regular
-                } else {
-                    tauri::ActivationPolicy::Accessory
-                };
-                let _ = app.set_activation_policy(initial_policy);
-                // Dock icon: in release the .app bundle's Info.plist
-                // CFBundleIconFile (driven by `bundle.icon` in
-                // tauri.conf.json) handles this. `cargo run` doesn't
-                // produce a bundle, so set the icon explicitly in debug
-                // builds only — release builds skip the FFI dance.
-                #[cfg(debug_assertions)]
-                if want_regular {
-                    set_dock_icon();
-                }
-            }
-            update_activation_policy(app.handle());
-
-            // Seed the native-UI locale BEFORE the tray is built so the very
-            // first menu/tooltip render is already in the right language. Rust
-            // can't read the webview's localStorage picker choice, but the
-            // `set_locale` command persists that choice to disk, so a returning
-            // user's pick wins here; a genuine first run (no persisted file)
-            // falls back to the OS locale. Once a webview boots it re-pushes the
-            // live choice via `set_locale` regardless.
-            let persisted = persisted_locale(app.handle());
-            let os_locale = sys_locale::get_locale();
-            let seeded = native_i18n::resolve_locale(persisted.as_deref(), os_locale.as_deref());
-            app.state::<LocaleState>().set(seeded);
-
-            // Install the tray FIRST so the user has a Quit affordance
-            // before the sidecar's spawn even returns. Any failure
-            // downstream still leaves a clickable menubar.
-            install_tray(app.handle())?;
-            #[cfg(target_os = "macos")]
-            install_dock_menu(app.handle());
-            #[cfg(target_os = "windows")]
-            install_windows_jump_list(app.handle());
-            apply_state(app.handle(), SidecarState::Starting);
-
-            // Immediate visible feedback. This is a menu-bar-only app, so
-            // launching it otherwise just adds a tray icon the user may
-            // not notice ("clicking did nothing"). The splash is closed by
-            // apply_state on the first Running/Failed transition.
-            create_splash(app.handle());
-
-            // Spawn sidecar. If this fails synchronously we go straight
-            // to Failed — the user still sees the menubar.
-            if let Err(err) = spawn_sidecar(app.handle()) {
-                eprintln!("[shell] sidecar spawn failed: {err}");
-                apply_state(app.handle(), SidecarState::Failed);
-                return Ok(());
-            }
-
-            // The authenticated @@MAXIMAL_READY@@ line starts status polling;
-            // until then no endpoint or remote IPC capability is exposed.
             Ok(())
         })
         .build(context)
@@ -989,20 +935,129 @@ pub fn run() {
         // Dock icon, Finder, etc. (A click on a notification is routed by
         // `install_notification_clicks`.) If nothing's on screen, open
         // Settings: the account section when we're up but not signed in,
-        // otherwise plain Settings.
+        // otherwise plain Settings. It runs inside AppKit's
+        // applicationShouldHandleReopen:, which nothing guards.
         #[cfg(target_os = "macos")]
         RunEvent::Reopen {
             has_visible_windows,
             ..
-        } => {
+        } => guard_objc_boundary("reopen", (), || {
             if !has_visible_windows {
                 open_settings_window(app_handle, default_settings_section(app_handle));
             } else {
                 acknowledge_notices(app_handle);
             }
-        }
+        }),
         _ => {}
     });
+}
+
+/// Everything `run`'s setup does, as a function so it can return a failure
+/// reason instead of the `Err` Tauri would turn into a panic.
+fn setup_shell(
+    app: &mut tauri::App,
+    profile: AppProfile,
+    initial_shell_action: Option<ShellAction>,
+    runtime_event_rx: tokio::sync::mpsc::UnboundedReceiver<RuntimeEvent>,
+) -> Result<(), String> {
+    if let Some(action) = initial_shell_action {
+        app.state::<PendingShellAction>().request(action);
+    }
+    start_runtime_event_loop(app.handle(), runtime_event_rx);
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("could not resolve the app-data directory: {err}"))?;
+    let preferred_port = (!profile.updates_enabled())
+        .then(|| read_preferred_port(&data_dir))
+        .flatten();
+    app.manage(AppDataDir(data_dir));
+    app.state::<ManagedEndpoint>()
+        .set_preferred_port(preferred_port);
+    install_notification_clicks(app.handle());
+    // Seed persisted Dock/taskbar visibility mode ("always" by default,
+    // or "when-window-open"). Applied immediately via
+    // update_activation_policy below.
+    if let Some(mode) = persisted_dock_visibility(app.handle()) {
+        app.state::<DockVisibilityState>().set(mode);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let want_regular = app.state::<DockVisibilityState>().always_visible();
+        POLICY_IS_REGULAR.store(want_regular, std::sync::atomic::Ordering::SeqCst);
+        let initial_policy = if want_regular {
+            tauri::ActivationPolicy::Regular
+        } else {
+            tauri::ActivationPolicy::Accessory
+        };
+        let _ = app.set_activation_policy(initial_policy);
+        // Dock icon: in release the .app bundle's Info.plist
+        // CFBundleIconFile (driven by `bundle.icon` in
+        // tauri.conf.json) handles this. `cargo run` doesn't
+        // produce a bundle, so set the icon explicitly in debug
+        // builds only — release builds skip the FFI dance.
+        #[cfg(debug_assertions)]
+        if want_regular {
+            set_dock_icon();
+        }
+    }
+    update_activation_policy(app.handle());
+
+    // Seed the native-UI locale BEFORE the tray is built so the very
+    // first menu/tooltip render is already in the right language. Rust
+    // can't read the webview's localStorage picker choice, but the
+    // `set_locale` command persists that choice to disk, so a returning
+    // user's pick wins here; a genuine first run (no persisted file)
+    // falls back to the OS locale. Once a webview boots it re-pushes the
+    // live choice via `set_locale` regardless.
+    let persisted = persisted_locale(app.handle());
+    let os_locale = sys_locale::get_locale();
+    let seeded = native_i18n::resolve_locale(persisted.as_deref(), os_locale.as_deref());
+    app.state::<LocaleState>().set(seeded);
+
+    // Install the tray FIRST so the user has a Quit affordance
+    // before the sidecar's spawn even returns. Any failure
+    // downstream still leaves a clickable menubar. A tray that can't be
+    // built is logged and startup continues: Settings, the Dock and the
+    // app menu still work.
+    if let Err(err) = install_tray(app.handle()) {
+        eprintln!("[shell] tray install failed; continuing without it: {err}");
+    }
+    #[cfg(target_os = "macos")]
+    install_dock_menu(app.handle());
+    #[cfg(target_os = "windows")]
+    install_windows_jump_list(app.handle());
+    apply_state(app.handle(), SidecarState::Starting);
+
+    // Immediate visible feedback. This is a menu-bar-only app, so
+    // launching it otherwise just adds a tray icon the user may
+    // not notice ("clicking did nothing"). The splash is closed by
+    // apply_state on the first Running/Failed transition.
+    create_splash(app.handle());
+
+    // Spawn sidecar. If this fails synchronously we go straight
+    // to Failed — the user still sees the menubar.
+    if let Err(err) = spawn_sidecar(app.handle()) {
+        eprintln!("[shell] sidecar spawn failed: {err}");
+        apply_state(app.handle(), SidecarState::Failed);
+        return Ok(());
+    }
+
+    // The authenticated @@MAXIMAL_READY@@ line starts status polling;
+    // until then no endpoint or remote IPC capability is exposed.
+    Ok(())
+}
+
+/// Setup failed or panicked: log why, stop any sidecar it started, and exit
+/// with code 1 through Tauri's normal exit path (`RunEvent::ExitRequested`
+/// runs too, and finds nothing left to stop).
+fn exit_after_failed_setup(app: &AppHandle, reason: &str) {
+    eprintln!("[shell] startup failed, exiting: {reason}");
+    guard_objc_boundary("setup cleanup", (), || {
+        begin_exit(app);
+        kill_sidecar(app);
+    });
+    app.exit(1);
 }
 
 /// Polls the sidecar's /setup-status endpoint, driving SidecarState
@@ -1967,10 +2022,13 @@ fn create_splash(app: &AppHandle) {
         // before the brand-red `.splash` div pops in. macOS/WKWebView paints in
         // lockstep with show, so this fires immediately there — no regression.
         .visible(false)
+        // Runs inside WebKit's didFinishNavigation: callback.
         .on_page_load(|window, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                let _ = window.show();
-            }
+            guard_objc_boundary("splash page load", (), || {
+                if payload.event() == PageLoadEvent::Finished {
+                    let _ = window.show();
+                }
+            })
         })
         .center()
         .build();
@@ -2437,12 +2495,16 @@ fn install_dock_menu(app: &AppHandle) {
     if let Some(delegate) = ns_app.delegate() {
         unsafe {
             let cls: *const objc2::runtime::AnyClass = objc2::msg_send![&*delegate, class];
-            let _ = class_addMethod(
+            // False means the delegate class already implements the method,
+            // so the right-click Dock menu would not be Maximal's.
+            if !class_addMethod(
                 cls.cast(),
                 sel!(applicationDockMenu:),
                 application_dock_menu,
                 c"@@:@".as_ptr(),
-            );
+            ) {
+                eprintln!("[shell] could not add applicationDockMenu: to the app delegate; the Dock menu is unavailable");
+            }
         }
     }
 }
@@ -2610,10 +2672,13 @@ fn open_about_window(app: &AppHandle) {
     .shadow(true)
     .skip_taskbar(true)
     .visible(false)
+    // Runs inside WebKit's didFinishNavigation: callback.
     .on_page_load(|window, payload| {
-        if payload.event() == PageLoadEvent::Finished {
-            present_window(window.app_handle(), &window);
-        }
+        guard_objc_boundary("About page load", (), || {
+            if payload.event() == PageLoadEvent::Finished {
+                present_window(window.app_handle(), &window);
+            }
+        })
     })
     .center()
     .build();
@@ -3516,7 +3581,7 @@ fn ensure_windows_taskbar_window(app: &AppHandle) {
 /// The profile-specific app-data root resolved once during setup and passed
 /// explicitly to every sidecar as `COPILOT_API_HOME`.
 fn maximal_data_dir(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.state::<AppDataDir>().0.clone())
+    sidecar_runtime::app_data_dir(app)
 }
 
 fn do_reveal_config_dir(app: &AppHandle) {
@@ -3719,7 +3784,7 @@ fn close_window_action(is_windows: bool) -> CloseWindowAction {
 fn attach_main_window_behavior(app: &AppHandle, window: &tauri::WebviewWindow) {
     let window_clone = window.clone();
     let app_clone = app.clone();
-    let was_maximized = Mutex::new(window.is_maximized().unwrap_or(false));
+    let was_maximized = std::sync::atomic::AtomicBool::new(window.is_maximized().unwrap_or(false));
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -3735,14 +3800,9 @@ fn attach_main_window_behavior(app: &AppHandle, window: &tauri::WebviewWindow) {
             let Ok(is_maximized) = window_clone.is_maximized() else {
                 return;
             };
-            let returned_to_normal = {
-                let mut previous = was_maximized
-                    .lock()
-                    .expect("main window maximized mutex poisoned");
-                let returned_to_normal = *previous && !is_maximized;
-                *previous = is_maximized;
-                returned_to_normal
-            };
+            let returned_to_normal = was_maximized
+                .swap(is_maximized, std::sync::atomic::Ordering::SeqCst)
+                && !is_maximized;
             if returned_to_normal {
                 let surface = app_clone.state::<MainSurfaceState>().get();
                 let _ = apply_main_surface_constraints(&window_clone, &surface);
@@ -3892,9 +3952,11 @@ fn activate_app() {}
 /// calls (activation policy, NSApp activate, Dock icon) require it, and Tauri
 /// command handlers run OFF the main thread — where reading `is_visible()`
 /// right after `show()` (as `update_activation_policy` does) could race and
-/// pick the wrong policy. Dispatching from the main thread (tray/menu) is
-/// fine: `run_on_main_thread` queues the closure to run right after the
-/// current event handler returns, it does not block or re-enter.
+/// pick the wrong policy. From another thread `run_on_main_thread` queues the
+/// closure for the event loop. On the main thread (tray, menu, Reopen, page
+/// load) it runs the closure inline, before returning, so the closure shares
+/// its caller's panic handling: a caller inside an unguarded Objective-C
+/// callback must use `guard_objc_boundary`.
 fn present_window(app: &AppHandle, window: &tauri::WebviewWindow) {
     let app_for_closure = app.clone();
     let window = window.clone();
@@ -3982,24 +4044,53 @@ fn request_quit(app: &AppHandle) {
     request_native_quit_dialog(app);
 }
 
-#[tauri::command]
+/// Run `work` on the main thread and wait for its result, from a command body.
+///
+/// Commands are async (`#[tauri::command(async)]` or `async fn`) so their
+/// bodies run on the async runtime, never inline in the webview's IPC handler
+/// (wry's `extern "C"` custom-protocol callback, where a panic aborts). Work
+/// that belongs on the main thread comes here: off the main thread
+/// `run_on_main_thread` queues it on the event loop, the same path the tray
+/// and menus take.
+async fn on_main_thread<T: Send + 'static>(
+    app: &AppHandle,
+    name: &str,
+    work: impl FnOnce(&AppHandle) -> T + Send + 'static,
+) -> Result<T, String> {
+    let (done, result) = tokio::sync::oneshot::channel();
+    let main_app = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = done.send(work(&main_app));
+    })
+    .map_err(|err| {
+        eprintln!("[shell] {name}: main-thread dispatch failed: {err}");
+        err.to_string()
+    })?;
+    result
+        .await
+        .map_err(|_| format!("{name} did not finish on the main thread"))
+}
+
+#[tauri::command(async)]
 fn has_quit_request(state: State<'_, PendingQuitPrompt>) -> bool {
     state.pending()
 }
 
 /// Tauri command — Settings takes the tray's queued update request (true at
 /// most once per request), on load and when signalled.
-#[tauri::command]
+#[tauri::command(async)]
 fn take_update_request(state: State<'_, PendingUpdateRequest>) -> bool {
     state.take()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn take_quit_request(state: State<'_, PendingQuitPrompt>) -> bool {
     state.take()
 }
 
-#[tauri::command]
+/// `app.exit` is safe from any thread; on Windows `exit_gracefully` already
+/// waits for the sidecar on the async runtime.
+#[tauri::command(async)]
 fn confirm_quit(app: AppHandle) {
     exit_gracefully(app);
 }
@@ -4053,25 +4144,28 @@ fn focus_or_open_main_window(app: &AppHandle) {
 /// section (`account`, `proxy`, etc.). Same behavior as the tray's
 /// "Sign in to GitHub…" item.
 #[tauri::command]
-fn open_settings_at(app: AppHandle, section: String) {
-    let section_trimmed = section.trim();
-    let section_opt = if section_trimmed.is_empty() {
-        None
-    } else {
-        Some(section_trimmed)
-    };
-    open_settings_window(&app, section_opt);
+async fn open_settings_at(app: AppHandle, section: String) {
+    let _ = on_main_thread(&app, "open_settings_at", move |app| {
+        let section_trimmed = section.trim();
+        let section_opt = if section_trimmed.is_empty() {
+            None
+        } else {
+            Some(section_trimmed)
+        };
+        open_settings_window(app, section_opt);
+    })
+    .await;
 }
 
 /// Tauri command — open (or focus) the usage dashboard.
 #[tauri::command]
-fn open_dashboard(app: AppHandle) {
-    open_dashboard_window(&app);
+async fn open_dashboard(app: AppHandle) {
+    let _ = on_main_thread(&app, "open_dashboard", open_dashboard_window).await;
 }
 
 /// Keep the OS-drawn title in sync with the unified frontend surface.
 #[tauri::command]
-fn set_main_surface(app: AppHandle, surface: String) -> Result<(), String> {
+async fn set_main_surface(app: AppHandle, surface: String) -> Result<(), String> {
     let normalized = match surface.as_str() {
         main_surface::DASHBOARD => main_surface::DASHBOARD,
         main_surface::SESSIONS => main_surface::SESSIONS,
@@ -4079,14 +4173,18 @@ fn set_main_surface(app: AppHandle, surface: String) -> Result<(), String> {
         main_surface::SETTINGS => main_surface::SETTINGS,
         _ => return Err("unknown main surface".to_string()),
     };
-    app.state::<MainSurfaceState>().set(normalized);
-    if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
-        window
-            .set_title(&main_surface_title(&app, normalized))
-            .map_err(|error| error.to_string())?;
-        apply_main_surface_constraints(&window, normalized).map_err(|error| error.to_string())?;
-    }
-    Ok(())
+    on_main_thread(&app, "set_main_surface", move |app| {
+        app.state::<MainSurfaceState>().set(normalized);
+        if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
+            window
+                .set_title(&main_surface_title(app, normalized))
+                .map_err(|error| error.to_string())?;
+            apply_main_surface_constraints(&window, normalized)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// Tauri command: ask where to save `contents` (the Rules window's CSV export)
@@ -4131,14 +4229,14 @@ async fn save_text_file(
 
 /// Tauri command — reveal the maximal config directory in Finder/Explorer.
 /// Wired to the "Reveal config" button in the Settings footer.
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal_config_dir(app: AppHandle) {
     do_reveal_config_dir(&app);
 }
 
 /// Tauri command — reveal the maximal logs directory in Finder/Explorer.
 /// Wired to the "Open logs" buttons in the Settings UI.
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal_logs_dir(app: AppHandle) {
     do_reveal_logs_dir(&app);
 }
@@ -4151,7 +4249,7 @@ fn reveal_logs_dir(app: AppHandle) {
 /// refresh-loop / cached-model teardown can't be done half-way. Unlike
 /// `retry_startup`, this runs from any state including Ready — the UI gates the
 /// intent (an explicit user action), not this command.
-#[tauri::command]
+#[tauri::command(async)]
 fn restart_sidecar(app: AppHandle) {
     eprintln!("[shell] sidecar restart requested");
     respawn_sidecar(&app);
@@ -4190,7 +4288,12 @@ async fn uninstall_maximal(app: AppHandle, purge: bool) -> Result<(), String> {
         .map_err(|err| format!("could not build uninstall command: {err}"))?
         .args(args)
         .env("HOST", LOOPBACK_HOST)
-        .env("COPILOT_API_HOME", app.state::<AppDataDir>().0.as_os_str());
+        .env(
+            "COPILOT_API_HOME",
+            maximal_data_dir(&app)
+                .ok_or_else(|| "the app-data directory is not resolved".to_string())?
+                .as_os_str(),
+        );
     let output = command
         .output()
         .await
@@ -4216,7 +4319,11 @@ async fn uninstall_maximal(app: AppHandle, purge: bool) -> Result<(), String> {
 /// `native_i18n::AVAILABLE`) is rejected so a typo can't strand the native UI
 /// on a locale we don't ship.
 #[tauri::command]
-fn set_locale(app: AppHandle, locale: State<'_, LocaleState>, tag: String) -> Result<(), String> {
+async fn set_locale(
+    app: AppHandle,
+    locale: State<'_, LocaleState>,
+    tag: String,
+) -> Result<(), String> {
     if !native_i18n::AVAILABLE.contains(&tag.as_str()) {
         return Err(format!("unsupported locale: {tag}"));
     }
@@ -4234,17 +4341,20 @@ fn set_locale(app: AppHandle, locale: State<'_, LocaleState>, tag: String) -> Re
     // Re-render the OS-drawn chrome NOW: rebuild the tray menu/tooltip and
     // retitle any open Settings/Dashboard window so the switch is live, not
     // deferred to the next open. Later notifications/dialogs read LocaleState.
-    let state = app.state::<AppStatus>().get();
-    if let Err(err) = refresh_tray(&app, state) {
-        eprintln!("[shell] tray refresh after locale change failed: {err}");
-    }
-    #[cfg(target_os = "windows")]
-    install_windows_jump_list(&app);
-    retitle_windows(&app);
+    let _ = on_main_thread(&app, "set_locale", |app| {
+        let state = app.state::<AppStatus>().get();
+        if let Err(err) = refresh_tray(app, state) {
+            eprintln!("[shell] tray refresh after locale change failed: {err}");
+        }
+        #[cfg(target_os = "windows")]
+        install_windows_jump_list(app);
+        retitle_windows(app);
+    })
+    .await;
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_dock_visibility(state: State<'_, DockVisibilityState>) -> String {
     state.get()
 }
@@ -4272,7 +4382,7 @@ async fn request_notification_permission(
 
 /// Tauri command — open the OS page where Maximal's notifications are
 /// allowed or blocked. False where there is none.
-#[tauri::command]
+#[tauri::command(async)]
 fn open_notification_settings(app: AppHandle) -> bool {
     let Some(url) = notifications::settings_url(&app.config().identifier) else {
         return false;
@@ -4305,7 +4415,7 @@ async fn check_notices_now(app: AppHandle) {
 /// Tauri command — whether "Update to X.Y.Z" installs in place on this
 /// build (Windows, macOS) or opens the download page. The Settings window
 /// reads it for the button's tooltip.
-#[tauri::command]
+#[tauri::command(async)]
 fn update_installs_in_place(profile: State<'_, AppProfile>) -> bool {
     profile.updates_enabled() && IN_PLACE_UPDATE
 }
@@ -4352,7 +4462,7 @@ async fn install_update(
 }
 
 #[tauri::command]
-fn set_dock_visibility(
+async fn set_dock_visibility(
     app: AppHandle,
     state: State<'_, DockVisibilityState>,
     mode: String,
@@ -4364,10 +4474,7 @@ fn set_dock_visibility(
     };
     state.set(normalized.to_string());
     write_dock_visibility(&app, normalized);
-    let app_for_main = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        update_activation_policy(&app_for_main);
-    });
+    let _ = on_main_thread(&app, "set_dock_visibility", update_activation_policy).await;
     Ok(normalized.to_string())
 }
 
@@ -4581,6 +4688,18 @@ mod tests {
             })
             .count();
         assert!(adaptable * 100 >= opaque.len() * 35);
+    }
+
+    #[test]
+    fn accepts_only_finite_positive_scale_factors() {
+        use super::is_usable_scale_factor;
+
+        assert!(is_usable_scale_factor(1.0));
+        assert!(is_usable_scale_factor(2.0));
+        assert!(!is_usable_scale_factor(0.0));
+        assert!(!is_usable_scale_factor(-1.0));
+        assert!(!is_usable_scale_factor(f64::NAN));
+        assert!(!is_usable_scale_factor(f64::INFINITY));
     }
 
     #[test]

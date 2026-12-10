@@ -95,10 +95,10 @@ define_class!(
             completion_handler: &block2::DynBlock<dyn Fn()>,
         ) {
             // A panic must not unwind through UserNotifications' Objective-C
-            // frames: the shell's handler can open windows inline here.
-            let activation = activation_from(response);
+            // frames: the shell's handler can open windows inline here, and
+            // reading the response crosses back into Objective-C too.
             if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                activation::dispatch(activation)
+                activation::dispatch(activation_from(response))
             }))
             .is_err()
             {
