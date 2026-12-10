@@ -59,7 +59,9 @@ bun run app:ui       # UI-only iteration: `bun run build:ui --watch` — rebuild
                      # Run `bun run dev` in another terminal so the sidecar serves
                      # them at :4141/ui/* (reload the window to pick up changes).
 bun run app:build    # force-rebuild sidecar + tauri build --bundles app,dmg
-bun run app:build:test # build an app bundle with the non-production test identifier
+bun run app:build:test # build an app bundle with the non-production test identifier,
+                       # signed ad hoc (macOS notifications refuse a bundle whose
+                       # only signature is the linker's)
 bun run app:windows:setup # macOS only: install the scoped cargo-xwin toolchain
 bun run app:windows:check # compile-check the Windows Tauri shell from macOS
 bun run app:windows:build # stage a Windows VM payload under dist-windows/
