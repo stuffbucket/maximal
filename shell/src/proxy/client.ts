@@ -71,7 +71,7 @@ import type {
 } from "../../../src/lib/config/settings-types";
 
 // Re-export so existing shell call sites that pull the type from
-// "./api" keep working. AuthStatus is owned by src/lib/settings-types
+// "./api" keep working. AuthStatus is owned by src/lib/config/settings-types
 // (ADR-0005/0006) — the shell does NOT redeclare it. The plugin
 // (Connectors) contract is owned there too.
 export type { AuthStatus, ClaudeCodeInstallStatus, UpstreamRejection };
@@ -106,7 +106,7 @@ interface AuthSignOutResponse {
   ok: true;
 }
 
-/** Local GitHub CLI status — mirrors GhCliStatus in src/services/gh-cli.ts
+/** Local GitHub CLI status — mirrors GhCliStatus in src/lib/system/gh-cli.ts
  *  (mirror by name, not import; see the note below). */
 export interface GhCliStatus {
   installed: boolean;

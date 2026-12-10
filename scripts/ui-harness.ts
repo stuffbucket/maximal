@@ -14,7 +14,7 @@
  *       endpoint or a changed schema) — exactly the thing you'd want to notice.
  *
  * Fixtures are validated against the real Zod schemas in
- * src/lib/settings-types.ts at startup, so a fixture that drifts from the
+ * src/lib/config/settings-types.ts at startup, so a fixture that drifts from the
  * contract fails loudly here rather than rendering a lie in the UI.
  *
  * SCENARIOS let you observe states that are hard to reproduce against a live

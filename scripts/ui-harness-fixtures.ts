@@ -4,7 +4,7 @@
  * harness overlay reshapes the WHOLE UI at once (account state, apps, models,
  * keys, diagnostics).
  *
- * These are validated against the real Zod schemas in src/lib/settings-types.ts
+ * These are validated against the real Zod schemas in src/lib/config/settings-types.ts
  * at harness startup — if you add a field to a schema, the harness refuses to
  * boot until the fixtures match. That's the mechanism that keeps this honest.
  *

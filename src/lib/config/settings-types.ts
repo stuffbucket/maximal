@@ -408,13 +408,12 @@ export type ApiKeyUpdateRequest = z.infer<typeof ApiKeyUpdateRequest>
 //
 // An "app" is a downstream tool we can wire to talk to the proxy. Two
 // active kinds, distinguished by `kind`:
-//   - "config":    a tool we route by editing its config file — Claude
-//                  Desktop (claude_desktop_config.json) and Claude Code
-//                  (~/.claude/settings.json env.ANTHROPIC_BASE_URL).
+//   - "config": a tool routed through owned configuration, such as Claude
+//               Desktop, Claude Code, Codex or Pi.
 //   - "coming-soon": a placeholder card with no wiring yet.
 // ---------------------------------------------------------------------------
 
-/** One detected install of a CLI app (display only). */
+/** One detected app artifact or installation (display only). */
 export const AppInstall = z.object({
   /** Resolved absolute path of the real binary. */
   path: z.string(),
