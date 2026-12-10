@@ -30,19 +30,37 @@ async function openAppearance(
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await page.addInitScript((permission) => {
     let callback = 0
+    let currentPermission = permission
+    const callbacks = new Map<number, (event: unknown) => void>()
+    const eventCallbacks = new Map<string, number>()
     Object.assign(globalThis, {
+      __grantNotificationPermission: () => {
+        currentPermission = "allowed"
+        const id = eventCallbacks.get("notification:permission")
+        if (id !== undefined) callbacks.get(id)?.({ payload: null })
+      },
       __TAURI_INTERNALS__: {
-        transformCallback: () => (callback += 1),
-        unregisterCallback: () => undefined,
-        invoke: (cmd: string) =>
-          Promise.resolve(
+        transformCallback: (handler: (event: unknown) => void) => {
+          callback += 1
+          callbacks.set(callback, handler)
+          return callback
+        },
+        unregisterCallback: (id: number) => callbacks.delete(id),
+        invoke: (cmd: string, args?: Record<string, unknown>) => {
+          if (cmd === "plugin:event|listen") {
+            eventCallbacks.set(String(args?.event), Number(args?.handler))
+            return Promise.resolve(callback)
+          }
+          if (cmd === "plugin:event|unlisten") return Promise.resolve(undefined)
+          return Promise.resolve(
             (
               cmd === "get_notification_permission"
                 || cmd === "request_notification_permission"
             ) ?
-              { state: permission, canOpenSettings: true }
+              { state: currentPermission, canOpenSettings: true }
             : undefined,
-          ),
+          )
+        },
       },
     })
   }, options.permission)
@@ -118,6 +136,24 @@ test("not allowed yet: Allow, and no test", async ({ page }) => {
   await openAppearance(page, { permission: "not-asked", enabled: true })
   await expect(card(page).getByRole("button", { name: "Allow" })).toBeVisible()
   await expect(testButton(page)).toHaveCount(0)
+})
+
+test("a grant after Allow returned refreshes the open page", async ({
+  page,
+}) => {
+  await openAppearance(page, { permission: "not-asked", enabled: true })
+  await card(page).getByRole("button", { name: "Allow" }).click()
+  await expect(card(page).getByRole("button", { name: "Allow" })).toBeVisible()
+
+  await page.evaluate(() => {
+    const bridge = globalThis as typeof globalThis & {
+      __grantNotificationPermission: () => void
+    }
+    bridge.__grantNotificationPermission()
+  })
+
+  await expect(card(page).getByRole("button", { name: "Allow" })).toHaveCount(0)
+  await expect(testButton(page)).toBeVisible()
 })
 
 test("a test flashes Sent on the button without moving it, then reads as before", async ({

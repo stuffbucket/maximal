@@ -160,6 +160,7 @@ describe("a test notification", () => {
     })
     await shellTakes()
 
+    const startedAt = Date.now()
     const started = await startTest()
     expect(started.status).toBe("pending")
     const id = started.id ?? ""
@@ -167,10 +168,21 @@ describe("a test notification", () => {
 
     const taken = await shellTakes()
     expect(
-      taken.map(({ plugin, code, params }) => ({ plugin, code, params })),
+      taken.map(({ plugin, code, params }) => ({
+        plugin,
+        code,
+        testId: params.testId,
+      })),
     ).toEqual([
-      { plugin: "maximal", code: "notification-test", params: { testId: id } },
+      {
+        plugin: "maximal",
+        code: "notification-test",
+        testId: id,
+      },
     ])
+    const expiresAt = Number(taken[0]?.params.expiresAtMs)
+    expect(expiresAt).toBeGreaterThanOrEqual(startedAt + TEST_TIMEOUT_MS)
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + TEST_TIMEOUT_MS)
 
     const waiting = notificationsRoutes.request(`/test/${id}?wait=5000`)
     expect((await report(id, { status: "sent" })).status).toBe(204)
@@ -287,6 +299,18 @@ describe("timeouts", () => {
       status: "failed",
       reason: "Maximal didn't report back.",
     })
+  })
+
+  test("a late shell report cannot overwrite a settled timeout", async () => {
+    takeNoticesForApp(1_000)
+    const { id } = startNotificationTest(1_000)
+    takeNoticesForApp(2_000)
+    const settled = notificationTestResult(id ?? "", 2_001 + TEST_TIMEOUT_MS)
+
+    expect((await report(id ?? "", { status: "shown" })).status).toBe(204)
+    expect(notificationTestResult(id ?? "", 2_002 + TEST_TIMEOUT_MS)).toEqual(
+      settled,
+    )
   })
 
   test("an app that stopped taking notices is no longer connected", () => {

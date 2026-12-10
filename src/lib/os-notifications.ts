@@ -44,8 +44,10 @@ export const TEST_NOTICE_CODE = "notification-test" as const
 /** The shell takes notices every 5 s; one seen this recently is connected. */
 export const APP_CONNECTED_WINDOW_MS = 15_000
 
-/** A test the shell hasn't reported on by now is given up. */
-export const TEST_TIMEOUT_MS = 15_000
+/** A test the shell hasn't reported on by now is given up. The absolute
+ * deadline is sent with the notice so the shell never starts a bounded OS
+ * delivery too late to report before settlement. */
+export const TEST_TIMEOUT_MS = 30_000
 
 /** Finished tests are forgotten after this long. */
 const TEST_RETENTION_MS = 5 * 60_000
@@ -134,7 +136,10 @@ export function startNotificationTest(
     name: "Maximal",
     code: TEST_NOTICE_CODE,
     message: "This is a test notification from Maximal.",
-    params: { testId: id },
+    params: {
+      testId: id,
+      expiresAtMs: String(now + TEST_TIMEOUT_MS),
+    },
     level: "informational",
     target: noticeTargetFor(TEST_NOTICE_CODE, { testId: id }) ?? {
       surface: "settings",
@@ -151,6 +156,7 @@ export function reportNotificationTest(
 ): boolean {
   const test = tests.get(id)
   if (!test) return false
+  if (test.result) return true
   test.taken = true
   test.result = {
     id,
