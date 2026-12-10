@@ -1,5 +1,10 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Maximal Test",
-  "identifier": "co.stuffbucket.maximal.test"
+  "identifier": "co.stuffbucket.maximal.test",
+  "bundle": {
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  }
 }

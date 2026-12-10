@@ -26,8 +26,9 @@ use tokio::sync::oneshot;
 
 use crate::activation;
 use crate::model::{
-    delivery_after_post, is_app_bundle_path, refuse_before_posting, Activation, ActivationAction,
-    AlertStyle, Authorization, Availability, Delivery, Notice, Permission, PostError, Setting,
+    delivery_after_post, is_app_bundle_path, refuse_before_posting, request_outcome, Activation,
+    ActivationAction, AlertStyle, Authorization, Availability, Delivery, Notice, Permission,
+    PostError, Setting,
 };
 
 /// How long to wait for an answer that doesn't depend on the person.
@@ -236,14 +237,9 @@ pub(crate) async fn request_permission() -> Result<Permission, String> {
     if let Availability::Unavailable { reason } = availability() {
         return Err(reason);
     }
-    if let Err(error) = answer(ask_authorization(), None).await? {
-        // Denied is not an error; a failed request is. Either way the
-        // settings say where it stands.
-        if error.domain != crate::model::UN_ERROR_DOMAIN {
-            return Err(format!("{} ({} {})", error.message, error.domain, error.code));
-        }
-    }
-    permission().await
+    let answer = answer(ask_authorization(), None).await?;
+    let permission = permission().await?;
+    request_outcome(answer, permission)
 }
 
 fn next_id(kind: &str) -> String {

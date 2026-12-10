@@ -212,6 +212,36 @@ pub fn delivery_after_post(
     }
 }
 
+/// What a permission request reports, given the OS's answer to it and the
+/// permission read afterwards. A person who declines is answered with
+/// "not allowed" too, and that is not an error: the permission says
+/// denied. "Not allowed" while the permission is still not determined
+/// means macOS refused to ask at all, which it does for an app without a
+/// valid code signature (a linker-only ad-hoc signature isn't enough).
+pub fn request_outcome(
+    answer: Result<(), PostError>,
+    permission: Permission,
+) -> Result<Permission, String> {
+    match answer {
+        Ok(()) => Ok(permission),
+        Err(error) if error.domain == UN_ERROR_DOMAIN && error.code == UN_ERROR_NOT_ALLOWED => {
+            if permission.authorization == Authorization::NotDetermined {
+                Err(format!(
+                    "macOS refused to ask for permission ({}); the app bundle needs a valid \
+                     code signature",
+                    error.message
+                ))
+            } else {
+                Ok(permission)
+            }
+        }
+        Err(error) => Err(format!(
+            "{} ({} {})",
+            error.message, error.domain, error.code
+        )),
+    }
+}
+
 /// What the person did with a notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivationAction {
@@ -404,6 +434,35 @@ mod tests {
             delivery_after_post("a".into(), &banner, Err(foreign)),
             Delivery::Failed { .. }
         ));
+    }
+
+    #[test]
+    fn a_declined_request_is_not_an_error_but_a_refusal_to_ask_is() {
+        let not_allowed = || PostError {
+            domain: UN_ERROR_DOMAIN.into(),
+            code: UN_ERROR_NOT_ALLOWED,
+            message: "Notifications are not allowed for this application".into(),
+        };
+        let denied = permission(Authorization::Denied, Setting::Disabled, AlertStyle::Banner);
+        assert_eq!(request_outcome(Err(not_allowed()), denied), Ok(denied));
+        let allowed = permission(Authorization::Authorized, Setting::Enabled, AlertStyle::Banner);
+        assert_eq!(request_outcome(Ok(()), allowed), Ok(allowed));
+        let unasked = permission(
+            Authorization::NotDetermined,
+            Setting::NotSupported,
+            AlertStyle::None,
+        );
+        let refused = request_outcome(Err(not_allowed()), unasked).unwrap_err();
+        assert!(refused.contains("code signature"), "{refused}");
+        let other = PostError {
+            domain: "NSCocoaErrorDomain".into(),
+            code: 4097,
+            message: "connection interrupted".into(),
+        };
+        assert_eq!(
+            request_outcome(Err(other), denied),
+            Err("connection interrupted (NSCocoaErrorDomain 4097)".into())
+        );
     }
 
     #[test]
