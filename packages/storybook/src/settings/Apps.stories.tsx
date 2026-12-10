@@ -204,6 +204,7 @@ const takeOverApp: AppEntry = {
   ...claudeDesktop,
   enabled: false,
   conflict: "foreign-gateway-profile",
+  profile_name: "Default",
 };
 
 const openTakeOver = async (canvasElement: HTMLElement): Promise<HTMLElement> => {
@@ -213,8 +214,8 @@ const openTakeOver = async (canvasElement: HTMLElement): Promise<HTMLElement> =>
   return within(document.body).findByRole("dialog", { name: "Connect Claude" });
 };
 
-/** Another gateway is applied: Maximal left it alone. Close is the default
- *  (right, first focus); Take over is the explicit alternative on the left. */
+/** Another gateway is applied: Cancel is the safe default on the right;
+ *  OK is the explicit alternative on the left. */
 export const DesktopTakeOverDialog: Story = {
   args: {
     app: takeOverApp,
@@ -226,8 +227,10 @@ export const DesktopTakeOverDialog: Story = {
       within(dialog)
         .getAllByRole("button")
         .map((button) => button.textContent),
-    ).toEqual(["Take over", "Close"]);
-    await expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
+    ).toEqual(["OK", "Cancel"]);
+    await expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await expect(dialog).toHaveTextContent("Profile name: Default");
+    await expect(dialog).toHaveTextContent("Use Maximal instead?");
     await expect(dialog).not.toHaveTextContent("Cowork");
     await expect(args.onToggle).not.toHaveBeenCalled();
   },
@@ -243,7 +246,7 @@ export const DesktopTakeOverApplied: Story = {
   play: async ({ args, canvasElement }) => {
     const dialog = await openTakeOver(canvasElement);
     await userEvent.click(
-      within(dialog).getByRole("button", { name: "Take over" }),
+      within(dialog).getByRole("button", { name: "OK" }),
     );
     await waitFor(() => expect(restartDialog()).toBeVisible());
     await expect(args.onToggle).toHaveBeenCalledWith(true, {
@@ -262,7 +265,7 @@ export const DesktopTakeOverRefused: Story = {
   play: async ({ args, canvasElement }) => {
     const dialog = await openTakeOver(canvasElement);
     await userEvent.click(
-      within(dialog).getByRole("button", { name: "Take over" }),
+      within(dialog).getByRole("button", { name: "OK" }),
     );
     await waitFor(() =>
       expect(dialog).toHaveTextContent("Nothing was changed."),

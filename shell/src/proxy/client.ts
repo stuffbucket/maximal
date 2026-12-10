@@ -203,6 +203,8 @@ export interface AppEntry {
   status: AppStatus;
   installs: Array<AppInstall>;
   config_directory?: string;
+  /** Claude Desktop's selected profile, safe and bounded for display. */
+  profile_name?: string | null;
   /** Non-null only when claude-code has no installs (offer to install). */
   install: AppInstallHint | null;
   /** Non-null when the last enable attempt was refused. The card surfaces this
