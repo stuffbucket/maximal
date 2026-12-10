@@ -1,9 +1,9 @@
 //! OS notification policy, kept free of Tauri handles so it can be tested:
 //! the Settings switch as config.json stores it, when to ask the OS for
 //! permission, how the OS's permission is presented, what a test
-//! notification reports, where a click on a notification leads, and the Dock
-//! attention that keeps a menu-bar-only Maximal's Dock icon up while
-//! something needs the person (macOS).
+//! notification reports, where a click on a notification leads, and how much
+//! attention each notification asks for (a Dock bounce, or the menu-bar
+//! icon's dot while the Dock icon is hidden; macOS).
 //!
 //! `show_os_notification` in lib.rs is the one place that shows an OS
 //! notification; it applies all of this. The OS side is
@@ -20,11 +20,10 @@ use tauri_plugin_native_notify::{Authorization, Availability, Permission};
 pub(super) const TEST_NOTICE_SOURCE: &str = "maximal";
 pub(super) const TEST_NOTICE_CODE: &str = "notification-test";
 
-/// How long a one-off notification keeps a menu-bar-only Maximal's Dock icon
-/// up when nobody opens Maximal. A plugin request keeps it up until answered
-/// or expired instead.
+/// How long a notification nobody has looked at keeps the menu-bar icon's
+/// attention dot when nobody opens Maximal.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) const NOTICE_DOCK_LINGER: Duration = Duration::from_secs(60);
+pub(super) const UNSEEN_NOTICE_TTL: Duration = Duration::from_secs(15 * 60);
 
 /// Whether config.json allows OS notifications: `notifications.os`, default
 /// on. A missing or unreadable file, or a value that isn't a boolean, leaves
@@ -151,10 +150,10 @@ pub(super) enum Delivery {
 }
 
 impl Delivery {
-    /// Whether to bounce the Dock with it: whenever the switch is on and
-    /// nothing went wrong in Maximal or the OS, even if the OS blocks the
-    /// banner (as the plugin it replaces did).
-    pub(super) fn bounces(&self) -> bool {
+    /// Whether it asks for attention (a bounce or the menu-bar dot):
+    /// whenever the switch is on and nothing went wrong in Maximal or the
+    /// OS, even if the OS blocks the banner.
+    pub(super) fn asks_attention(&self) -> bool {
         use tauri_plugin_native_notify::Delivery as Os;
         !matches!(self, Self::Off | Self::Os(Os::Failed { .. }))
     }
@@ -200,53 +199,111 @@ pub(super) fn test_notice_id(notice: &serde_json::Value) -> Option<&str> {
     safe.then_some(id)
 }
 
-/// Why the Dock icon should stay up although no window is open (macOS,
-/// menu-bar-only mode). Cleared when the person opens or closes Maximal's
-/// window, when the plugin requests are answered or expire, or (for a
-/// one-off notification) after `NOTICE_DOCK_LINGER`.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// How much a notification asks of the person beyond its banner (macOS).
+/// While the Dock icon is showing, the level is the Dock bounce: one
+/// informational bounce, or a critical one that repeats until Maximal is
+/// activated. While it is hidden (menu-bar-only mode), any level puts the
+/// attention dot on the menu-bar icon until the person opens Maximal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Attention {
+    None,
+    Informational,
+    Critical,
+}
+
+/// A notification's attention: its level, and whether it also keeps the
+/// menu-bar dot while the Dock icon is showing (something to act on, not
+/// only to see).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NoticeAttention {
+    pub(super) level: Attention,
+    pub(super) badge: bool,
+}
+
+impl NoticeAttention {
+    const fn level(level: Attention) -> Self {
+        Self {
+            level,
+            badge: false,
+        }
+    }
+}
+
+/// The attention each kind of notification asks for (`show_os_notification`'s
+/// `kind`).
+pub(super) fn attention_for_kind(kind: &str) -> NoticeAttention {
+    match kind {
+        // The person just started Maximal, or it only confirms that apps
+        // were set up: the banner is enough.
+        "startup" | "working" => NoticeAttention::level(Attention::None),
+        // Maximal can't run at all until the person looks.
+        "failed-start" => NoticeAttention::level(Attention::Critical),
+        // A connector or a FigJam panel may need an answer.
+        "plugin" => NoticeAttention {
+            level: Attention::Informational,
+            badge: true,
+        },
+        // "sign-in", "rejection", "update", "test" and anything new.
+        _ => NoticeAttention::level(Attention::Informational),
+    }
+}
+
+/// What a notice's attention does, given whether the Dock icon is showing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) struct DockAttention {
-    /// A plugin request (e.g. a FigJam pairing) is waiting for an answer.
-    waiting: bool,
-    /// A one-off notification keeps the icon up until then.
-    linger_until: Option<Instant>,
+pub(super) struct AttentionEffect {
+    /// Ask the Dock for attention at this level.
+    pub(super) bounce: Option<Attention>,
+    /// Put the attention dot on the menu-bar icon until Maximal is opened.
+    pub(super) tray_dot: bool,
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-impl DockAttention {
-    pub(super) fn notice(&mut self, now: Instant) {
-        self.linger_until = Some(now + NOTICE_DOCK_LINGER);
+pub(super) fn attention_effect(attention: NoticeAttention, dock_visible: bool) -> AttentionEffect {
+    if attention.level == Attention::None {
+        return AttentionEffect {
+            bounce: None,
+            tray_dot: attention.badge,
+        };
+    }
+    if dock_visible {
+        AttentionEffect {
+            bounce: Some(attention.level),
+            tray_dot: attention.badge,
+        }
+    } else {
+        AttentionEffect {
+            bounce: None,
+            tray_dot: true,
+        }
+    }
+}
+
+/// A notification the person hasn't looked at yet: the menu-bar icon shows
+/// the attention dot until they open Maximal (from the menu bar, the Dock or
+/// the notification) or `UNSEEN_NOTICE_TTL` passes.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(super) struct UnseenNotice {
+    until: Option<Instant>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl UnseenNotice {
+    pub(super) fn raise(&mut self, now: Instant) {
+        self.until = Some(now + UNSEEN_NOTICE_TTL);
     }
 
-    pub(super) fn request(&mut self) {
-        self.waiting = true;
-    }
-
-    /// Every plugin request was answered or expired.
-    pub(super) fn requests_cleared(&mut self) {
-        self.waiting = false;
-    }
-
-    /// The person opened or closed Maximal's window: they've seen it.
-    pub(super) fn dismiss(&mut self) {
-        *self = Self::default();
+    /// The person opened Maximal. True if a dot was showing.
+    pub(super) fn acknowledge(&mut self, now: Instant) -> bool {
+        let was = self.active(now);
+        self.until = None;
+        was
     }
 
     pub(super) fn active(&self, now: Instant) -> bool {
-        self.waiting || self.linger_until.is_some_and(|until| now < until)
+        self.until.is_some_and(|until| now < until)
     }
-}
-
-/// Whether the app should be a Regular (Dock) app: the Dock visibility mode
-/// is "always", a window is shown, or something needs the person.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub(super) fn wants_regular_policy(
-    always_visible: bool,
-    any_window_visible: bool,
-    attention: bool,
-) -> bool {
-    always_visible || any_window_visible || attention
 }
 
 /// Whether `next` holds a request `prev` didn't: a new reason to bounce.
@@ -401,16 +458,16 @@ mod tests {
     }
 
     #[test]
-    fn the_dock_bounces_unless_off_or_failed() {
+    fn attention_is_asked_unless_off_or_failed() {
         use tauri_plugin_native_notify::Delivery as Os;
-        assert!(!Delivery::Off.bounces());
-        assert!(!Delivery::Os(Os::Failed { reason: "x".into() }).bounces());
-        assert!(Delivery::Os(Os::Shown { id: "a".into() }).bounces());
-        assert!(Delivery::Os(Os::Sent).bounces());
+        assert!(!Delivery::Off.asks_attention());
+        assert!(!Delivery::Os(Os::Failed { reason: "x".into() }).asks_attention());
+        assert!(Delivery::Os(Os::Shown { id: "a".into() }).asks_attention());
+        assert!(Delivery::Os(Os::Sent).asks_attention());
         assert!(Delivery::Os(Os::Blocked {
             authorization: Authorization::Denied
         })
-        .bounces());
+        .asks_attention());
     }
 
     #[test]
@@ -461,48 +518,78 @@ mod tests {
     }
 
     #[test]
-    fn a_notice_keeps_the_dock_icon_up_for_the_linger_only() {
-        let now = Instant::now();
-        let mut attention = DockAttention::default();
-        assert!(!attention.active(now));
-        attention.notice(now);
-        assert!(attention.active(now));
-        assert!(attention.active(now + NOTICE_DOCK_LINGER - Duration::from_millis(1)));
-        assert!(!attention.active(now + NOTICE_DOCK_LINGER));
+    fn each_kind_asks_for_its_level() {
+        let level = |kind: &str| attention_for_kind(kind).level;
+        assert_eq!(level("startup"), Attention::None);
+        assert_eq!(level("working"), Attention::None);
+        assert_eq!(level("sign-in"), Attention::Informational);
+        assert_eq!(level("rejection"), Attention::Informational);
+        assert_eq!(level("update"), Attention::Informational);
+        assert_eq!(level("test"), Attention::Informational);
+        assert_eq!(level("plugin"), Attention::Informational);
+        assert_eq!(level("failed-start"), Attention::Critical);
+        assert!(attention_for_kind("plugin").badge);
+        assert!(!attention_for_kind("update").badge);
     }
 
     #[test]
-    fn a_request_keeps_the_dock_icon_up_until_answered_or_dismissed() {
-        let now = Instant::now();
-        let mut attention = DockAttention::default();
-        attention.request();
-        assert!(attention.active(now + Duration::from_secs(3600)));
-        attention.requests_cleared();
-        assert!(!attention.active(now));
-
-        attention.request();
-        attention.notice(now);
-        attention.dismiss();
-        assert!(!attention.active(now));
+    fn the_dock_bounces_while_it_shows_and_the_menu_bar_dots_while_it_doesnt() {
+        let informational = NoticeAttention::level(Attention::Informational);
+        let critical = NoticeAttention::level(Attention::Critical);
+        assert_eq!(
+            attention_effect(informational, true),
+            AttentionEffect {
+                bounce: Some(Attention::Informational),
+                tray_dot: false
+            }
+        );
+        assert_eq!(
+            attention_effect(critical, true),
+            AttentionEffect {
+                bounce: Some(Attention::Critical),
+                tray_dot: false
+            }
+        );
+        for attention in [informational, critical] {
+            assert_eq!(
+                attention_effect(attention, false),
+                AttentionEffect {
+                    bounce: None,
+                    tray_dot: true
+                }
+            );
+        }
+        let badged = NoticeAttention {
+            level: Attention::Informational,
+            badge: true,
+        };
+        assert!(attention_effect(badged, true).tray_dot);
+        let none = NoticeAttention::level(Attention::None);
+        for dock_visible in [true, false] {
+            assert_eq!(
+                attention_effect(none, dock_visible),
+                AttentionEffect {
+                    bounce: None,
+                    tray_dot: false
+                }
+            );
+        }
     }
 
     #[test]
-    fn answering_requests_keeps_a_pending_notice_linger() {
+    fn an_unseen_notice_dots_until_acknowledged_or_expired() {
         let now = Instant::now();
-        let mut attention = DockAttention::default();
-        attention.request();
-        attention.notice(now);
-        attention.requests_cleared();
-        assert!(attention.active(now));
-        assert!(!attention.active(now + NOTICE_DOCK_LINGER));
-    }
-
-    #[test]
-    fn the_dock_policy_is_regular_for_any_reason() {
-        assert!(!wants_regular_policy(false, false, false));
-        assert!(wants_regular_policy(true, false, false));
-        assert!(wants_regular_policy(false, true, false));
-        assert!(wants_regular_policy(false, false, true));
+        let mut unseen = UnseenNotice::default();
+        assert!(!unseen.active(now));
+        unseen.raise(now);
+        assert!(unseen.active(now));
+        assert!(unseen.active(now + UNSEEN_NOTICE_TTL - Duration::from_millis(1)));
+        assert!(!unseen.active(now + UNSEEN_NOTICE_TTL));
+        assert!(unseen.acknowledge(now));
+        assert!(!unseen.active(now));
+        assert!(!unseen.acknowledge(now), "nothing left to clear");
+        unseen.raise(now);
+        assert!(!unseen.acknowledge(now + UNSEEN_NOTICE_TTL), "already expired");
     }
 
     #[test]

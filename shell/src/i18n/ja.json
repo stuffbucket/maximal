@@ -890,6 +890,7 @@
   "native-tooltip-failed": "maximal — サイドカーが失敗しました",
   "native-tooltip-stopped": "maximal — 停止しました",
   "native-tooltip-rejection": "maximal — {message}",
+  "native-tooltip-notification": "maximal — 新しい通知",
 
   "native-notify-startup-title": "Maximal が実行中です",
   "native-notify-startup-body-macos": "メニューバーで Maximal のアイコンを探してください ↑",

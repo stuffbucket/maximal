@@ -890,6 +890,7 @@
   "native-tooltip-failed": "maximal — sidecar failed",
   "native-tooltip-stopped": "maximal — stopped",
   "native-tooltip-rejection": "maximal — {message}",
+  "native-tooltip-notification": "maximal — new notification",
 
   "native-notify-startup-title": "Maximal is running",
   "native-notify-startup-body-macos": "Look for the Maximal icon in your menu bar ↑",

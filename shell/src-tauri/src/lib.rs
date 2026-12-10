@@ -28,9 +28,8 @@
 // visibility mode (`DockVisibilityState`, Settings → Appearance):
 //   * "always" (default)  → ActivationPolicy::Regular from launch  (Dock on)
 //   * "when-window-open"  → Accessory at launch, Regular while a Settings or
-//                           Dashboard window is shown or something needs the
-//                           person (`DockAttentionState`), Accessory again
-//                           once the last one is hidden and that is over
+//                           Dashboard window is shown, Accessory again once
+//                           the last one is hidden
 // Closing a managed window hides it on macOS/Linux. Windows follows the normal
 // desktop contract instead: X starts bounded sidecar/configurator shutdown and
 // then quits the shell. `update_activation_policy` owns Dock/taskbar presence
@@ -324,10 +323,6 @@ enum MainWindowPresentation {
     Foreground,
     #[cfg(target_os = "windows")]
     WindowsStartupMinimized,
-    /// Built and restored but left hidden: a window to ask for Dock
-    /// attention through (`bounce_dock`); a Dock click presents it.
-    #[cfg(target_os = "macos")]
-    Background,
 }
 
 /// Restore and repair the hidden window's geometry on the main thread, then
@@ -369,8 +364,6 @@ fn restore_main_window(
         }
         match presentation {
             MainWindowPresentation::Foreground => present_window(&app, &window),
-            #[cfg(target_os = "macos")]
-            MainWindowPresentation::Background => {}
             #[cfg(target_os = "windows")]
             MainWindowPresentation::WindowsStartupMinimized => {
                 // An explicit action may have presented the window first.
@@ -829,7 +822,7 @@ pub fn run() {
         .manage(LocaleState::new())
         .manage(MainSurfaceState::new())
         .manage(DockVisibilityState::new())
-        .manage(DockAttentionState::new())
+        .manage(UnseenNoticeState::new())
         .manage(PermissionAsk::new())
         .on_menu_event(handle_menu_event);
     let builder = if profile.updates_enabled() {
@@ -1005,8 +998,7 @@ pub fn run() {
             if !has_visible_windows {
                 open_settings_window(app_handle, default_settings_section(app_handle));
             } else {
-                dismiss_dock_attention(app_handle);
-                update_activation_policy(app_handle);
+                acknowledge_notices(app_handle);
             }
         }
         _ => {}
@@ -1190,7 +1182,7 @@ fn fire_working_notification(app: &AppHandle, apps: &[&str]) {
             &[("apps", joined.as_str())],
         )
     };
-    show_os_notification(app, "working", title, body, DockBounce::Yes);
+    show_os_notification(app, "working", title, body);
 }
 
 /// Plugin notices: a connector working again after a sign-in, or a sign-in
@@ -1239,23 +1231,18 @@ async fn check_plugin_attention(app: &AppHandle, client: &reqwest::Client, url: 
 fn apply_plugin_attention(app: &AppHandle, next: Vec<AttentionEntry>) {
     let previous = app.state::<PluginAttention>().get();
     let added = notifications::attention_added(&previous, &next);
-    let cleared = next.is_empty();
     if !app.state::<PluginAttention>().set(next) {
         return;
     }
-    // The Dock follows the request: up (and one bounce) when a new one
-    // arrives, unless notifications are off; back down once none is left.
+    // A new request bounces the Dock once while its icon shows (unless
+    // notifications are off); the menu-bar icon shows its dot for as long
+    // as any request waits, through `refresh_tray` below.
     #[cfg(target_os = "macos")]
-    if cleared {
-        app.state::<DockAttentionState>()
-            .update(notifications::DockAttention::requests_cleared);
-        let policy_app = app.clone();
-        let _ = app.run_on_main_thread(move || update_activation_policy(&policy_app));
-    } else if added && os_notifications_enabled(app) {
-        request_dock_attention(app, DockAttentionReason::Request);
+    if added && os_notifications_enabled(app) && dock_icon_visible() {
+        bounce_dock(app, notifications::Attention::Informational);
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = (added, cleared);
+    let _ = added;
     let current_state = app.state::<AppStatus>().get();
     if let Err(err) = refresh_tray(app, current_state) {
         eprintln!("[shell] tray refresh after plugin attention change failed: {err}");
@@ -1355,15 +1342,7 @@ fn fire_plugin_notification(app: &AppHandle, notice: &serde_json::Value) {
     if title.is_empty() || body.is_empty() {
         return;
     }
-    show_os_notification(app, "plugin", title, body, DockBounce::Yes);
-}
-
-/// Whether a notification also asks for the person's attention in the Dock
-/// (macOS; see `request_dock_attention`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DockBounce {
-    Yes,
-    No,
+    show_os_notification(app, "plugin", title, body);
 }
 
 /// The one place Maximal shows an OS notification. Every notification goes
@@ -1372,19 +1351,15 @@ enum DockBounce {
 /// Appearance → Notifications (`notifications.os` in config.json) governs all
 /// of them: when it is off nothing is shown and the Dock doesn't bounce. The
 /// tray, its attention state and in-app notices don't come through here and
-/// keep working. Fire-and-forget: the OS's answer is awaited on the async
-/// runtime and anything but a shown notification is logged; a caller that
-/// needs the answer awaits `deliver_os_notification`.
-fn show_os_notification(
-    app: &AppHandle,
-    kind: &'static str,
-    title: String,
-    body: String,
-    bounce: DockBounce,
-) {
+/// keep working. Each `kind` asks for its own attention
+/// (`notifications::attention_for_kind`, `ask_attention`). Fire-and-forget:
+/// the OS's answer is awaited on the async runtime and anything but a shown
+/// notification is logged; a caller that needs the answer awaits
+/// `deliver_os_notification`.
+fn show_os_notification(app: &AppHandle, kind: &'static str, title: String, body: String) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        deliver_os_notification(&app, kind, title, body, bounce).await;
+        deliver_os_notification(&app, kind, title, body).await;
     });
 }
 
@@ -1396,7 +1371,6 @@ async fn deliver_os_notification(
     kind: &str,
     title: String,
     body: String,
-    bounce: DockBounce,
 ) -> notifications::Delivery {
     use tauri_plugin_native_notify::{Delivery as Os, NativeNotifyExt, Notice};
     let delivery = notifications::deliver(os_notifications_enabled(app), || async {
@@ -1419,8 +1393,8 @@ async fn deliver_os_notification(
             eprintln!("[shell] {kind} notification: {outcome:?}");
         }
     }
-    if bounce == DockBounce::Yes && delivery.bounces() {
-        request_dock_attention(app, DockAttentionReason::Notice);
+    if delivery.asks_attention() {
+        ask_attention(app, notifications::attention_for_kind(kind));
     }
     delivery
 }
@@ -1554,7 +1528,6 @@ async fn run_notification_test(app: AppHandle, id: String) {
         "test",
         native_i18n::tr(&locale, "native-notify-test-title"),
         native_i18n::tr(&locale, "native-notify-test-body"),
-        DockBounce::Yes,
     )
     .await;
     let (status, reason) = notifications::test_outcome(&delivery);
@@ -1583,91 +1556,80 @@ async fn run_notification_test(app: AppHandle, id: String) {
     }
 }
 
-/// Why the Dock asks for attention.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-enum DockAttentionReason {
-    /// A one-off notification.
-    Notice,
-    /// A plugin request waiting for an answer (e.g. a FigJam pairing).
-    Request,
-}
+/// A notification the person hasn't looked at yet (`notifications::
+/// UnseenNotice`): the menu-bar icon's attention dot while the Dock icon is
+/// hidden. Read by `refresh_tray`.
+struct UnseenNoticeState(Mutex<notifications::UnseenNotice>);
 
-/// Why a menu-bar-only Maximal's Dock icon is up although no window is
-/// (see `notifications::DockAttention`). Read by `update_activation_policy`.
-struct DockAttentionState(Mutex<notifications::DockAttention>);
-
-impl DockAttentionState {
+impl UnseenNoticeState {
     fn new() -> Self {
-        Self(Mutex::new(notifications::DockAttention::default()))
+        Self(Mutex::new(notifications::UnseenNotice::default()))
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    fn update(&self, change: impl FnOnce(&mut notifications::DockAttention)) {
-        change(&mut self.0.lock().expect("dock attention mutex poisoned"));
+    fn lock(&self) -> std::sync::MutexGuard<'_, notifications::UnseenNotice> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn active(&self) -> bool {
-        self.0
-            .lock()
-            .expect("dock attention mutex poisoned")
-            .active(std::time::Instant::now())
+        self.lock().active(std::time::Instant::now())
     }
 }
 
-/// macOS: something needs the person. Puts the Dock icon up when the Dock
-/// visibility mode is menu-bar only (through `update_activation_policy`)
-/// and bounces it once (informational: a single bounce; the notification
-/// and the tray carry the rest, and a critical bounce that repeats until
-/// Maximal is activated is too insistent for a background utility). macOS
-/// ignores the bounce while Maximal is the active app. A notice keeps the
-/// icon up for `NOTICE_DOCK_LINGER`; a request until it is answered or
-/// expires; opening or closing Maximal's window ends either.
+/// macOS: a notification asks for the person's attention. While the Dock
+/// icon shows, the Dock bounces at the notice's level (macOS ignores it
+/// while Maximal is the active app); while it is hidden (menu-bar-only
+/// mode), the menu-bar icon shows its attention dot until the person opens
+/// Maximal or `UNSEEN_NOTICE_TTL` passes. Windows and Linux keep their
+/// banner only.
 #[cfg(target_os = "macos")]
-fn request_dock_attention(app: &AppHandle, reason: DockAttentionReason) {
-    let now = std::time::Instant::now();
-    app.state::<DockAttentionState>().update(|attention| match reason {
-        DockAttentionReason::Notice => attention.notice(now),
-        DockAttentionReason::Request => attention.request(),
-    });
+fn ask_attention(app: &AppHandle, attention: notifications::NoticeAttention) {
+    let effect = notifications::attention_effect(attention, dock_icon_visible());
+    if let Some(level) = effect.bounce {
+        let bounce_app = app.clone();
+        let _ = app.run_on_main_thread(move || bounce_dock(&bounce_app, level));
+    }
+    if !effect.tray_dot {
+        return;
+    }
+    app.state::<UnseenNoticeState>()
+        .lock()
+        .raise(std::time::Instant::now());
+    refresh_tray_now(app);
+    // Take the dot down when it expires, unless something renewed it.
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let policy_app = app.clone();
-        let _ = app.run_on_main_thread(move || update_activation_policy(&policy_app));
-        // Let the Dock add the icon before asking it to bounce.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let bounce_app = app.clone();
-        let _ = app.run_on_main_thread(move || bounce_dock(&bounce_app));
-        if reason == DockAttentionReason::Notice {
-            tokio::time::sleep(notifications::NOTICE_DOCK_LINGER).await;
-            let policy_app = app.clone();
-            let _ = app.run_on_main_thread(move || update_activation_policy(&policy_app));
+        tokio::time::sleep(notifications::UNSEEN_NOTICE_TTL).await;
+        if !app.state::<UnseenNoticeState>().active() {
+            refresh_tray_now(&app);
         }
     });
 }
 
 #[cfg(not(target_os = "macos"))]
-fn request_dock_attention(_app: &AppHandle, _reason: DockAttentionReason) {}
+fn ask_attention(_app: &AppHandle, _attention: notifications::NoticeAttention) {}
 
-/// Bounce the Dock icon once. Tauri asks for attention through a window, but
-/// the request is the application's (NSApp `requestUserAttention:`), so a
-/// hidden window works. With none (Settings never opened), Settings is built
-/// hidden, ready for the Dock click that usually follows.
+/// Whether Maximal's Dock icon is showing (a Regular app).
 #[cfg(target_os = "macos")]
-fn bounce_dock(app: &AppHandle) {
+fn dock_icon_visible() -> bool {
+    POLICY_IS_REGULAR.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Ask the Dock for attention through Maximal's window (the request is the
+/// application's, so a hidden window works). With no window yet, nothing
+/// bounces; the banner and the menu bar carry it.
+#[cfg(target_os = "macos")]
+fn bounce_dock(app: &AppHandle, level: notifications::Attention) {
+    let kind = match level {
+        notifications::Attention::None => return,
+        notifications::Attention::Informational => tauri::UserAttentionType::Informational,
+        notifications::Attention::Critical => tauri::UserAttentionType::Critical,
+    };
     let window = [SETTINGS_WINDOW_LABEL, DASHBOARD_WINDOW_LABEL, "splash"]
         .iter()
-        .find_map(|label| app.get_webview_window(label))
-        .or_else(|| {
-            open_settings_window_with_presentation(app, None, MainWindowPresentation::Background);
-            app.get_webview_window(SETTINGS_WINDOW_LABEL)
-        });
+        .find_map(|label| app.get_webview_window(label));
     match window {
         Some(window) => {
-            if let Err(err) =
-                window.request_user_attention(Some(tauri::UserAttentionType::Informational))
-            {
+            if let Err(err) = window.request_user_attention(Some(kind)) {
                 eprintln!("[shell] Dock attention request failed: {err}");
             }
         }
@@ -1675,11 +1637,22 @@ fn bounce_dock(app: &AppHandle) {
     }
 }
 
-/// The person opened or closed Maximal's window: whatever the Dock was up
-/// for has been seen. The caller re-runs `update_activation_policy`.
-fn dismiss_dock_attention(app: &AppHandle) {
-    if let Some(state) = app.try_state::<DockAttentionState>() {
-        state.update(notifications::DockAttention::dismiss);
+/// The person opened Maximal (from the menu bar, the Dock or a
+/// notification): whatever the menu-bar dot was up for has been seen.
+fn acknowledge_notices(app: &AppHandle) {
+    let Some(state) = app.try_state::<UnseenNoticeState>() else {
+        return;
+    };
+    if state.lock().acknowledge(std::time::Instant::now()) {
+        refresh_tray_now(app);
+    }
+}
+
+/// `refresh_tray` for the current state, logging a failure.
+fn refresh_tray_now(app: &AppHandle) {
+    let state = app.state::<AppStatus>().get();
+    if let Err(err) = refresh_tray(app, state) {
+        eprintln!("[shell] tray refresh failed: {err}");
     }
 }
 
@@ -1699,7 +1672,7 @@ fn fire_rejection_notification(app: &AppHandle, message: &str) {
             &[("message", message)],
         )
     };
-    show_os_notification(app, "rejection", title, body, DockBounce::Yes);
+    show_os_notification(app, "rejection", title, body);
 }
 
 /// Update check: GET `/settings/api/update-status` against the sidecar and
@@ -1827,7 +1800,7 @@ fn fire_update_notification(app: &AppHandle, latest: &str, url: &str) {
         )
     };
     let body = native_i18n::t(&locale, "native-notify-update-body", &[("url", url)]);
-    show_os_notification(app, "update", title, body, DockBounce::Yes);
+    show_os_notification(app, "update", title, body);
 }
 
 fn apply_setup_status(app: &AppHandle, status: &SetupStatusResponse) {
@@ -1940,7 +1913,6 @@ fn fire_failed_notification(app: &AppHandle, reason: Option<&str>) {
         "failed-start",
         native_i18n::tr(&locale, "native-notify-failed-title"),
         body,
-        DockBounce::Yes,
     );
 }
 
@@ -2090,14 +2062,12 @@ fn fire_startup_notification(app: &AppHandle) {
     // Linux to the system tray. Each catalog bakes in its platform noun.
     let body_key =
         startup_notification_body_key(cfg!(target_os = "macos"), cfg!(target_os = "windows"));
-    // No Dock bounce: the person just started Maximal, and a menu-bar-only
-    // Maximal shouldn't put its icon in the Dock at every launch.
+    // No attention: the person just started Maximal.
     show_os_notification(
         app,
         "startup",
         native_i18n::tr(&locale, "native-notify-startup-title"),
         native_i18n::tr(&locale, body_key),
-        DockBounce::No,
     );
 }
 
@@ -2126,7 +2096,6 @@ fn fire_sign_in_notification(app: &AppHandle) {
             &locale,
             sign_in_notification_body_key(cfg!(target_os = "windows")),
         ),
-        DockBounce::Yes,
     );
 }
 
@@ -2235,13 +2204,24 @@ fn refresh_tray(app: &AppHandle, state: SidecarState) -> tauri::Result<()> {
     let locale = app.state::<LocaleState>().get();
     let rejection = app.state::<LastRejection>().get();
     let plugin_attention = !app.state::<PluginAttention>().get().is_empty();
+    let unseen_notice = app
+        .try_state::<UnseenNoticeState>()
+        .is_some_and(|unseen| unseen.active());
     let menu = build_menu(app, &locale, state)?;
     tray.set_menu(Some(menu))?;
     tray.set_icon_with_as_template(
-        Some(icon_for(state, rejection.is_some() || plugin_attention)?),
+        Some(icon_for(
+            state,
+            rejection.is_some() || plugin_attention || unseen_notice,
+        )?),
         cfg!(target_os = "macos"),
     )?;
-    tray.set_tooltip(Some(tooltip_for(&locale, state, rejection.as_ref())))?;
+    tray.set_tooltip(Some(tooltip_for(
+        &locale,
+        state,
+        rejection.as_ref(),
+        unseen_notice,
+    )))?;
     #[cfg(target_os = "macos")]
     refresh_dock_menu(app, &locale, state);
     Ok(())
@@ -2530,6 +2510,7 @@ fn tooltip_for(
     locale: &str,
     state: SidecarState,
     rejection: Option<&RejectionSnapshot>,
+    unseen_notice: bool,
 ) -> String {
     // Rejection wins over the bare "maximal" idle tooltip when the
     // user is authenticated — the tray badge is meaningless without
@@ -2542,6 +2523,10 @@ fn tooltip_for(
                 "native-tooltip-rejection",
                 &[("message", &r.message)],
             );
+        }
+        // A notification the person hasn't looked at keeps the dot; say so.
+        if unseen_notice {
+            return native_i18n::tr(locale, "native-tooltip-notification");
         }
     }
     let key = match state {
@@ -3459,10 +3444,6 @@ fn open_settings_window_with_presentation(
         if presentation == MainWindowPresentation::WindowsStartupMinimized {
             return true;
         }
-        #[cfg(target_os = "macos")]
-        if presentation == MainWindowPresentation::Background {
-            return true;
-        }
         app.state::<MainSurfaceState>().set(surface);
         let _ = existing.set_title(&title);
         let _ = apply_main_surface_constraints(&existing, surface);
@@ -3746,7 +3727,6 @@ fn attach_main_window_behavior(app: &AppHandle, window: &tauri::WebviewWindow) {
                 CloseWindowAction::ConfirmQuit => request_quit(&app_clone),
                 CloseWindowAction::Hide => {
                     let _ = window_clone.hide();
-                    dismiss_dock_attention(&app_clone);
                     update_activation_policy(&app_clone);
                 }
             }
@@ -3804,9 +3784,7 @@ fn update_activation_policy(app: &AppHandle) {
             .and_then(|w| w.is_visible().ok())
             .unwrap_or(false)
     });
-    let attention = app.state::<DockAttentionState>().active();
-    let want_regular =
-        notifications::wants_regular_policy(always_visible, any_window_visible, attention);
+    let want_regular = always_visible || any_window_visible;
 
     // Skip when the policy isn't actually changing. Beyond avoiding the
     // dev-only Dock-icon flash, this dodges needless AppKit churn on every
@@ -3923,7 +3901,7 @@ fn present_window(app: &AppHandle, window: &tauri::WebviewWindow) {
     let present = move || {
         let _ = window.unminimize();
         let _ = window.show();
-        dismiss_dock_attention(&app_for_closure);
+        acknowledge_notices(&app_for_closure);
         update_activation_policy(&app_for_closure);
         activate_app();
         let _ = window.set_focus();
