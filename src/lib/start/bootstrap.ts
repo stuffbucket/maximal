@@ -41,9 +41,14 @@ import {
   loadSecretIntoEnv,
   SECRET_DEFS,
 } from "~/lib/auth/secrets"
-import { logUser, setupCopilotToken } from "~/lib/auth/token"
+import {
+  logUser,
+  renewCopilotTokenAfterRejection,
+  setupCopilotToken,
+} from "~/lib/auth/token"
 import { isAutoRecoverAccountEnabled } from "~/lib/config/config"
 import { CopilotAuthFatalError } from "~/lib/errors/http-errors"
+import { setCopilotTokenRenewer } from "~/lib/http/send-request"
 import { PATHS } from "~/lib/platform/paths"
 import { cacheModels } from "~/lib/platform/utils"
 import {
@@ -59,6 +64,9 @@ import { emitBootStatus } from "./boot-status"
 export async function bootstrapUpstream(
   githubTokenOverride: string | undefined,
 ): Promise<void> {
+  // A Copilot 401 then gets a new Copilot token and one resend before it can
+  // degrade the sign-in (see renewCopilotTokenAfterRejection).
+  setCopilotTokenRenewer(renewCopilotTokenAfterRejection)
   const unreachable = await bootAuth(githubTokenOverride)
   // A --github-token run is pinned to that token; accounts.json doesn't own it.
   if (!githubTokenOverride) {

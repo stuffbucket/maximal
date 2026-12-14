@@ -37,6 +37,25 @@ import { state } from "~/lib/runtime-state/state"
 const ANTHROPIC_API_BASE_URL = "https://api.anthropic.com"
 let copilotTransportLog: ReturnType<typeof createHandlerLogger> | undefined
 
+/**
+ * Mints a fresh Copilot bearer after Copilot answered 401 to `rejected`.
+ * Resolves true when a different bearer is now in `state` and the request may
+ * be sent once more. Registered at startup (`bootstrap.ts`) with `token.ts`'s
+ * renewal; injected so this module takes on no auth imports.
+ */
+export type CopilotTokenRenewer = (rejected: string) => Promise<boolean>
+
+let renewCopilotToken: CopilotTokenRenewer | null = null
+
+/** Registers `renewer` and returns the one it replaced (for test restore). */
+export function setCopilotTokenRenewer(
+  renewer: CopilotTokenRenewer | null,
+): CopilotTokenRenewer | null {
+  const previous = renewCopilotToken
+  renewCopilotToken = renewer
+  return previous
+}
+
 export interface SendRequestInit extends Omit<RequestInit, "headers"> {
   /** Request-specific NON-secret headers only. The mechanism attaches auth. */
   headers?: Record<string, string>
@@ -200,6 +219,35 @@ export async function sendRequest(
   url: string,
   init: SendRequestInit = {},
 ): Promise<Response> {
+  const sentBearer = state.copilotToken
+  // Decided at send time: a refresh may move the Copilot host while in flight.
+  const sentToCopilot = isSameOrigin(url, copilotBaseUrl(state))
+  const response = await sendOnce(url, init)
+  if (
+    response.status !== 401
+    || !renewCopilotToken
+    || !sentBearer
+    || init.body instanceof ReadableStream
+    || init.signal?.aborted
+    || !sentToCopilot
+  ) {
+    return response
+  }
+  // Copilot rejected the short-lived bearer (expired or revoked early). The
+  // GitHub sign-in behind it is usually still good, so mint a fresh bearer and
+  // send once more before the caller treats the 401 as a dead credential.
+  if (!(await renewCopilotToken(sentBearer))) return response
+  await response.body?.cancel().catch(() => {})
+  // The mint may have moved the account to another Copilot host (the new
+  // bearer is only valid there), so resend the same path to the current host.
+  const retryUrl = new URL(url)
+  const host = new URL(copilotBaseUrl(state))
+  retryUrl.protocol = host.protocol
+  retryUrl.host = host.host
+  return sendOnce(retryUrl.href, init)
+}
+
+async function sendOnce(url: string, init: SendRequestInit): Promise<Response> {
   const merged = new Headers(init.headers)
   attachHostAuth(url, merged, init)
   const startedAt = performance.now()
