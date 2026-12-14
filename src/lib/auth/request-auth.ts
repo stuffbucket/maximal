@@ -6,7 +6,11 @@ import { getConfig, type AppConfig } from "~/lib/config/config"
 import { NoUpstreamError } from "~/lib/errors/http-errors"
 import { recordClient } from "~/lib/http/active-clients"
 import { requestContext } from "~/lib/http/request-context"
-import { hasGithubToken, state } from "~/lib/runtime-state/state"
+import {
+  hasGithubToken,
+  isReconnectingToCopilot,
+  state,
+} from "~/lib/runtime-state/state"
 
 interface AuthMiddlewareOptions {
   getApiKeys?: () => Array<string>
@@ -266,10 +270,14 @@ type AuthDecision =
  * needing to handshake the device-code flow before port 4141 listens.
  *
  * Throws `NoUpstreamError`: its own response is the `401 not_authenticated`
- * contract; an inference route's error handler answers in the client's
- * format instead (`proxy-errors.ts`).
+ * contract (a retryable 503 while a saved sign-in reconnects); an inference
+ * route's error handler answers in the client's format instead
+ * (`proxy-errors.ts`). Reconnecting is checked first: a device-code sign-in
+ * whose mint couldn't reach Copilot keeps its GitHub token but has no
+ * Copilot token to forward with.
  */
 export const requireGithubAuth: MiddlewareHandler = async (_c, next) => {
+  if (isReconnectingToCopilot()) throw new NoUpstreamError("reconnecting")
   if (!hasGithubToken()) throw new NoUpstreamError()
   await next()
 }

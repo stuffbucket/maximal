@@ -13,12 +13,14 @@ import {
   setSystemTime,
   test,
 } from "bun:test"
+import fs from "node:fs/promises"
 
 import {
   COPILOT_UNREACHABLE_MESSAGE,
   __resetAuthControllerForTests,
   getAuthStatus,
   markAuthDegraded,
+  markCopilotUnreachable,
   markSignedIn,
 } from "~/lib/auth/auth-controller"
 import {
@@ -43,7 +45,8 @@ import {
   tickRegistryAdoption,
 } from "~/lib/auth/registry-adoption"
 import { CopilotAuthFatalError } from "~/lib/errors/error"
-import { state } from "~/lib/runtime-state/state"
+import { PATHS } from "~/lib/platform/paths"
+import { isReconnectingToCopilot, state } from "~/lib/runtime-state/state"
 
 const HOST = "github.com"
 const rec = (login: string, token = `ghu_${login}`) =>
@@ -219,6 +222,55 @@ describe("registry adoption", () => {
 
     expect(harness.setupTokens).toEqual([])
     expect(getAuthStatus().state).toBe("unauthenticated")
+  })
+
+  test("signing out elsewhere while reconnecting ends the reconnect", async () => {
+    await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
+    // A device-code sign-in whose mint couldn't reach Copilot keeps its token.
+    state.githubToken = "ghu_bob"
+    markCopilotUnreachable()
+    await startRegistryAdoption({ retryActive: true })
+    expect(isReconnectingToCopilot()).toBe(true)
+
+    await writeDefaultRegistry(deactivate(await readDefaultRegistry()))
+    await tickRegistryAdoption()
+    expect(isReconnectingToCopilot()).toBe(true)
+    await tickRegistryAdoption()
+
+    expect(isReconnectingToCopilot()).toBe(false)
+    expect(state.githubToken).toBeUndefined()
+    expect(getAuthStatus().state).toBe("unauthenticated")
+  })
+
+  test("flagging the account elsewhere ends the reconnect at once", async () => {
+    await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
+    markCopilotUnreachable()
+    await startRegistryAdoption({ retryActive: true })
+
+    await writeDefaultRegistry(
+      markNeedsReauth(await readDefaultRegistry(), key("bob"), {
+        status: 401,
+        message: "revoked",
+        at: "t",
+      }),
+    )
+    await tickRegistryAdoption()
+
+    expect(isReconnectingToCopilot()).toBe(false)
+    expect(getAuthStatus().state).toBe("unauthenticated")
+  })
+
+  test("one unreadable registry read doesn't end the reconnect", async () => {
+    await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
+    markCopilotUnreachable()
+    await startRegistryAdoption({ retryActive: true })
+
+    await fs.writeFile(PATHS.ACCOUNTS_PATH, "{ torn")
+    await tickRegistryAdoption()
+    await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
+    await tickRegistryAdoption()
+
+    expect(isReconnectingToCopilot()).toBe(true)
   })
 
   test("the token boot already tried is not adopted again", async () => {

@@ -46,6 +46,7 @@ import {
   CopilotAuthFatalError,
   HTTPError,
   NoUpstreamError,
+  RECONNECT_RETRY_SECONDS,
   type UpstreamCall,
 } from "~/lib/errors/http-errors"
 import { PROXY_ERROR_REWRITES } from "~/lib/errors/proxy-error-rewrites"
@@ -229,6 +230,19 @@ function remoteReply(error: WireRemoteError): ProxyErrorReply {
 function baseReply(event: ProxyErrorEvent): ProxyErrorReply {
   const { error, upstream, wire } = event
   if (error instanceof NoUpstreamError) {
+    if (error.reason === "reconnecting") {
+      // The sign-in is fine; Maximal is retrying Copilot on its own. A
+      // retryable 503 lets the client back off and succeed once it's back,
+      // instead of ending the turn with a sign-in instruction.
+      return {
+        status: 503,
+        type: "api_error",
+        message:
+          "Maximal can't reach GitHub Copilot yet and is reconnecting on its own. Check your internet connection; try again shortly.",
+        headers: { "retry-after": String(RECONNECT_RETRY_SECONDS) },
+        openai: { type: "service_unavailable", code: "maximal_reconnecting" },
+      }
+    }
     // Nothing will work until it's fixed, so say so at once: 503 with no
     // retry (an apiKeyHelper client retries a 401 for minutes).
     return {

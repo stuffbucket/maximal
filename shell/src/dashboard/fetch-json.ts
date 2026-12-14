@@ -36,10 +36,12 @@ export async function fetchJson<T>(
           error?: string | { code?: string; message?: string };
           code?: string;
           message?: string;
+          hint?: string;
         };
         if (typeof payload.error === "string") {
           code = payload.error.trim() || undefined;
-          message = payload.message?.trim() || code || message;
+          message =
+            payload.message?.trim() || payload.hint?.trim() || code || message;
         } else {
           code =
             payload.error?.code?.trim() || payload.code?.trim() || undefined;

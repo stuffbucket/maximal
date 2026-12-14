@@ -2,15 +2,20 @@
  * The inference routes' error handler (`proxy-errors.ts`): rewrites run in
  * order and can't break the reply or turn it into a success, replies render
  * in each wire's format, and a route module's `onError` answers for errors
- * its handlers throw, including "not signed in" from the token gate.
+ * its handlers throw, including "not signed in" and "reconnecting" from the
+ * token gate.
  */
 
 import { WireRemoteError } from "@stuffbucket/maximal-plugin-protocol"
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
+import {
+  __resetAuthControllerForTests,
+  markCopilotUnreachable,
+} from "~/lib/auth/auth-controller"
 import { requireGithubAuth } from "~/lib/auth/request-auth"
-import { HTTPError } from "~/lib/errors/http-errors"
+import { HTTPError, RECONNECT_RETRY_SECONDS } from "~/lib/errors/http-errors"
 import {
   applyRewrites,
   proxyErrorHandler,
@@ -262,5 +267,73 @@ describe("no GitHub sign-in on the inference routes", () => {
       error: "not_authenticated",
       hint: "Open Settings → Account to sign in, or run `maximal auth`.",
     })
+  })
+})
+
+describe("a saved sign-in reconnecting to Copilot", () => {
+  const savedToken = state.githubToken
+  const savedCopilotToken = state.copilotToken
+  beforeEach(() => {
+    state.githubToken = undefined
+    state.copilotToken = undefined
+    markCopilotUnreachable()
+  })
+  afterEach(() => {
+    state.githubToken = savedToken
+    state.copilotToken = savedCopilotToken
+    __resetAuthControllerForTests()
+  })
+
+  const post = { method: "POST", body: "{}" }
+  const retryAfter = String(RECONNECT_RETRY_SECONDS)
+
+  test("/v1/messages: retryable 503 with Retry-After, no sign-in instruction", async () => {
+    const res = await messageRoutes.request("/", post)
+    expect(res.status).toBe(503)
+    expect(res.headers.get("x-should-retry")).toBeNull()
+    expect(res.headers.get("retry-after")).toBe(retryAfter)
+    const body = (await res.json()) as { error: { message: string } }
+    expect(body.error.message).toContain("reconnecting")
+    expect(body.error.message).not.toContain("Settings → Account")
+  })
+
+  test("/chat/completions: retryable 503 in OpenAI's format", async () => {
+    const res = await completionRoutes.request("/", post)
+    expect(res.status).toBe(503)
+    expect(res.headers.get("x-should-retry")).toBeNull()
+    expect(res.headers.get("retry-after")).toBe(retryAfter)
+    expect(await res.json()).toMatchObject({
+      error: { type: "service_unavailable", code: "maximal_reconnecting" },
+    })
+  })
+
+  test("a GitHub token without a Copilot token still waits for the retry", async () => {
+    // A device-code sign-in whose mint couldn't reach Copilot keeps its token.
+    state.githubToken = "test-github-token"
+    const res = await responsesRoutes.request("/", post)
+    expect(res.status).toBe(503)
+    expect(await res.json()).toMatchObject({
+      error: { code: "maximal_reconnecting" },
+    })
+  })
+
+  test("a retry that minted a Copilot token lets requests through", async () => {
+    state.githubToken = "test-github-token"
+    state.copilotToken = "test-copilot-token"
+    const app = new Hono()
+    app.use(requireGithubAuth)
+    app.get("/usage", (c) => c.text("ok"))
+    const res = await app.request("/usage")
+    expect(res.status).toBe(200)
+  })
+
+  test("a plain route answers 503 copilot_unreachable, not signed out", async () => {
+    const app = new Hono()
+    app.use(requireGithubAuth)
+    app.get("/usage", (c) => c.text("ok"))
+    const res = await app.request("/usage")
+    expect(res.status).toBe(503)
+    expect(res.headers.get("retry-after")).toBe(retryAfter)
+    expect(await res.json()).toMatchObject({ error: "copilot_unreachable" })
   })
 })
