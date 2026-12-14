@@ -198,8 +198,9 @@ export function getAuthStateKind(): AuthStateKind {
  * Test reset (`__resetAuthControllerForTests`) assigns directly, on
  * purpose — resetting fixtures must not fan out to real subscribers.
  */
-function setAuthState(next: AuthState): void {
+function setAuthState(next: AuthState, copilotReconnecting = false): void {
   authState = next
+  state.copilotReconnecting = copilotReconnecting
   emitAuthChanged()
 }
 
@@ -362,6 +363,7 @@ export async function startDeviceFlow(): Promise<AuthStatus> {
   // above; no concurrent caller mutates authState between the await and here.
 
   authState = { kind: "device-issued", flow }
+  state.copilotReconnecting = false
 
   // Fire-and-forget poller. Errors are captured into authState so the
   // next getAuthStatus call surfaces them; never rethrown.
@@ -644,11 +646,14 @@ export const COPILOT_UNREACHABLE_MESSAGE =
  * (registry-adoption.ts) retries it and signs it in once a mint works.
  */
 export function markCopilotUnreachable(): void {
-  setAuthState({
-    kind: "error",
-    message: COPILOT_UNREACHABLE_MESSAGE,
-    remediationUrl: null,
-  })
+  setAuthState(
+    {
+      kind: "error",
+      message: COPILOT_UNREACHABLE_MESSAGE,
+      remediationUrl: null,
+    },
+    true,
+  )
 }
 
 export async function signOut(): Promise<void> {
@@ -840,6 +845,7 @@ export function __resetAuthControllerForTests(): void {
     flow.abort.abort()
   }
   authState = { kind: "signed-out" }
+  state.copilotReconnecting = false
   resetAuthControllerDeps()
   // Reset the degrade single-flight / grace-window / recovery-hook state so it
   // can't leak across cases (a prior markSignedIn must not let the grace window

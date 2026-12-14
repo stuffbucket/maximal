@@ -70,6 +70,15 @@ export interface State {
     status: number
     at: string
   }
+
+  /**
+   * The active account's sign-in is fine but Copilot couldn't be reached
+   * (offline at boot, GitHub 5xx), and the registry adoption watcher is
+   * retrying it. Mirrors the auth controller's `markCopilotUnreachable`
+   * state (every other auth transition clears it) so the GitHub-token gate
+   * can answer "reconnecting" without importing the auth controller.
+   */
+  copilotReconnecting?: boolean
 }
 
 export const state: State = {
@@ -151,6 +160,13 @@ export function hasGithubToken(): boolean {
 
 export function hasCopilotToken(): boolean {
   return state.copilotToken !== undefined
+}
+
+/** Waiting for Copilot to be reachable with no Copilot token to forward
+ *  with. Once a retry mints one, requests go through even before the auth
+ *  state settles on signed-in. */
+export function isReconnectingToCopilot(): boolean {
+  return state.copilotReconnecting === true && !hasCopilotToken()
 }
 
 /** Unified presence snapshot for the diagnostics/status surfaces. */

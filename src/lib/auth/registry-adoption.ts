@@ -23,15 +23,22 @@ import {
   getAuthStateKind,
   markAuthDegraded,
   markCopilotUnreachable,
+  markSignedOut,
 } from "~/lib/auth/auth-controller"
 import { switchActiveAccountLive } from "~/lib/auth/auth-recovery"
 import {
   getActiveRecord,
   readDefaultRegistry,
 } from "~/lib/auth/github-token-store"
-import { CopilotAuthFatalError } from "~/lib/errors/http-errors"
+import {
+  CopilotAuthFatalError,
+  RECONNECT_RETRY_SECONDS,
+} from "~/lib/errors/http-errors"
 import { createTeeLogger } from "~/lib/platform/logger"
-import { clearTokenTrio } from "~/lib/runtime-state/state"
+import {
+  clearTokenTrio,
+  isReconnectingToCopilot,
+} from "~/lib/runtime-state/state"
 
 const log = createTeeLogger("auth")
 
@@ -46,8 +53,9 @@ function activeAccount(reg: AccountRegistry): ActiveAccount | null {
 }
 
 /** How long an account that couldn't reach Copilot waits before the next
- *  try: the refresh loop's retry cadence (token.ts). */
-export const RETRY_UNREACHABLE_MS = 15_000
+ *  try: the refresh loop's retry cadence (token.ts), and the `Retry-After`
+ *  the GitHub-token gate sends meanwhile. */
+export const RETRY_UNREACHABLE_MS = RECONNECT_RETRY_SECONDS * 1000
 
 export function pickAdoption(input: {
   authKind: AuthStateKind
@@ -92,9 +100,20 @@ async function adopt(rec: ActiveAccount): Promise<void> {
 }
 
 async function adoptFromRegistry(): Promise<void> {
+  const active = activeAccount(await readDefaultRegistry())
+  if (!isReconnectingToCopilot()) {
+    reconnectingWithoutAccount = 0
+  } else if (endsReconnect(active)) {
+    // Signed out or flagged elsewhere (`maximal auth`): stop telling clients
+    // to come back, and drop the token a device-code sign-in kept in memory
+    // so the gate says "sign in" instead of forwarding without Copilot.
+    clearTokenTrio()
+    markSignedOut()
+    return
+  }
   const rec = pickAdoption({
     authKind: getAuthStateKind(),
-    active: activeAccount(await readDefaultRegistry()),
+    active,
     lastAttemptedToken,
     retryAtMs,
   })
@@ -103,6 +122,18 @@ async function adoptFromRegistry(): Promise<void> {
   lastAttemptedToken = rec.token
   retryAtMs = null
   await adopt(rec)
+}
+
+// `readDefaultRegistry` reads a file it can't read or parse as empty, so one
+// read without an active account could be a transient failure rather than a
+// sign-out. A `needsReauth` flag is an explicit write and counts at once.
+let reconnectingWithoutAccount = 0
+const READS_TO_CONFIRM_SIGN_OUT = 2
+
+function endsReconnect(active: ActiveAccount | null): boolean {
+  if (active?.needsReauth) return true
+  reconnectingWithoutAccount = active ? 0 : reconnectingWithoutAccount + 1
+  return reconnectingWithoutAccount >= READS_TO_CONFIRM_SIGN_OUT
 }
 
 export function tickRegistryAdoption(): Promise<void> {
@@ -126,6 +157,7 @@ export async function startRegistryAdoption(opts?: {
   retryActive?: boolean
 }): Promise<() => void> {
   stopRegistryAdoption()
+  reconnectingWithoutAccount = 0
   lastAttemptedToken = activeAccount(await readDefaultRegistry())?.token ?? null
   retryAtMs = opts?.retryActive ? Date.now() + RETRY_UNREACHABLE_MS : null
   timer = setInterval(() => {

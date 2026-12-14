@@ -54,23 +54,51 @@ export class CopilotAuthFatalError extends Error {
 export const NOT_SIGNED_IN_HINT =
   "Open Settings → Account to sign in, or run `maximal auth`."
 
+export const RECONNECTING_HINT =
+  "Maximal can't reach GitHub Copilot yet and keeps trying. Try again shortly."
+
+/** How often a saved sign-in that couldn't reach Copilot is retried
+ *  (`registry-adoption.ts`), sent as `Retry-After` while it reconnects. */
+export const RECONNECT_RETRY_SECONDS = 15
+
+/** Why there is no upstream: no GitHub sign-in, or a saved sign-in waiting
+ *  for Copilot to be reachable (offline at boot, GitHub 5xx). */
+export type NoUpstreamReason = "not-signed-in" | "reconnecting"
+
 /**
- * There is no upstream to forward to: Maximal has no GitHub sign-in.
- * Thrown by `requireGithubAuth`. Its own response is the
- * `401 { error: "not_authenticated", hint }` contract the Dashboard reads
- * (`/usage`); the inference routes' error handler answers in the client's
- * format instead.
+ * There is no upstream to forward to. Thrown by `requireGithubAuth`. Its own
+ * response is the `401 { error: "not_authenticated", hint }` contract the
+ * Dashboard reads (`/usage`), or, while reconnecting, a retryable
+ * `503 { error: "copilot_unreachable", hint }` with `Retry-After`; the
+ * inference routes' error handler answers in the client's format instead.
  */
 export class NoUpstreamError extends HTTPException {
-  readonly reason = "not-signed-in" as const
+  readonly reason: NoUpstreamReason
 
-  constructor() {
-    super(401, {
-      message: "Maximal isn't signed in to GitHub.",
-      res: Response.json(
-        { error: "not_authenticated", hint: NOT_SIGNED_IN_HINT },
-        { status: 401 },
-      ),
+  constructor(reason: NoUpstreamReason = "not-signed-in") {
+    super(reason === "reconnecting" ? 503 : 401, {
+      message:
+        reason === "reconnecting" ?
+          "Maximal can't reach GitHub Copilot yet."
+        : "Maximal isn't signed in to GitHub.",
+      res: noUpstreamResponse(reason),
     })
+    this.reason = reason
   }
+}
+
+function noUpstreamResponse(reason: NoUpstreamReason): Response {
+  if (reason === "reconnecting") {
+    return Response.json(
+      { error: "copilot_unreachable", hint: RECONNECTING_HINT },
+      {
+        status: 503,
+        headers: { "retry-after": String(RECONNECT_RETRY_SECONDS) },
+      },
+    )
+  }
+  return Response.json(
+    { error: "not_authenticated", hint: NOT_SIGNED_IN_HINT },
+    { status: 401 },
+  )
 }

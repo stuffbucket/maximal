@@ -16,8 +16,7 @@ import { state } from "~/lib/runtime-state/state"
 
 /** No GitHub sign-in: tell the person reading the client what to do. */
 export const notSignedIn: ProxyErrorRewrite = (reply, { error }) =>
-  // The only reason there's no upstream today.
-  error instanceof NoUpstreamError ?
+  error instanceof NoUpstreamError && error.reason === "not-signed-in" ?
     {
       ...reply,
       message:

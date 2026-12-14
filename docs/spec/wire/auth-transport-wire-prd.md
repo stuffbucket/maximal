@@ -87,6 +87,8 @@ without exposing those endpoints to remote callers.
 | No GitHub token, inference or pass-through route (`/chat/completions`, `/responses`, `/images/*`, `/decisions`, `/systemone`, with or without `/v1`) | `503` | `{ "error": { "message": "Maximal isn't signed in to GitHub, …", "type": "service_unavailable", "code": "maximal_not_signed_in" } }` + `x-should-retry: false` |
 | A budget limit is spent (`/v1/messages`, `/chat/completions`, `/responses`, `/images/*`, `/decisions`, `/systemone`) | `402` | Anthropic wire: `{ "type": "error", "error": { "type": "billing_error", "message": "Maximal rule \"…\" blocked this request: it is used up (… used); the request needs about …. Resets <ISO> (in …). Raise or remove it in Maximal → Rules." } }` + `x-maximal-budget-limit-id`, `-scope`, `-limit`, `-used`, `-resets-at`. OpenAI wire: `{ "error": { "message": …, "type": "insufficient_quota", "code": "budget_exceeded", "metadata": { "limit_source", "scope", "limit_id", "limit_usd", "spend_usd", "limit_credits", "spend_credits", "resets_at", "remedy_hint", … } } }`. Both: `x-should-retry: false`, and `Retry-After` when the reset is within 24 h. A refusal caused only by calls in progress keeps the status but omits `x-should-retry` and sends `Retry-After: 5`. A token or request limit sends `x-maximal-budget-unit` (`total_tokens`, `input_tokens`, `output_tokens`, `nano_aiu` or `requests`) on the Anthropic wire, with `limit` and `used` in that unit, and on the OpenAI wire `error.metadata` has `unit`, `limit`, `spend` and `requested` instead of the dollar, credit and nano-AIU fields (a cost limit keeps those and adds `unit`). A rule that asks (`action: "ask"`) adds `x-maximal-budget-approval: pending|declined` on the Anthropic wire and `error.metadata.approval` (with a `remedy_hint` of "Allow more in the Maximal menu or Rules, then retry." while pending) on the OpenAI wire, and ends the message with "Approval was requested in Maximal: …" while pending. |
 | No GitHub token, other gated route (`/usage`, `/models`, `/embeddings`, with or without `/v1`; `/:provider/v1/models`) | `401` | `{ "error": "not_authenticated", "hint": "Open Settings → Account to sign in, or run \`maximal auth\`." }` |
+| A saved sign-in reconnecting to Copilot (offline at boot, GitHub 5xx), inference or pass-through route | `503` | Anthropic wire: `{ "type": "error", "error": { "type": "api_error", "message": "Maximal can't reach GitHub Copilot yet and is reconnecting on its own. …" } }`. OpenAI wire: `{ "error": { "message": …, "type": "service_unavailable", "code": "maximal_reconnecting" } }`. Both: `Retry-After: 15`, no `x-should-retry`. |
+| A saved sign-in reconnecting to Copilot, other gated route | `503` | `{ "error": "copilot_unreachable", "hint": "Maximal can't reach GitHub Copilot yet and keeps trying. Try again shortly." }` + `Retry-After: 15` |
 
 ## GitHub token gate (`requireGithubAuth`)
 
@@ -108,6 +110,14 @@ would not do: a client that gets its key from an `apiKeyHelper` (Claude
 Code, set up by Maximal) re-runs the helper and retries a 401 for minutes
 before showing anything. Elsewhere the error's own response is the
 `not_authenticated` 401 above, which the Dashboard reads on `/usage`.
+
+A saved sign-in that couldn't reach Copilot (`markCopilotUnreachable`: offline
+at boot, GitHub 5xx) is not a missing sign-in: the registry adoption watcher
+retries it every 15 s. The gate checks that state first, because a device-code
+sign-in whose mint failed keeps its GitHub token but has no Copilot token, and
+answers a retryable `503` with `Retry-After` instead, so a client backs off and
+succeeds once Maximal reconnects. The Dashboard treats that `503` as quotas
+not available yet rather than as signed out.
 
 ## Upstream authentication (proxy → Copilot)
 
