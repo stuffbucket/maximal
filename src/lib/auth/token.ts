@@ -94,6 +94,16 @@ export function __resetTokenDepsForTests(): void {
 
 let copilotRefreshLoopController: AbortController | null = null
 
+// When the current Copilot bearer was minted and the refresh_in it came with,
+// so a later rejection can say whether the bearer outlived its refresh window.
+let mintedAtMs: number | null = null
+let mintedRefreshInS: number | null = null
+
+const noteMint = (refreshIn: number) => {
+  mintedAtMs = Date.now()
+  mintedRefreshInS = refreshIn
+}
+
 // The /copilot_internal/v2/token response carries the authoritative completion
 // host for the bearer it mints (`endpoints.api`). GitHub can migrate an account
 // between hosts (individual → enterprise on a plan/billing change); the token is
@@ -181,6 +191,7 @@ export const setupCopilotToken = async (opts?: {
     throw error
   }
   setCopilotToken(token)
+  noteMint(refresh_in)
   clearActiveNeedsReauth()
   noteCopilotReachable()
 
@@ -191,11 +202,14 @@ export const setupCopilotToken = async (opts?: {
   }
 
   stopCopilotRefreshLoop()
+  startCopilotRefreshLoop(refresh_in)
+}
 
+const startCopilotRefreshLoop = (refreshIn: number) => {
   const controller = new AbortController()
   copilotRefreshLoopController = controller
 
-  runCopilotRefreshLoop(refresh_in, controller.signal)
+  runCopilotRefreshLoop(refreshIn, controller.signal)
     .catch((err: unknown) => {
       // A deliberate abort no longer reaches here (the loop swallows it and
       // resolves), so a rejection is a genuine unexpected fault worth flagging.
@@ -266,6 +280,7 @@ const runCopilotRefreshLoop = async (
     try {
       const { token, refresh_in, endpoints } = await getCopilotToken()
       setCopilotToken(token)
+      noteMint(refresh_in)
       applyCopilotApiUrl(endpoints?.api)
       refreshAtMs = getRefreshDeadlineMs(refresh_in)
       if (fatalRetries > 0) clearActiveNeedsReauth()
@@ -309,6 +324,64 @@ const runCopilotRefreshLoop = async (
       )
     }
   }
+}
+
+let renewal: Promise<boolean> | null = null
+
+/**
+ * Copilot answered 401 to `rejected`: mint a replacement once, shared by every
+ * request that saw the same rejection, so `sendRequest` can retry instead of
+ * the 401 degrading a still-valid GitHub sign-in. Resolves false (the caller
+ * keeps the original 401, which then degrades as before) when there is nothing
+ * to mint with, the mint fails, or the sign-in changed while minting.
+ */
+export const renewCopilotTokenAfterRejection = (
+  rejected: string,
+): Promise<boolean> => {
+  if (state.copilotToken && state.copilotToken !== rejected) {
+    // Another request or the refresh loop already replaced it.
+    return Promise.resolve(true)
+  }
+  if (renewal) return renewal
+  const githubToken = state.githubToken
+  if (!githubToken || inferTokenType(githubToken) === "gho_") {
+    // A gho_ token is itself the bearer; nothing to mint.
+    return Promise.resolve(false)
+  }
+
+  const ageS =
+    mintedAtMs === null ? null : Math.round((Date.now() - mintedAtMs) / 1000)
+  log.warn(
+    `Copilot rejected the current token (minted ${ageS ?? "?"} s ago, refresh_in ${mintedRefreshInS ?? "?"} s); minting a new one and retrying the request.`,
+  )
+  renewal = (async () => {
+    try {
+      const { token, refresh_in, endpoints } = await getCopilotToken()
+      if (state.githubToken !== githubToken) return false
+      setCopilotToken(token)
+      noteMint(refresh_in)
+      applyCopilotApiUrl(endpoints?.api)
+      noteCopilotReachable()
+      // Restart the loop on the new schedule; this also revives a loop that
+      // stopped without leaving the session signed out.
+      stopCopilotRefreshLoop()
+      startCopilotRefreshLoop(refresh_in)
+      log.info("Minted a new Copilot token after a 401; retrying the request.")
+      return true
+    } catch (error) {
+      // Not a rejection (offline, timeout, GitHub 5xx): count it as an outage,
+      // which keeps the 401 from degrading the sign-in.
+      if (!(error instanceof CopilotAuthFatalError)) noteCopilotUnreachable()
+      log.warn(
+        "Couldn't mint a new Copilot token after a 401:",
+        error instanceof Error ? error.message : String(error),
+      )
+      return false
+    }
+  })().finally(() => {
+    renewal = null
+  })
+  return renewal
 }
 
 interface SetupGitHubTokenOptions {

@@ -7,6 +7,8 @@ import {
   sendProviderRequest,
   sendRequest,
   sendRequestJson,
+  setCopilotTokenRenewer,
+  type CopilotTokenRenewer,
 } from "~/lib/http/send-request"
 import { PATHS } from "~/lib/platform/paths"
 import { state } from "~/lib/runtime-state/state"
@@ -279,5 +281,118 @@ describe("sendRequestJson", () => {
     }
     expect(caught).toBeInstanceOf(HTTPError)
     expect((caught as Error).message).toBe("boom")
+  })
+})
+
+describe("sendRequest — Copilot 401 renews the bearer and retries once", () => {
+  let previous: CopilotTokenRenewer | null = null
+  let renewals: Array<string> = []
+
+  const useRenewer = (renewed: string | null) => {
+    previous = setCopilotTokenRenewer((rejected) => {
+      renewals.push(rejected)
+      if (renewed === null) return Promise.resolve(false)
+      state.copilotToken = renewed
+      return Promise.resolve(true)
+    })
+  }
+
+  // Answers 401 to the expired bearer and 200 to anything else.
+  const copilotFetch = () => {
+    const auths: Array<string | null> = []
+    globalThis.fetch = ((_url: string, init: RequestInit = {}) => {
+      const auth = new Headers(init.headers).get("authorization")
+      auths.push(auth)
+      return Promise.resolve(
+        auth === "Bearer copilot-tok" ?
+          new Response('{"message":"IDE token expired"}', { status: 401 })
+        : new Response("{}", { status: 200 }),
+      )
+    }) as unknown as typeof fetch
+    return auths
+  }
+
+  beforeEach(() => {
+    renewals = []
+  })
+
+  afterEach(() => {
+    setCopilotTokenRenewer(previous)
+  })
+
+  test("an expired bearer is renewed and the request succeeds", async () => {
+    useRenewer("copilot-new")
+    const auths = copilotFetch()
+    const res = await sendRequest(`${COPILOT_HOST}/v1/messages`, {
+      method: "POST",
+      body: "{}",
+    })
+    expect(res.status).toBe(200)
+    expect(renewals).toEqual(["copilot-tok"])
+    expect(auths).toEqual(["Bearer copilot-tok", "Bearer copilot-new"])
+  })
+
+  test("when renewal fails the original 401 is returned unread", async () => {
+    useRenewer(null)
+    const auths = copilotFetch()
+    const res = await sendRequest(`${COPILOT_HOST}/v1/messages`)
+    expect(res.status).toBe(401)
+    expect(await res.text()).toContain("IDE token expired")
+    expect(auths).toHaveLength(1)
+  })
+
+  test("retries at most once", async () => {
+    useRenewer("copilot-tok-2")
+    let calls = 0
+    globalThis.fetch = (() => {
+      calls++
+      return Promise.resolve(new Response("{}", { status: 401 }))
+    }) as unknown as typeof fetch
+    const res = await sendRequest(`${COPILOT_HOST}/v1/messages`)
+    expect(res.status).toBe(401)
+    expect(calls).toBe(2)
+  })
+
+  test("a 401 from another host is not retried", async () => {
+    useRenewer("copilot-new")
+    const cap = captureFetch(new Response("{}", { status: 401 }))
+    await sendRequest(`${GITHUB_API_HOST}/user`)
+    expect(renewals).toHaveLength(0)
+    expect(cap.calls).toHaveLength(1)
+  })
+
+  test("follows a host change made by the renewal", async () => {
+    previous = setCopilotTokenRenewer(() => {
+      state.copilotToken = "copilot-new"
+      state.copilotApiUrl = "https://api.enterprise.githubcopilot.com" as never
+      return Promise.resolve(true)
+    })
+    const urls: Array<string> = []
+    globalThis.fetch = ((url: string, init: RequestInit = {}) => {
+      urls.push(url)
+      const auth = new Headers(init.headers).get("authorization")
+      return Promise.resolve(
+        new Response("{}", {
+          status: auth === "Bearer copilot-new" ? 200 : 401,
+        }),
+      )
+    }) as unknown as typeof fetch
+    const res = await sendRequest(`${COPILOT_HOST}/v1/messages?x=1`)
+    expect(res.status).toBe(200)
+    expect(urls).toEqual([
+      `${COPILOT_HOST}/v1/messages?x=1`,
+      "https://api.enterprise.githubcopilot.com/v1/messages?x=1",
+    ])
+  })
+
+  test("a streamed body can't be replayed, so it is not retried", async () => {
+    useRenewer("copilot-new")
+    copilotFetch()
+    const res = await sendRequest(`${COPILOT_HOST}/v1/messages`, {
+      method: "POST",
+      body: new ReadableStream(),
+    })
+    expect(res.status).toBe(401)
+    expect(renewals).toHaveLength(0)
   })
 })
