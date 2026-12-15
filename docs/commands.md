@@ -11,7 +11,7 @@ bun run build        # Build to dist/ (native Bun import attributes)
 bun run start        # Production start (NODE_ENV=production)
 
 # Lint / type / test
-bun run lint         # ESLint with cache (auto-fixes staged files pre-commit)
+bun run lint         # ESLint with cache (auto-fixes staged files pre-commit; lint-staged.config.js also runs check:fast there)
 bun run lint:all     # ESLint on entire project
 bun run lint:fast    # oxlint — mechanical pass, ~10ms full repo
 bun run typecheck    # tsc type check only (no emit)
@@ -27,9 +27,10 @@ bun run bench:connectors    # real server + Work IQ against a fake upstream (see
 bun run test:e2e:plugins    # Work IQ through its whole lifecycle in-process, vs. a golden transcript
 
 # Aggregates
-bun run check:fast   # ensure:ui-embed + lint:fast + typecheck + plugins:typecheck + figjam:typecheck + lint:all + casts:check + check:tokens (the per-edit inner loop)
+bun run check:fast   # ensure:ui-embed + lint:fast + typecheck + plugins:typecheck + figjam:typecheck + lint:all + casts:check + deps:check + check:tokens (the per-edit inner loop)
 bun run check:deep   # check:fast + bun test + plugins:test + figjam:test + knip (end-of-task gate)
-bun run deps:check   # dependency-cruiser layer rules
+bun run deps:check   # dependency-cruiser layer rules; fails on any violation not in .dependency-cruiser-known-violations.json (CI runs it)
+bun run deps:baseline # rewrite that list from the current tree: only after removing violations, never to admit a new one
 bun run knip         # find unused exports/files
 bun run git:tidy     # plan branch cleanup (archive-then-delete); --apply to act
 

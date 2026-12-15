@@ -57,9 +57,10 @@
     "casts": "bun run scripts/find-casts.ts",
     "casts:check": "bun run scripts/find-casts.ts --check",
     "check:deep": "bun run check:fast && bun test && bun run plugins:test && bun run figjam:test && bun run knip",
-    "check:fast": "bun run ensure:ui-embed && bun run lint:fast && bun run typecheck && bun run plugins:typecheck && bun run figjam:typecheck && bun run lint:all && bun run casts:check && bun run check:tokens",
+    "check:fast": "bun run ensure:ui-embed && bun run lint:fast && bun run typecheck && bun run plugins:typecheck && bun run figjam:typecheck && bun run lint:all && bun run casts:check && bun run deps:check && bun run check:tokens",
     "check:tokens": "bun scripts/check-design-tokens.ts",
-    "deps:check": "depcruise --config .dependency-cruiser.cjs src tests",
+    "deps:baseline": "depcruise --config .dependency-cruiser.cjs --output-type baseline --output-to .dependency-cruiser-known-violations.json src tests",
+    "deps:check": "depcruise --config .dependency-cruiser.cjs --ignore-known .dependency-cruiser-known-violations.json src tests",
     "dev": "bun run --watch ./src/main.ts",
     "ensure:ui-embed": "bun scripts/ensure-ui-embed-stub.ts",
     "figjam": "bun packages/figjam-bridge/src/cli.ts",
@@ -99,12 +100,6 @@
   "simple-git-hooks": {
     "pre-commit": "bunx lint-staged",
     "commit-msg": "test ! -f scripts/check-commit-msg.ts || bun scripts/check-commit-msg.ts \"$1\""
-  },
-  "lint-staged": {
-    "*": [
-      "bun run lint --fix",
-      "bash scripts/secret-scan.sh"
-    ]
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.3.1",
