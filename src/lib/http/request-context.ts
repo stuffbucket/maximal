@@ -1,6 +1,19 @@
+import type { z } from "zod"
+
 import { AsyncLocalStorage } from "node:async_hooks"
 
-import type { RequestContextWindow } from "~/lib/token-usage/request-meta"
+import type { SessionWindowSource } from "~/lib/token-usage/sessions-schema"
+
+/** Where a request's context-window numbers came from. */
+export type WindowSource = z.infer<typeof SessionWindowSource>
+
+/** The context window a request ran under. `null` means unknown. */
+export interface RequestContextWindow {
+  windowTokens: number | null
+  ceilingTokens: number | null
+  compactAtTokens: number | null
+  source: WindowSource
+}
 
 /**
  * Per-request usage metadata, filled in as the request moves through

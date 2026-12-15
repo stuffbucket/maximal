@@ -1,24 +1,11 @@
-import type { z } from "zod"
-
 import type { CodexModelInfo } from "~/apps/codex/models-catalog"
+import type { RequestContextWindow } from "~/lib/http/request-context"
 import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import type { Model } from "~/services/copilot/get-models"
 
 import { resolveResponsesCompactThreshold } from "~/routes/responses/utils"
 
 import type { UsageClient } from "./client"
-import type { SessionWindowSource } from "./sessions-schema"
-
-/** Where a request's context-window numbers came from. */
-export type WindowSource = z.infer<typeof SessionWindowSource>
-
-/** The context window a request ran under. `null` means unknown. */
-export interface RequestContextWindow {
-  windowTokens: number | null
-  ceilingTokens: number | null
-  compactAtTokens: number | null
-  source: WindowSource
-}
 
 const FIVE_MINUTES_SECONDS = 300
 const ONE_HOUR_SECONDS = 3600

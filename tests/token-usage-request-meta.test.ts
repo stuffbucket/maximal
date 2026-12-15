@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test"
 
 import type { CodexModelInfo } from "~/apps/codex/models-catalog"
+import type { RequestContextWindow } from "~/lib/http/request-context"
 import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import type { Model } from "~/services/copilot/get-models"
 
 import {
-  type RequestContextWindow,
   anthropicCacheTtlSeconds,
   resolveContextWindow,
   responsesCacheTtlSeconds,
