@@ -265,9 +265,10 @@ function streamResponsesApi(
       logger.warn(
         "Responses stream ended without completion; sending error event",
       )
+      // Never overloaded_error, as in stream-error.ts.
       const errorEvent = buildErrorEvent(
         "Responses stream ended without completion",
-        "overloaded_error",
+        "api_error",
       )
       await stream.writeSSE({
         event: errorEvent.type,

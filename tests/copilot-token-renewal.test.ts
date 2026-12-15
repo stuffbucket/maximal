@@ -58,7 +58,8 @@ const payload: ChatCompletionsPayload = {
 }
 
 beforeEach(() => {
-  __resetCopilotReachabilityForTests()
+  // A short hold, so a mint that can't reach GitHub gives up quickly.
+  __resetCopilotReachabilityForTests({ holdMs: 30 })
   __resetTokenDepsForTests()
   harness.mints = 0
   harness.mint = () =>

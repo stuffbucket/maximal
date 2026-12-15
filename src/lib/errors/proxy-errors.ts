@@ -7,8 +7,9 @@
  * (`HTTPError`), a sign-in GitHub rejected (`CopilotAuthFatalError`), a
  * request Copilot refused for its credential (`CopilotRefusedError`),
  * no upstream at all (`NoUpstreamError`, thrown by the GitHub-token gate),
- * Copilot out of reach with the sign-in intact (`CopilotUnreachableError`), or
- * a failure of our own. The handler turns the error into a wire-neutral
+ * Copilot out of reach with the sign-in intact (`CopilotUnreachableError`), a
+ * connection to Copilot that broke after sending (`CopilotConnectionLostError`),
+ * or a failure of our own. The handler turns the error into a wire-neutral
  * `ProxyErrorReply`, passes it through the wire's ordered rewrites (each may
  * return a replacement or leave it), and renders it: Anthropic's typed
  * envelope or OpenAI's `{ error }` object, with `retry: "never"` sent as
@@ -47,6 +48,7 @@ import {
   COPILOT_UNREACHABLE_REPLY,
   COPILOT_UNREACHABLE_RETRY_SECONDS,
   CopilotAuthFatalError,
+  CopilotConnectionLostError,
   CopilotRefusedError,
   CopilotUnreachableError,
   HTTPError,
@@ -256,7 +258,7 @@ function credentialReply(
 }
 
 /** The reply before any rewrite: the error as it is. */
-function baseReply(event: ProxyErrorEvent): ProxyErrorReply {
+export function baseReply(event: ProxyErrorEvent): ProxyErrorReply {
   const { error, upstream, wire } = event
   if (error instanceof NoUpstreamError) {
     // Nothing will work until it's fixed, so say so at once: 503 with no
@@ -270,14 +272,25 @@ function baseReply(event: ProxyErrorEvent): ProxyErrorReply {
     }
   }
   if (error instanceof CopilotUnreachableError) {
-    // Nothing rejected the sign-in and Maximal is retrying: no "sign in", and the
-    // client may try again.
+    // The request was held as long as it may be (or the circuit is open), and
+    // Maximal keeps retrying: no "sign in", and the client may try again about
+    // when Maximal next does. Never 529: Claude Code reads that as Anthropic
+    // at capacity and switches models.
     return {
       status: 503,
       type: "api_error",
       message: COPILOT_UNREACHABLE_REPLY,
       headers: { "retry-after": String(COPILOT_UNREACHABLE_RETRY_SECONDS) },
       openai: { type: "service_unavailable", code: "copilot_unreachable" },
+    }
+  }
+  if (error instanceof CopilotConnectionLostError) {
+    // Not resent (Copilot may have billed it); the client decides.
+    return {
+      status: 502,
+      type: "api_error",
+      message: "The connection to GitHub Copilot broke before it answered.",
+      openai: { type: "upstream_error", code: "copilot_connection_lost" },
     }
   }
   if (error instanceof CopilotAuthFatalError) {

@@ -23,6 +23,9 @@ export interface RequestContext {
   sessionAffinity: string | undefined
   parentSessionId: string | undefined
   usage: RequestUsageMeta
+  /** When this request stops waiting for Copilot, set by its first hold
+   *  (`copilotHoldDeadline`): one window per request, however often it waits. */
+  copilotHoldDeadlineMs?: number
   /** Set when a person let this request through a budget rule that was
    *  holding it: the budget gate lets it pass. */
   budgetCleared?: boolean

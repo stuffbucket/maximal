@@ -98,17 +98,21 @@ export class NoUpstreamError extends HTTPException {
 export const COPILOT_UNREACHABLE_REPLY =
   "Maximal is trying to reach GitHub Copilot, it will retry in the background."
 
-/** Seconds a client may wait before trying again: the retry cadence of the
- *  refresh loop and the registry adoption watcher. */
+/** Seconds a client may wait before trying again: about Maximal's next
+ *  background attempt (the refresh loop and the registry adoption watcher
+ *  retry every 15 s). */
 export const COPILOT_UNREACHABLE_RETRY_SECONDS = 15
 
 /**
- * Maximal has a GitHub sign-in but can't reach Copilot with it right now:
- * GitHub couldn't be reached to mint a Copilot token, or the request's own
- * connection to Copilot failed. Nothing is wrong with the sign-in, and
- * Maximal is retrying. Its own response is
- * `503 { error: "copilot_unreachable", hint }`; an inference route's error
- * handler answers in the client's format instead (`proxy-errors.ts`).
+ * Maximal can't reach Copilot, and nothing has rejected the sign-in: GitHub
+ * couldn't be reached to mint a Copilot token, or the request couldn't
+ * connect to Copilot, and a hold (`holdForCopilot`) ended without it coming
+ * back. Maximal keeps retrying in the background. Its own response, for
+ * `/usage`, `/models` and `/embeddings`, is
+ * `503 { error: "copilot_unreachable", message }`; an inference route's error
+ * handler answers in the client's format instead (`proxy-errors.ts`). Either
+ * way with `retry-after` and without `x-should-retry: false`, so a client
+ * retries about when Maximal does.
  */
 export class CopilotUnreachableError extends HTTPException {
   readonly reason = "copilot-unreachable" as const
@@ -118,7 +122,7 @@ export class CopilotUnreachableError extends HTTPException {
       message: "Maximal can't reach GitHub Copilot.",
       cause: options?.cause,
       res: Response.json(
-        { error: "copilot_unreachable", hint: COPILOT_UNREACHABLE_REPLY },
+        { error: "copilot_unreachable", message: COPILOT_UNREACHABLE_REPLY },
         {
           status: 503,
           headers: {
@@ -127,5 +131,16 @@ export class CopilotUnreachableError extends HTTPException {
         },
       ),
     })
+  }
+}
+
+/**
+ * The connection to Copilot broke after the request was sent (a reset, a
+ * timeout). It isn't resent: Copilot may already have billed it as a premium
+ * request. Answered 502 with the usual retry semantics.
+ */
+export class CopilotConnectionLostError extends Error {
+  constructor(options: { cause: unknown }) {
+    super("The connection to GitHub Copilot broke before it answered.", options)
   }
 }
