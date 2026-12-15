@@ -123,6 +123,24 @@ class FakeScheduler implements RunnerScheduler {
     return () => this.#tasks.delete(id)
   }
 
+  /** Advance the clock without running tasks (like sleep or suspension). */
+  jump(ms: number): void {
+    this.#now += ms
+  }
+
+  /** Run tasks due at the current clock value, without rewinding time. */
+  runDue(): void {
+    while (true) {
+      const next = [...this.#tasks]
+        .filter(([, task]) => task.at <= this.#now)
+        .sort((left, right) => left[1].at - right[1].at || left[0] - right[0])
+        .at(0)
+      if (!next) break
+      this.#tasks.delete(next[0])
+      next[1].callback()
+    }
+  }
+
   advance(ms: number): void {
     const target = this.#now + ms
     while (true) {
@@ -323,6 +341,7 @@ function makeSupervisor(
       circuitFailures: 3,
       circuitWindowMs: 1_000,
       circuitResetMs: 100,
+      sleepWakeGraceMs: 50,
       ...options.config,
     },
   })
@@ -921,6 +940,22 @@ describe("PluginRunnerSupervisor", () => {
     )
   })
 
+  test("treats a large clock jump like sleep/wake before declaring heartbeat lost", async () => {
+    const { supervisor, scheduler, spawner } = makeSupervisor()
+    const child = await bootActive(supervisor, spawner)
+
+    scheduler.jump(500)
+    scheduler.runDue()
+    await flush()
+
+    expect(child.kills).toEqual([])
+
+    scheduler.advance(50)
+    await flush()
+
+    expect(child.kills).toContain("SIGKILL")
+  })
+
   test("classifies crashes before and after dispatch without replay", async () => {
     const before = makeSupervisor()
     let child = await bootActive(before.supervisor, before.spawner)
@@ -1100,6 +1135,31 @@ describe("PluginRunnerSupervisor", () => {
     child.exit({ code: null, signal: "SIGKILL" })
     await flush()
     expect(supervisor.diagnostics().availability).toBe("stopped")
+  })
+
+  test("cleanup failures open the circuit only temporarily, then retry", async () => {
+    const { supervisor, scheduler, spawner } = makeSupervisor({
+      containment: {
+        attach() {},
+        terminateDescendants() {
+          return Promise.reject(new Error("tree termination failed"))
+        },
+        reaped() {},
+      },
+    })
+    const child = await bootActive(supervisor, spawner)
+
+    scheduler.advance(50)
+    await flush()
+
+    expect(child.kills).toContain("SIGKILL")
+    expect(supervisor.diagnostics().availability).toBe("circuit-open")
+    expect(typeof supervisor.diagnostics().circuitOpenUntil).toBe("number")
+
+    scheduler.advance(100)
+    await flush()
+
+    expect(spawner.processes.length).toBeGreaterThan(1)
   })
 
   test("rejects shutdown budget while an unresolved spawn remains cancellable", async () => {
