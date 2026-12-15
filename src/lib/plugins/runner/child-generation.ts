@@ -352,7 +352,13 @@ export class ChildGeneration implements GenerationRunner<
       rpcFactory: (process, nonce) => {
         const transport = new BunIpcTransport(
           new RunnerProcessIpcPort(process),
-          { role: "parent", generation: this.generationId, nonce },
+          {
+            role: "parent",
+            generation: this.generationId,
+            nonce,
+            onProtocolError: (error) =>
+              this.#handleTransportProtocolError(process, error),
+          },
         )
         const rpc = new DuplexRpcDispatcher(transport, "parent", {
           onStateEvent: (event) => this.#gateway?.handleStateEvent(event),
@@ -378,6 +384,32 @@ export class ChildGeneration implements GenerationRunner<
         }
       },
     })
+  }
+
+  #handleTransportProtocolError(
+    process: { pid: number; kill(signal?: string): void },
+    error: Error,
+  ): void {
+    if (
+      this.#shutdown !== undefined
+      || this.#supervisor.diagnostics().availability === "shutting-down"
+      || this.#supervisor.diagnostics().availability === "stopped"
+    ) {
+      return
+    }
+    supervisorLog.warn(
+      "Runner IPC transport failed; restarting generation runner",
+      {
+        generationId: this.generationId,
+        pid: process.pid,
+        error: error.message,
+      },
+    )
+    try {
+      process.kill("SIGKILL")
+    } catch {
+      // wait() path still finalizes teardown.
+    }
   }
 
   get gateway(): TransportPluginGateway {
