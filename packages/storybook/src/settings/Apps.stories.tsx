@@ -121,7 +121,7 @@ export const MissingConnectDialog: Story = {
   args: { app: notFound },
   play: async ({ canvasElement }) => {
     await userEvent.click(
-      within(canvasElement).getByRole("button", { name: /connect/i }),
+      within(canvasElement).getByRole("button", { name: /set up/i }),
     );
   },
 };
@@ -138,7 +138,7 @@ export const OtherMaximalConnectDialog: Story = {
   args: { app: otherMaximalConflict },
   play: async ({ canvasElement }) => {
     await userEvent.click(
-      within(canvasElement).getByRole("button", { name: /connect/i }),
+      within(canvasElement).getByRole("button", { name: /set up/i }),
     );
   },
 };
@@ -189,11 +189,11 @@ export const DesktopRestartAfterConnect: Story = {
   },
   play: async ({ canvasElement }) => {
     await userEvent.click(
-      within(canvasElement).getByRole("button", { name: /connect/i }),
+      within(canvasElement).getByRole("button", { name: /set up/i }),
     );
     const connect = await within(document.body).findByRole("dialog");
     await userEvent.click(
-      within(connect).getByRole("button", { name: /connect/i }),
+      within(connect).getByRole("button", { name: /set up/i }),
     );
     await waitFor(() => expect(restartDialog()).toBeVisible());
   },
@@ -209,9 +209,9 @@ const takeOverApp: AppEntry = {
 
 const openTakeOver = async (canvasElement: HTMLElement): Promise<HTMLElement> => {
   await userEvent.click(
-    within(canvasElement).getByRole("button", { name: /connect/i }),
+    within(canvasElement).getByRole("button", { name: /set up/i }),
   );
-  return within(document.body).findByRole("dialog", { name: "Connect Claude" });
+  return within(document.body).findByRole("dialog", { name: "Set up Claude" });
 };
 
 /** Another gateway is applied: Cancel is the safe default on the right;
@@ -286,10 +286,10 @@ export const DesktopUnreadableProfile: Story = {
   },
   play: async ({ canvasElement }) => {
     await userEvent.click(
-      within(canvasElement).getByRole("button", { name: /connect/i }),
+      within(canvasElement).getByRole("button", { name: /set up/i }),
     );
     const dialog = await within(document.body).findByRole("dialog", {
-      name: "Connect Claude",
+      name: "Set up Claude",
     });
     await expect(
       within(dialog)
