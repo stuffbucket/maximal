@@ -264,6 +264,9 @@ jobs:
       - name: Check unsafe type assertions
         run: bun run casts:check
 
+      - name: Check dependency rules (no new import loops)
+        run: bun run deps:check
+
       - name: Type check plugin packages
         run: bun run plugins:typecheck
 
