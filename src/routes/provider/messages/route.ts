@@ -1,6 +1,6 @@
 import { Hono } from "hono"
 
-import { requireGithubAuth } from "~/lib/auth/request-auth"
+import { awaitCopilotAccess } from "~/lib/auth/request-auth"
 import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
 
 import { handleProviderCountTokens } from "./count-tokens-handler"
@@ -10,7 +10,7 @@ import { handleProviderMessages } from "./handler"
 // format; the token gate's "not signed in" goes the same way.
 export const providerMessageRoutes = new Hono()
 providerMessageRoutes.onError(proxyErrorHandler("anthropic"))
-providerMessageRoutes.use(requireGithubAuth)
+providerMessageRoutes.use(awaitCopilotAccess)
 
 providerMessageRoutes.post("/", (c) => handleProviderMessages(c))
 

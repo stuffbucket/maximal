@@ -40,7 +40,10 @@ import type { AuthStatus } from "~/lib/config/settings-types"
 import type { ParsedCopilotError } from "~/lib/errors/copilot-error-parser"
 import type { DeviceCodeResponse } from "~/services/github/get-device-code"
 
-import { notifyCopilotUnreachable } from "~/lib/auth/copilot-reachability"
+import {
+  notifyCopilotUnreachable,
+  wakeHeldRequests,
+} from "~/lib/auth/copilot-reachability"
 import { currentGitHubHost } from "~/lib/auth/github-host"
 import {
   addAccountToDefaultRegistry as defaultAddAccount,
@@ -176,7 +179,12 @@ type AuthState =
       /** Epoch ms when this session became authenticated, for the uptime line. */
       connectedSinceMs?: number
     }
-  | ({ kind: "error" } & ParsedCopilotError)
+  | ({
+      kind: "error"
+      /** A saved sign-in waiting for its first Copilot mint, which couldn't
+       *  reach GitHub (`markCopilotUnreachable`); retried in the background. */
+      reconnecting?: true
+    } & ParsedCopilotError)
 
 let authState: AuthState = { kind: "signed-out" }
 
@@ -201,6 +209,26 @@ export function getAuthStateKind(): AuthStateKind {
 function setAuthState(next: AuthState): void {
   authState = next
   emitAuthChanged()
+  wakeHeldRequests()
+}
+
+/** Whether a request can reach Copilot now, as far as the sign-in goes. */
+export type CopilotAccess = "ready" | "unreachable" | "signed-out"
+
+/**
+ * The one answer the token gates and /usage give: `signed-out` only without
+ * a GitHub sign-in, which includes one GitHub's token endpoint rejected
+ * (`markAuthDegraded` drops the token); `unreachable` while a saved sign-in
+ * waits for a Copilot mint that couldn't reach GitHub and is retried in the
+ * background (`markCopilotUnreachable`), whether or not its GitHub token is in
+ * memory. A request that is `ready` can still find Copilot out of reach; that
+ * is answered where it happens (`sendCopilotRequest`).
+ */
+export function copilotAccess(): CopilotAccess {
+  if (authState.kind === "error" && authState.reconnecting) {
+    return "unreachable"
+  }
+  return state.githubToken === undefined ? "signed-out" : "ready"
 }
 
 /** The active device-code flow, if the current state has one. */
@@ -648,6 +676,7 @@ export function markCopilotUnreachable(): void {
     kind: "error",
     message: COPILOT_UNREACHABLE_MESSAGE,
     remediationUrl: null,
+    reconnecting: true,
   })
 }
 

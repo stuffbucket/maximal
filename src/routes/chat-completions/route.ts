@@ -1,6 +1,6 @@
 import { Hono } from "hono"
 
-import { requireGithubAuth } from "~/lib/auth/request-auth"
+import { awaitCopilotAccess } from "~/lib/auth/request-auth"
 import { withPause } from "~/lib/budget/pause-hold"
 import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
 
@@ -10,7 +10,7 @@ import { handleCompletion } from "./handler"
 // format; the token gate's "not signed in" goes the same way.
 export const completionRoutes = new Hono()
 completionRoutes.onError(proxyErrorHandler("openai"))
-completionRoutes.use(requireGithubAuth)
+completionRoutes.use(awaitCopilotAccess)
 
 completionRoutes.post(
   "/",

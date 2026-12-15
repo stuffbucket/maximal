@@ -11,8 +11,15 @@
 import type { ConsolaInstance } from "consola"
 import type { SSEStreamingApi } from "hono/streaming"
 
+import {
+  CopilotAuthFatalError,
+  CopilotConnectionLostError,
+  CopilotRefusedError,
+  CopilotUnreachableError,
+  NoUpstreamError,
+} from "~/lib/errors/http-errors"
 import { PROXY_ERROR_REWRITES } from "~/lib/errors/proxy-error-rewrites"
-import { applyRewrites } from "~/lib/errors/proxy-errors"
+import { applyRewrites, baseReply } from "~/lib/errors/proxy-errors"
 import { buildErrorEvent } from "~/routes/messages/responses-stream-translation"
 
 export type StreamFlow =
@@ -28,7 +35,8 @@ export type StreamFlow =
  * terminal event — the client (Claude Code / the SDK) sees a hung or silently
  * truncated message and can't tell a successful short reply from a failure.
  *
- * The event goes through the Anthropic wire's error rewrites
+ * An upstream drop is `api_error`, never `overloaded_error` (see
+ * `isProxyDefect`). The event goes through the Anthropic wire's error rewrites
  * (`proxy-error-rewrites.ts`), like the inference routes' other errors; the
  * route's `onError` can't change a response that has started.
  *
@@ -44,14 +52,16 @@ export const emitStreamError = async (
   const { error, flow } = ctx
   const message = error instanceof Error ? error.message : String(error)
   logger.error(`Upstream ${flow} stream failed mid-flight: ${message}`)
-  const defect = isProxyDefect(error)
+  const event = { wire: "anthropic", error } as const
   const reply = applyRewrites(
-    {
-      status: defect ? 500 : 529,
-      type: defect ? "api_error" : "overloaded_error",
-      message: `Upstream stream ended unexpectedly: ${message}`,
-    },
-    { wire: "anthropic", error },
+    isMaximalError(error) ?
+      baseReply(event)
+    : {
+        status: isProxyDefect(error) ? 500 : 502,
+        type: "api_error",
+        message: `Upstream stream ended unexpectedly: ${message}`,
+      },
+    event,
     PROXY_ERROR_REWRITES.anthropic,
   )
   const errorEvent = buildErrorEvent(reply.message, reply.type)
@@ -68,10 +78,23 @@ export const emitStreamError = async (
   }
 }
 
+/** A later upstream call of the flow (a tool loop's next turn) failed with
+ *  one of Maximal's own errors: the same reply as before a stream starts. */
+function isMaximalError(error: unknown): boolean {
+  return (
+    error instanceof CopilotUnreachableError
+    || error instanceof CopilotConnectionLostError
+    || error instanceof CopilotRefusedError
+    || error instanceof CopilotAuthFatalError
+    || error instanceof NoUpstreamError
+  )
+}
+
 /**
  * A failure in our own translation code rather than the upstream stream.
- * Upstream drops are reported as `overloaded_error` so the client retries;
- * a defect stays `api_error`, since retrying would only hide the bug. Matches
+ * Both are `api_error`, never `overloaded_error`: Claude Code reads that as
+ * Anthropic at capacity and switches models. A defect is a 500, an upstream
+ * drop a 502. Matches
  * the engine's own wording for a bad property access or call — anything else
  * (resets, premature close, truncated JSON) is treated as upstream.
  */

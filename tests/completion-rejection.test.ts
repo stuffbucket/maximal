@@ -12,7 +12,6 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
-import type { CopilotAuthFatalError as CopilotAuthFatalErrorType } from "~/lib/errors/error"
 import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
 import type { ChatCompletionsPayload } from "~/services/copilot/create-chat-completions"
 import type { ResponsesPayload } from "~/services/copilot/create-responses"
@@ -22,7 +21,8 @@ import {
   __resetCopilotReachabilityForTests,
   noteCopilotUnreachable,
 } from "~/lib/auth/copilot-reachability"
-import { CopilotAuthFatalError, HTTPError } from "~/lib/errors/error"
+import { HTTPError } from "~/lib/errors/error"
+import { CopilotRefusedError } from "~/lib/errors/http-errors"
 import { __resetNotifyUserForTests } from "~/lib/notify/notify-user"
 import { takePluginNotices } from "~/lib/plugins/notices"
 import { state } from "~/lib/runtime-state/state"
@@ -142,7 +142,7 @@ describe("createMessages", () => {
     expect(state.lastUpstreamRejection).toBeUndefined()
   })
 
-  test("auth-fatal: throws CopilotAuthFatalError without setting sidecar", async () => {
+  test("credential refusal: throws CopilotRefusedError and sets the sidecar", async () => {
     installFetchMock(403, authFatalBody)
 
     let caught: unknown = null
@@ -152,9 +152,9 @@ describe("createMessages", () => {
       caught = err
     }
 
-    expect(caught).toBeInstanceOf(CopilotAuthFatalError)
-    expect((caught as CopilotAuthFatalErrorType).status).toBe(403)
-    expect(state.lastUpstreamRejection).toBeUndefined()
+    expect(caught).toBeInstanceOf(CopilotRefusedError)
+    expect((caught as CopilotRefusedError).status).toBe(403)
+    expect(state.lastUpstreamRejection?.status).toBe(403)
   })
 
   test("non-fatal quota (429): throws HTTPError and sets sidecar", async () => {
@@ -168,7 +168,7 @@ describe("createMessages", () => {
     }
 
     expect(caught).toBeInstanceOf(HTTPError)
-    expect(caught).not.toBeInstanceOf(CopilotAuthFatalError)
+    expect(caught).not.toBeInstanceOf(CopilotRefusedError)
     expect(state.lastUpstreamRejection?.status).toBe(429)
     expect(state.lastUpstreamRejection?.remediationUrl).toBe(
       "https://github.com/settings/copilot",
@@ -186,7 +186,7 @@ describe("createMessages", () => {
     }
 
     expect(caught).toBeInstanceOf(HTTPError)
-    expect(caught).not.toBeInstanceOf(CopilotAuthFatalError)
+    expect(caught).not.toBeInstanceOf(CopilotRefusedError)
     expect(state.lastUpstreamRejection?.status).toBe(403)
     expect(state.lastUpstreamRejection?.message).toBe(
       "Model not available on your plan",
@@ -197,7 +197,7 @@ describe("createMessages", () => {
 // --- createChatCompletions ---------------------------------------------------
 
 describe("createChatCompletions", () => {
-  test("auth-fatal: throws CopilotAuthFatalError without setting sidecar", async () => {
+  test("credential refusal: throws CopilotRefusedError and sets the sidecar", async () => {
     installFetchMock(403, authFatalBody)
 
     let caught: unknown = null
@@ -207,9 +207,9 @@ describe("createChatCompletions", () => {
       caught = err
     }
 
-    expect(caught).toBeInstanceOf(CopilotAuthFatalError)
-    expect((caught as CopilotAuthFatalErrorType).status).toBe(403)
-    expect(state.lastUpstreamRejection).toBeUndefined()
+    expect(caught).toBeInstanceOf(CopilotRefusedError)
+    expect((caught as CopilotRefusedError).status).toBe(403)
+    expect(state.lastUpstreamRejection?.status).toBe(403)
   })
 
   test("non-fatal quota (429): throws HTTPError and sets sidecar", async () => {
@@ -223,7 +223,7 @@ describe("createChatCompletions", () => {
     }
 
     expect(caught).toBeInstanceOf(HTTPError)
-    expect(caught).not.toBeInstanceOf(CopilotAuthFatalError)
+    expect(caught).not.toBeInstanceOf(CopilotRefusedError)
     expect(state.lastUpstreamRejection?.status).toBe(429)
     expect(state.lastUpstreamRejection?.message).toBe(
       "You have exceeded your quota.",
@@ -241,7 +241,7 @@ describe("createChatCompletions", () => {
     }
 
     expect(caught).toBeInstanceOf(HTTPError)
-    expect(caught).not.toBeInstanceOf(CopilotAuthFatalError)
+    expect(caught).not.toBeInstanceOf(CopilotRefusedError)
     expect(state.lastUpstreamRejection?.status).toBe(403)
     expect(state.lastUpstreamRejection?.message).toBe(
       "Model not available on your plan",
@@ -252,7 +252,7 @@ describe("createChatCompletions", () => {
 // --- createResponses ---------------------------------------------------------
 
 describe("createResponses", () => {
-  test("auth-fatal: throws CopilotAuthFatalError without setting sidecar", async () => {
+  test("credential refusal: throws CopilotRefusedError and sets the sidecar", async () => {
     installFetchMock(403, authFatalBody)
 
     let caught: unknown = null
@@ -262,9 +262,9 @@ describe("createResponses", () => {
       caught = err
     }
 
-    expect(caught).toBeInstanceOf(CopilotAuthFatalError)
-    expect((caught as CopilotAuthFatalErrorType).status).toBe(403)
-    expect(state.lastUpstreamRejection).toBeUndefined()
+    expect(caught).toBeInstanceOf(CopilotRefusedError)
+    expect((caught as CopilotRefusedError).status).toBe(403)
+    expect(state.lastUpstreamRejection?.status).toBe(403)
   })
 
   test("non-fatal quota (429): throws HTTPError and sets sidecar", async () => {
@@ -278,7 +278,7 @@ describe("createResponses", () => {
     }
 
     expect(caught).toBeInstanceOf(HTTPError)
-    expect(caught).not.toBeInstanceOf(CopilotAuthFatalError)
+    expect(caught).not.toBeInstanceOf(CopilotRefusedError)
     expect(state.lastUpstreamRejection?.status).toBe(429)
     expect(state.lastUpstreamRejection?.remediationUrl).toBe(
       "https://github.com/settings/copilot",
@@ -296,7 +296,7 @@ describe("createResponses", () => {
     }
 
     expect(caught).toBeInstanceOf(HTTPError)
-    expect(caught).not.toBeInstanceOf(CopilotAuthFatalError)
+    expect(caught).not.toBeInstanceOf(CopilotRefusedError)
     expect(state.lastUpstreamRejection?.status).toBe(403)
   })
 })

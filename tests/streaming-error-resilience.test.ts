@@ -60,9 +60,9 @@ describe("emitStreamError", () => {
       error: { type: string; message: string }
     }
     expect(payload.type).toBe("error")
-    // An upstream drop is retryable: overloaded_error makes Claude Code back
-    // off and resend instead of ending the turn.
-    expect(payload.error.type).toBe("overloaded_error")
+    // An upstream drop is an api_error, never overloaded_error, which Claude
+    // Code reads as Anthropic at capacity and switches models on.
+    expect(payload.error.type).toBe("api_error")
     expect(payload.error.message).toContain("upstream reset")
     // The mid-flight failure was logged for operators.
     expect(logger.error).toHaveBeenCalledTimes(1)

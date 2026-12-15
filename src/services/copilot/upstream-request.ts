@@ -5,7 +5,13 @@ import type { CompactType } from "~/lib/models/compact"
 import type { State } from "~/lib/runtime-state/state"
 import type { SubagentMarker } from "~/lib/runtime-state/subagent"
 
-import { isCopilotOutage } from "~/lib/auth/copilot-reachability"
+import {
+  copilotHoldDeadline,
+  holdForCopilot,
+  isCopilotOutage,
+  noteCopilotServed,
+} from "~/lib/auth/copilot-reachability"
+import { refreshCopilotTokenSoon, renewCopilotToken } from "~/lib/auth/token"
 import { observeCopilotQuotaHeaders } from "~/lib/budget/copilot-windows"
 import {
   copilotHeaders,
@@ -19,9 +25,18 @@ import {
 import { logCopilotRateLimits } from "~/lib/errors/copilot-rate-limit"
 import {
   CopilotAuthFatalError,
+  CopilotConnectionLostError,
+  CopilotRefusedError,
+  CopilotUnreachableError,
   HTTPError,
+  NoUpstreamError,
   type UpstreamCall,
 } from "~/lib/errors/http-errors"
+import {
+  sendRequest,
+  type SendRequestInit,
+  transportFailure,
+} from "~/lib/http/send-request"
 import { notifyUser } from "~/lib/notify/notify-user"
 import {
   clearLastUpstreamRejection,
@@ -88,6 +103,69 @@ export const buildCopilotHeaders = (
   return headers
 }
 
+/**
+ * Send a request to Copilot. Nothing of this call has gone to the client
+ * yet, so it can wait and be sent again:
+ *
+ * - A 401 is first a question about the Copilot token, not the sign-in: mint
+ *   a new one with the saved GitHub token (`renewCopilotToken`, one mint for a
+ *   burst) and resend once. The resend's answer stands (a second 401 is
+ *   `CopilotRefusedError` in `finishUpstreamResponse`). A mint GitHub refused
+ *   throws its `CopilotAuthFatalError`: the account is signed out.
+ * - A mint that couldn't reach GitHub, or a request that couldn't connect to
+ *   Copilot, is held (`holdForCopilot`) while the background retries run, and
+ *   sent again once one gets through. A hold that ends without it throws
+ *   `CopilotUnreachableError`.
+ * - A connection that broke after the request was sent isn't resent (Copilot
+ *   may have billed it): `CopilotConnectionLostError`.
+ *
+ * `send` swaps the transport (tests, the Copilot provider's seam).
+ */
+export const sendCopilotRequest = async (
+  url: string,
+  init: SendRequestInit,
+  send: typeof sendRequest = sendRequest,
+): Promise<Response> => {
+  let renewed = false
+  let deadlineMs: number | undefined
+  const hold = async (ready: () => boolean, cause: unknown) => {
+    refreshCopilotTokenSoon()
+    deadlineMs ??= copilotHoldDeadline()
+    const back = await holdForCopilot(ready, {
+      signal: init.signal ?? undefined,
+      deadlineMs,
+    })
+    if (!back) throw new CopilotUnreachableError({ cause })
+    // Signed out meanwhile (a mint GitHub refused, a sign-out).
+    if (state.githubToken === undefined) throw new NoUpstreamError()
+  }
+  for (;;) {
+    const bearer = state.copilotToken
+    let response: Response
+    try {
+      response = await send(url, init)
+    } catch (error) {
+      const failure = init.signal?.aborted ? null : transportFailure(error)
+      if (failure === "lost")
+        throw new CopilotConnectionLostError({ cause: error })
+      if (failure === null) throw error
+      await hold(() => true, error)
+      continue
+    }
+    if (response.status !== 401 || renewed || !state.githubToken) {
+      return response
+    }
+    await response.body?.cancel()
+    renewed = true
+    try {
+      await renewCopilotToken(bearer)
+    } catch (error) {
+      if (error instanceof CopilotAuthFatalError) throw error
+      await hold(() => state.copilotToken !== bearer, error)
+    }
+  }
+}
+
 /** A Copilot refusal of each kind notifies at most this often, however
  *  often successes in between clear the Account banner. */
 const REJECTION_NOTICE_COOLDOWN_MS = 10 * 60_000
@@ -120,7 +198,7 @@ function notifyRejection(status: number, message: string): void {
 /**
  * Shared tail of every upstream call: log rate limits, record the quota
  * windows Copilot reports (`x-quota-snapshot-*`), translate a non-OK
- * response into the right error (auth-fatal vs generic) while recording the
+ * response into the right error (a credential refusal vs generic) while recording the
  * last upstream rejection, then either hand back the SSE stream (when the
  * payload requested streaming) or the parsed JSON body.
  *
@@ -139,23 +217,28 @@ export const finishUpstreamResponse = async <T>(
 ): Promise<T | ReturnType<typeof events>> => {
   logCopilotRateLimits(response.headers)
   observeCopilotQuotaHeaders(response.headers)
+  noteCopilotServed()
 
   if (!response.ok) {
     consola.error(errorMessage, response)
     const body = await response.clone().text()
     const parsed = parseCopilotErrorBody(body)
-    if (isAuthFatal(response.status, parsed)) {
-      throw new CopilotAuthFatalError(
-        parsed.message,
-        response.status,
-        parsed.remediationUrl,
-      )
-    }
     setLastUpstreamRejection({
       message: parsed.message,
       remediationUrl: parsed.remediationUrl,
       status: response.status,
     })
+    if (isAuthFatal(response.status, parsed)) {
+      // A 401 got here only with a freshly minted token (sendCopilotRequest).
+      consola.warn(
+        `Copilot refused a request for its credential (HTTP ${response.status}${response.status === 401 ? ", with a fresh token" : ""}); keeping the sign-in: ${parsed.message}`,
+      )
+      throw new CopilotRefusedError(
+        parsed.message,
+        response.status,
+        parsed.remediationUrl,
+      )
+    }
     notifyRejection(response.status, parsed.message)
     throw new HTTPError(errorMessage, response, {
       provider: COPILOT_PROVIDER_ID,
