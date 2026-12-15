@@ -7,6 +7,7 @@ import type { PluginGateway } from "@stuffbucket/maximal-plugin-sdk/gateway"
 
 import consola from "consola"
 
+import { registerCoreAttentionSource } from "~/lib/attention"
 import { getConfig } from "~/lib/config/config"
 import { settingsEventBus } from "~/lib/config/settings-events"
 import {
@@ -14,6 +15,7 @@ import {
   notifyUser,
   resolveNotice,
 } from "~/lib/notify/notify-user"
+import { createTeeLogger } from "~/lib/platform/logger"
 
 import type { RunnerCrashDiagnostic } from "./runner/supervisor"
 
@@ -39,6 +41,9 @@ import { listPluginViews } from "./view"
 const NOTIFY_DELAY_MS = 100
 /** Share of the 2.5 s shutdown budget plugins get to stop. */
 const STOP_TIMEOUT_MS = 1_500
+const pluginsRuntimeLog = createTeeLogger("plugins-runtime")
+const FIGJAM_RUNNER_ATTENTION_SOURCE = "figjam-runner"
+const FIGJAM_RESTART_ACTION = "restart"
 
 let unsubscribeGateway: (() => void) | undefined
 let notifyTimer: ReturnType<typeof setTimeout> | undefined
@@ -129,7 +134,7 @@ export function reportRunnerCrash(
 ): void {
   const exit =
     crash.signal ? `signal ${crash.signal}` : `exit code ${crash.code}`
-  consola.warn(
+  pluginsRuntimeLog.warn(
     `The plugin runner stopped (${crash.reason}, ${exit}, while ${crash.phase})${
       circuitOpen ?
         "; it failed too often, so it isn't restarted for now"
@@ -163,6 +168,53 @@ function noticeFailedPlugin(gateway: PluginGateway, pluginId: string): void {
     resolveNotice("connector-error", params)
   }
 }
+
+function figjamRunnerAttentionItems(): Array<{
+  plugin: string
+  name: string
+  summary: string
+  actions: Array<{ id: string; label: string; kind: "primary" }>
+}> {
+  const gateway = getPluginGateway()
+  if (!gateway) return []
+  const figjam = gateway.get("figjam")
+  if (!figjam?.enabled) return []
+  const manager = productionGenerationManagerOf(gateway)
+  if (!manager) return []
+  const active = manager.diagnostics().generations.find((entry) => entry.active)
+  if (!active || active.availability !== "circuit-open") return []
+  return [
+    {
+      plugin: FIGJAM_RUNNER_ATTENTION_SOURCE,
+      name: "FigJam",
+      summary: "FigJam bridge stopped",
+      actions: [
+        { id: FIGJAM_RESTART_ACTION, label: "Restart", kind: "primary" },
+      ],
+    },
+  ]
+}
+
+function runFigjamRunnerAttention(actionId: string): boolean {
+  if (actionId !== FIGJAM_RESTART_ACTION) return false
+  const gateway = getPluginGateway()
+  if (!gateway) return false
+  const manager = productionGenerationManagerOf(gateway)
+  if (!manager) return false
+  void manager.refresh().catch((error: unknown) => {
+    pluginsRuntimeLog.warn(
+      "Could not restart the plugin runner from attention",
+      error,
+    )
+  })
+  return true
+}
+
+registerCoreAttentionSource({
+  id: FIGJAM_RUNNER_ATTENTION_SOURCE,
+  items: () => figjamRunnerAttentionItems(),
+  run: (actionId) => runFigjamRunnerAttention(actionId),
+})
 
 export interface StartPluginsOptions {
   /** Use this gateway instead of composing the built-in plugins (the

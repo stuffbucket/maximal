@@ -17,6 +17,7 @@ import {
 } from "@stuffbucket/maximal-plugin-sdk"
 import path from "node:path"
 
+import { createTeeLogger } from "~/lib/platform/logger"
 import { PATHS } from "~/lib/platform/paths"
 
 import type { DurableExclusiveResourceManager } from "../exclusive-resource-cutover"
@@ -59,6 +60,7 @@ import { PluginRunnerSupervisor } from "./supervisor"
 
 const RESOURCE_PLUGIN_ID = "runner-generation"
 const ADOPT_DEADLINE_MS = 10_000
+const supervisorLog = createTeeLogger("plugins-supervisor")
 
 function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(abortError(signal))
@@ -336,6 +338,10 @@ export class ChildGeneration implements GenerationRunner<
       ...(deps.onRunnerCrash === undefined ?
         {}
       : { onCrash: deps.onRunnerCrash }),
+      logger: {
+        info: (...args) => supervisorLog.info(...args),
+        warn: (...args) => supervisorLog.warn(...args),
+      },
       stateAuthority: {
         // Dynamic: the control plane may have advanced since this selection.
         currentControlEpoch: () => deps.state.cachedEpoch(),
