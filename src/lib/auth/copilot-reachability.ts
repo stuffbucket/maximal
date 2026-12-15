@@ -10,11 +10,10 @@
  * quiet; `NOTICE_AFTER_FAILURES` in a row is an outage, told once
  * (`copilot-unreachable`) until a mint works again.
  *
- * While the count is up, a completion's 401 says nothing about the sign-in:
- * the Copilot token it carried may have expired because it couldn't be
- * refreshed. The completion path (proxy-errors.ts) leaves the verdict to the
- * next refresh, which asks GitHub directly, instead of flagging the account
- * for a new sign-in.
+ * A completion's 401 first mints a new Copilot token (`renewCopilotToken`);
+ * a mint that can't reach GitHub counts here like a failed refresh. Only the
+ * token endpoint can reject the sign-in, so nothing a completion answers
+ * flags the account.
  *
  * One outage, one notice: a proxy or a GitHub-wide outage can fail both the
  * refresh and completions with 5xx. Once refreshes count as an outage, a

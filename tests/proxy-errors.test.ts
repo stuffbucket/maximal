@@ -10,7 +10,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { Hono } from "hono"
 
 import { requireGithubAuth } from "~/lib/auth/request-auth"
-import { HTTPError } from "~/lib/errors/http-errors"
+import {
+  CopilotAuthFatalError,
+  CopilotRefusedError,
+  CopilotUnreachableError,
+  HTTPError,
+} from "~/lib/errors/http-errors"
 import {
   applyRewrites,
   proxyErrorHandler,
@@ -205,6 +210,89 @@ describe("proxyErrorHandler on a route module", () => {
     expect(await res.json()).toEqual({
       type: "error",
       error: { type: "api_error", message: "rewritten" },
+    })
+  })
+})
+
+describe("Copilot's credential is never answered 401 or 403", () => {
+  const cases = [
+    [
+      "a sign-in GitHub rejected",
+      new CopilotAuthFatalError("GitHub rejected the token.", 401, null),
+      "auth_fatal",
+      "GitHub rejected the token.",
+    ],
+    [
+      "a fresh token Copilot refused",
+      new CopilotRefusedError("token expired", 401, null),
+      "copilot_refused",
+      "even with a fresh token",
+    ],
+    [
+      "an entitlement refusal",
+      new CopilotRefusedError(
+        "accept the terms",
+        403,
+        "https://github.com/site/terms",
+      ),
+      "copilot_refused",
+      "accept the terms",
+    ],
+  ] as const
+
+  test.each(cases)(
+    "%s: Anthropic wire 503, not retried",
+    async (...[, error, , text]) => {
+      const res = await routes("anthropic", error).request("/", {
+        method: "POST",
+      })
+      expect(res.status).toBe(503)
+      expect(res.headers.get("x-should-retry")).toBe("false")
+      const body = (await res.json()) as { error: { message: string } }
+      expect(body).toMatchObject({ error: { type: "api_error" } })
+      expect(body.error.message).toContain(text)
+    },
+  )
+
+  test.each(cases)(
+    "%s: OpenAI wire 503, not retried",
+    async (_name, error, type) => {
+      const res = await routes("openai", error).request("/", {
+        method: "POST",
+      })
+      expect(res.status).toBe(503)
+      expect(res.headers.get("x-should-retry")).toBe("false")
+      expect(await res.json()).toMatchObject({ error: { type } })
+    },
+  )
+})
+
+describe("Copilot out of reach with the sign-in intact", () => {
+  test("Anthropic wire: 503 that may be retried and doesn't say sign in", async () => {
+    const res = await routes(
+      "anthropic",
+      new CopilotUnreachableError(),
+    ).request("/", { method: "POST" })
+    expect(res.status).toBe(503)
+    expect(res.headers.get("x-should-retry")).toBeNull()
+    expect(res.headers.get("retry-after")).toBe("15")
+    const body = (await res.json()) as { error: { message: string } }
+    expect(body).toMatchObject({ type: "error", error: { type: "api_error" } })
+    expect(body.error.message).toBe(
+      "Maximal is trying to reach GitHub Copilot, it will retry in the background.",
+    )
+  })
+
+  test("OpenAI wire: 503 copilot_unreachable", async () => {
+    const res = await routes("openai", new CopilotUnreachableError()).request(
+      "/",
+      { method: "POST" },
+    )
+    expect(res.status).toBe(503)
+    expect(res.headers.get("x-should-retry")).toBeNull()
+    expect(res.headers.get("retry-after")).toBe("15")
+    expect(await res.json()).toMatchObject({
+      error: { type: "service_unavailable", code: "copilot_unreachable" },
     })
   })
 })

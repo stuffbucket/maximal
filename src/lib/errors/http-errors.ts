@@ -51,6 +51,25 @@ export class CopilotAuthFatalError extends Error {
   }
 }
 
+/**
+ * Copilot refused a request for its credential (401, or a 403 naming the
+ * account's entitlement) after the request was resent with a fresh Copilot
+ * token, or (403) on the first try. Unlike `CopilotAuthFatalError`, this says
+ * nothing sure about the GitHub sign-in, which only the token endpoint can
+ * reject, so the account is kept. Never answered as 401/403: a client that
+ * gets its key from an `apiKeyHelper` would blame its Maximal key.
+ */
+export class CopilotRefusedError extends Error {
+  status: number
+  remediationUrl: string | null
+
+  constructor(message: string, status: number, remediationUrl: string | null) {
+    super(message)
+    this.status = status
+    this.remediationUrl = remediationUrl
+  }
+}
+
 export const NOT_SIGNED_IN_HINT =
   "Open Settings → Account to sign in, or run `maximal auth`."
 
@@ -70,6 +89,42 @@ export class NoUpstreamError extends HTTPException {
       res: Response.json(
         { error: "not_authenticated", hint: NOT_SIGNED_IN_HINT },
         { status: 401 },
+      ),
+    })
+  }
+}
+
+/** What a client is told while Maximal can't reach Copilot. */
+export const COPILOT_UNREACHABLE_REPLY =
+  "Maximal is trying to reach GitHub Copilot, it will retry in the background."
+
+/** Seconds a client may wait before trying again: the retry cadence of the
+ *  refresh loop and the registry adoption watcher. */
+export const COPILOT_UNREACHABLE_RETRY_SECONDS = 15
+
+/**
+ * Maximal has a GitHub sign-in but can't reach Copilot with it right now:
+ * GitHub couldn't be reached to mint a Copilot token, or the request's own
+ * connection to Copilot failed. Nothing is wrong with the sign-in, and
+ * Maximal is retrying. Its own response is
+ * `503 { error: "copilot_unreachable", hint }`; an inference route's error
+ * handler answers in the client's format instead (`proxy-errors.ts`).
+ */
+export class CopilotUnreachableError extends HTTPException {
+  readonly reason = "copilot-unreachable" as const
+
+  constructor(options?: { cause?: unknown }) {
+    super(503, {
+      message: "Maximal can't reach GitHub Copilot.",
+      cause: options?.cause,
+      res: Response.json(
+        { error: "copilot_unreachable", hint: COPILOT_UNREACHABLE_REPLY },
+        {
+          status: 503,
+          headers: {
+            "retry-after": String(COPILOT_UNREACHABLE_RETRY_SECONDS),
+          },
+        },
       ),
     })
   }

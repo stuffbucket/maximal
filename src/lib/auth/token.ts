@@ -86,6 +86,7 @@ export function __setTokenDepsForTests(
 }
 
 export function __resetTokenDepsForTests(): void {
+  renewalFailure = null
   getCopilotToken = defaultGetCopilotToken
   markAuthDegraded = defaultMarkAuthDegraded
   maxFatalRefreshRetries = 3
@@ -93,6 +94,8 @@ export function __resetTokenDepsForTests(): void {
 }
 
 let copilotRefreshLoopController: AbortController | null = null
+/** When the Copilot bearer in use was minted, for the log of a refusal. */
+let copilotTokenMintedAtMs: number | null = null
 
 // The /copilot_internal/v2/token response carries the authoritative completion
 // host for the bearer it mints (`endpoints.api`). GitHub can migrate an account
@@ -181,6 +184,7 @@ export const setupCopilotToken = async (opts?: {
     throw error
   }
   setCopilotToken(token)
+  copilotTokenMintedAtMs = Date.now()
   clearActiveNeedsReauth()
   noteCopilotReachable()
 
@@ -206,6 +210,65 @@ export const setupCopilotToken = async (opts?: {
         copilotRefreshLoopController = null
       }
     })
+}
+
+let renewal: Promise<void> | null = null
+/** A failed renewal answers the 401s that follow it for this long, so a
+ *  burst doesn't send GitHub a mint each. */
+const RENEWAL_FAILURE_TTL_MS = 5_000
+let renewalFailure: { error: Error; atMs: number } | null = null
+
+/**
+ * Copilot answered 401 to a request that carried `refused`: mint a new
+ * Copilot token with the saved GitHub token before deciding anything about
+ * the sign-in. An expired or early-revoked Copilot token says nothing about
+ * the GitHub sign-in behind it.
+ *
+ * Resolves when the caller should resend once: the mint worked
+ * (`setupCopilotToken` restarts the refresh loop with the new token; a
+ * `gho_` token is its own bearer, so its resend decides), or a mint already
+ * replaced `refused`. Rejects with the mint's
+ * error: a `CopilotAuthFatalError` after `setupCopilotToken` degraded the
+ * account (GitHub refused the sign-in), anything else when GitHub couldn't be
+ * reached, which copilot-reachability counts and nothing degrades. A burst of
+ * 401s shares one mint, and a failed mint answers the 401s of the next few
+ * seconds without asking GitHub again.
+ */
+export function renewCopilotToken(refused: string | undefined): Promise<void> {
+  if (renewal) return renewal
+  if (state.copilotToken !== undefined && state.copilotToken !== refused) {
+    return Promise.resolve()
+  }
+  if (
+    renewalFailure
+    && Date.now() - renewalFailure.atMs < RENEWAL_FAILURE_TTL_MS
+  ) {
+    return Promise.reject(renewalFailure.error)
+  }
+  const age =
+    copilotTokenMintedAtMs === null ? "of unknown age" : (
+      `minted ${Math.round((Date.now() - copilotTokenMintedAtMs) / 1000)}s ago`
+    )
+  log.warn(
+    `Copilot refused its token (HTTP 401; the token was ${age}); minting a new one before deciding about the sign-in.`,
+  )
+  renewal = setupCopilotToken()
+    .then(
+      () => {
+        renewalFailure = null
+      },
+      (error: unknown) => {
+        renewalFailure = {
+          error: error instanceof Error ? error : new Error(String(error)),
+          atMs: Date.now(),
+        }
+        throw error
+      },
+    )
+    .finally(() => {
+      renewal = null
+    })
+  return renewal
 }
 
 const REFRESH_POLL_INTERVAL_MS = 15_000
@@ -266,6 +329,7 @@ const runCopilotRefreshLoop = async (
     try {
       const { token, refresh_in, endpoints } = await getCopilotToken()
       setCopilotToken(token)
+      copilotTokenMintedAtMs = Date.now()
       applyCopilotApiUrl(endpoints?.api)
       refreshAtMs = getRefreshDeadlineMs(refresh_in)
       if (fatalRetries > 0) clearActiveNeedsReauth()

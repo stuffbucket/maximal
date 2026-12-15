@@ -283,12 +283,12 @@ which extracts a human message from `obj.message` /
 `obj.notification.message` / `obj.error.message` / `obj.error` /
 `obj.error_description`, and a remediation URL from `documentation_url` /
 `message_url` / `url` / `notification.url` / an embedded `github.com`
-link. `isAuthFatal()` true — any `401`, or a `403` whose message/URL
-contains entitlement markers ("terms of service", "not entitled",
-"license revoked", "subscription required", "copilot/signup", …) — throws
-`CopilotAuthFatalError`; anything else records the rejection with
-`setLastUpstreamRejection()` (a dismissable Settings banner that the next
-success clears) and throws `HTTPError`.
+link. Every refusal is recorded with `setLastUpstreamRejection()` (a dismissable
+Settings banner that the next success clears). `isAuthFatal()` true — any
+`401`, or a `403` whose message/URL contains entitlement markers ("terms of
+service", "not entitled", "license revoked", "subscription required",
+"copilot/signup", …) — throws `CopilotRefusedError`; anything else throws
+`HTTPError`.
 
 The route then maps the error with `forwardError()` (OpenAI-shaped routes)
 or `forwardAnthropicError()` (`/v1/messages`, its `count_tokens`, and the
@@ -296,7 +296,10 @@ provider-scoped messages route), both in `src/lib/errors/error.ts`:
 
 | Class | Client status | `forwardError()` body | `forwardAnthropicError()` body | Side effect |
 |---|---|---|---|---|
-| **Auth-fatal** | upstream status (401/403) | `{ "error": { "message", "type": "auth_fatal", "remediation_url"? } }` | Anthropic error envelope; remediation URL appended to the message | `markAuthDegraded()` stops the refresh loop, drops the live tokens, and flags the account `needsReauth` on disk. The saved credential is **retained**, so a restart retries it. Skipped while the Copilot token can't be refreshed (offline): the next refresh decides. |
+| **Copilot token refused** (`401`) | — | — | — | Not answered yet: `sendCopilotRequest()` mints a new Copilot token with the saved GitHub token (`renewCopilotToken()`: one mint shared by a burst of 401s, a 401 for a token a mint already replaced just resends, and a failed mint answers the 401s of the next 5 s) and resends the request once. The resend's answer is the reply. A mint GitHub refuses (401/403) is **Signed-out**; a mint that can't reach GitHub (network, timeout, 429, 5xx) is **Copilot unreachable**. Logged with the refused token's age. |
+| **Signed out** (`CopilotAuthFatalError`: the token endpoint rejected the saved GitHub token) | `503` + `x-should-retry: false` | `{ "error": { "message", "type": "auth_fatal", "remediation_url"? } }` | `api_error` envelope; remediation URL appended to the message | Raised where the mint failed: `markAuthDegraded()` stops the refresh loop, drops the live tokens, and flags the account `needsReauth` on disk. The saved credential is **retained**, so a restart retries it. |
+| **Copilot refused** (`CopilotRefusedError`: a `401` on the resend with a fresh token, or a `403` whose message/URL names the account's entitlement) | `503` + `x-should-retry: false` | `{ "error": { "message": "GitHub Copilot refused the request even with a fresh token: …" (401) or "GitHub Copilot refused the request: …" (403), "type": "copilot_refused", "remediation_url"? } }` | `api_error` envelope; remediation URL appended to the message | Logged and recorded with `setLastUpstreamRejection()`. The sign-in is **kept**: only the token endpoint can reject it. |
+| **Copilot unreachable** (`CopilotUnreachableError`) | `503` + `retry-after: 15` | `{ "error": { "message": "Maximal is trying to reach GitHub Copilot, it will retry in the background.", "type": "service_unavailable", "code": "copilot_unreachable" } }` | `api_error` envelope, same message | None: the sign-in is kept and nothing is flagged. |
 | **HTTP error** | upstream status, except that `forwardAnthropicError()` turns transient `500`/`502`/`503`/`504` into `529 overloaded_error` and a 4xx (not 429) context overflow into a `400` with a `prompt is too long: …` message | `{ "error": { "message", "type": "error" } }` | `{ "type": "error", "error": { "type", "message" } }` | On `429` (and, for Anthropic routes, transient 5xx), `retry-after` and all `x-*` upstream headers are copied to the client response. Recognizable errors get advice text from `adviseUpstreamError()`: a `400 model_not_supported` for a catalog model whose `supported_endpoints` lacks the called endpoint names that endpoint and the catalog models that serve it; for any other model it lists the plan's picker models. Token **not** cleared. |
 | **Timed out** (a bounded GitHub read hit its `AbortSignal.timeout`, below) | `forwardError()`: `504`; `forwardAnthropicError()` and the inference routes' `onError`: `500` (generic) | `{ "error": { "message": "GitHub didn't respond in time. Try again in a moment.", "type": "upstream_timeout" } }` | generic `api_error` envelope | — |
 | **Generic** (any other exception, e.g. missing Copilot token) | `500` | `{ "error": { "message", "type": "error" } }` | `api_error` envelope | — |
@@ -328,9 +331,12 @@ responses are held open for the duration of the stream.
    `editor-version`; every completion call carries an `x-initiator`
    consistent with the last turn; `copilot-integration-id: vscode-chat`
    is present except on messages-proxy requests.
-5. An upstream `401`, or a `403` containing "not entitled", drops the
+5. An upstream `401` mints a new Copilot token and resends once; the
+   account is kept when the mint works, and when Copilot refuses the
+   resend too (`503 copilot_refused`). Only a mint GitHub refuses drops the
    live token, flags the account `needsReauth` (credential retained), and
-   returns an auth-fatal error; an upstream `429` is relayed with
+   returns `503 auth_fatal` with `x-should-retry: false`; no reply about
+   Copilot's credential is a `401` or `403`; an upstream `429` is relayed with
    `retry-after` and leaves the token intact.
 6. A non-loopback `POST /_internal/shutdown` or `/_internal/reload`
    returns `404` even with a valid key.
