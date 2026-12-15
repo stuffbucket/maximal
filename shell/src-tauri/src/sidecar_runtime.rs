@@ -1496,13 +1496,11 @@ fn handle_sidecar_exit(
             );
             let interrupted = handle.state::<AppStatus>().get();
             let supervisor = handle.state::<CrashSupervisor>();
-            let decision = {
-                let mut history = supervisor.lock();
-                history.crashed_while(interrupted);
-                history.record_crash(now)
-            };
-            match decision {
+            let mut history = supervisor.lock();
+            history.crashed_while(interrupted);
+            match history.record_crash(now) {
                 CrashDecision::Restart { attempt, delay } => {
+                    drop(history);
                     eprintln!(
                         "[shell] sidecar stopped unexpectedly ({reason}); restart {attempt} in {delay:?}"
                     );
@@ -1514,6 +1512,7 @@ fn handle_sidecar_exit(
                 }
                 CrashDecision::GiveUp => {
                     if !should_apply_give_up_effects(
+                        &history,
                         &handle.state::<ManagedEndpoint>(),
                         spawn.generation,
                     ) {
@@ -1586,15 +1585,24 @@ fn respawn_spawn_failure_reason(err: &tauri::Error) -> String {
     format!("could not restart the proxy: {err}")
 }
 
-fn report_respawn_spawn_failure(app: &AppHandle, err: &tauri::Error) {
+fn record_respawn_spawn_failure(last_error: &LastSidecarError, err: &tauri::Error) -> String {
     let reason = respawn_spawn_failure_reason(err);
+    last_error.set(Some(reason.clone()));
+    reason
+}
+
+fn report_respawn_spawn_failure(app: &AppHandle, err: &tauri::Error) {
+    let reason = record_respawn_spawn_failure(&app.state::<LastSidecarError>(), err);
     eprintln!("[shell] {reason}");
-    app.state::<LastSidecarError>().set(Some(reason));
     reconcile_claude_code_revert(app, RevertThen::Report);
     send_event(app, RuntimeEvent::State(SidecarState::Failed));
 }
 
-fn should_apply_give_up_effects(endpoint: &ManagedEndpoint, crashed_generation: u64) -> bool {
+fn should_apply_give_up_effects(
+    _history_lock: &std::sync::MutexGuard<'_, CrashHistory>,
+    endpoint: &ManagedEndpoint,
+    crashed_generation: u64,
+) -> bool {
     endpoint.is_latest(crashed_generation)
 }
 
@@ -2618,21 +2626,62 @@ mod tests {
 
     #[test]
     fn stale_crash_give_up_is_ignored_after_a_newer_generation_starts() {
-        use super::{should_apply_give_up_effects, AppProfile, ManagedEndpoint};
+        use super::{should_apply_give_up_effects, AppProfile, CrashSupervisor, ManagedEndpoint};
 
+        let supervisor = CrashSupervisor::new();
+        let history = supervisor.lock();
         let endpoints = ManagedEndpoint::new();
         let crashed = endpoints.begin_generation(AppProfile::Test, false);
         assert!(
-            should_apply_give_up_effects(&endpoints, crashed.generation),
+            should_apply_give_up_effects(&history, &endpoints, crashed.generation),
             "current generation still owns the give-up effects"
         );
 
         let replacement = endpoints.begin_generation(AppProfile::Test, false);
         assert!(replacement.generation > crashed.generation);
         assert!(
-            !should_apply_give_up_effects(&endpoints, crashed.generation),
+            !should_apply_give_up_effects(&history, &endpoints, crashed.generation),
             "once a newer generation starts, the old crash give-up is stale"
         );
+    }
+
+    #[test]
+    fn give_up_effects_hold_the_crash_lock_until_they_finish() {
+        use super::{should_apply_give_up_effects, AppProfile, CrashSupervisor, ManagedEndpoint};
+        use std::{sync::Arc, time::Duration};
+
+        let supervisor = Arc::new(CrashSupervisor::new());
+        let history = supervisor.lock();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let supervisor_for_reset = Arc::clone(&supervisor);
+        std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            supervisor_for_reset.reset();
+            let _ = done_tx.send(());
+        });
+
+        ready_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("reset thread started");
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(20)).is_err(),
+            "respawn reset must block while give-up work holds the crash lock"
+        );
+
+        let endpoints = ManagedEndpoint::new();
+        let crashed = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(should_apply_give_up_effects(&history, &endpoints, crashed.generation));
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(20)).is_err(),
+            "lock is still held through the give-up generation check"
+        );
+
+        drop(history);
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("respawn reset unblocked once give-up finished");
     }
 
     #[test]
@@ -2656,13 +2705,15 @@ mod tests {
     }
 
     #[test]
-    fn deliberate_respawn_failures_report_a_single_stable_reason_prefix() {
-        use super::respawn_spawn_failure_reason;
+    fn deliberate_respawn_failures_record_last_sidecar_error() {
+        use super::{record_respawn_spawn_failure, LastSidecarError};
 
+        let last = LastSidecarError::new();
         let error = tauri::Error::Anyhow(std::io::Error::other("spawn denied").into());
-        let reason = respawn_spawn_failure_reason(&error);
+        let reason = record_respawn_spawn_failure(&last, &error);
         assert!(reason.starts_with("could not restart the proxy:"));
         assert!(reason.contains("spawn denied"));
+        assert_eq!(last.get().as_deref(), Some(reason.as_str()));
     }
 
     #[test]
