@@ -117,6 +117,8 @@ describe("GET /v1/models — input limits", () => {
         { max_prompt_tokens: 400_000, max_context_window_tokens: 400_000 },
         400_000,
       ],
+      [{ max_context_window_tokens: 400_000 }, 400_000],
+      [{ max_prompt_tokens: 272_000 }, 272_000],
       [{}, 0],
     ] as const)(
       `${protocol} reports %j as %i input tokens`,
