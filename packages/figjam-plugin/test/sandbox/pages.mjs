@@ -124,10 +124,20 @@ async function call(name, input, actor) {
     }
     const original = create()
     await Promise.race([loading.promise, original.then(() => assert.fail("create finished without loading its page"))])
-    pB.loadAsync = load
+    // Drain the retry's promise jobs with no page-load timer to hide a lock bypass.
+    let retryLoads = 0
+    pB.loadAsync = async () => { retryLoads++ }
+    const nextNode = seq
+    const retryId = "c" + cid
     const retry = create()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(retryLoads, 0, `${batched ? "batch" : "direct"} retry entered the held page`)
+    assert.ok(!posted.some(m => m.type === "tool-result" && m.id === retryId))
+    assert.equal(seq, nextNode)
+    pB.loadAsync = load
     resume.resolve()
     const [made, reused] = await Promise.all([original, retry])
+    assert.equal(seq, nextNode + 1)
     assert.equal(pB.children.length, count + 1)
     assert.equal(made.id, pB.children[count].id)
     assert.equal(reused.id, made.id)
