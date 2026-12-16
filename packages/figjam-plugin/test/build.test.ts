@@ -34,6 +34,8 @@ import {
   stampPanel,
   stampVersion,
 } from "../scripts/build"
+import { uiSource } from "../scripts/panel-sources"
+import { codeSource } from "../scripts/sandbox-sources"
 
 let outDir: string
 
@@ -53,6 +55,20 @@ describe("build", () => {
       "manifest.json",
       "ui.html",
     ])
+  })
+
+  test("each domain script and stylesheet is embedded exactly once", async () => {
+    for (const [folder, output] of [
+      ["sandbox", codeSource],
+      ["panel", uiSource],
+    ] as const) {
+      const dir = path.join(import.meta.dir, "../src", folder)
+      for (const name of await readdir(dir)) {
+        if (!/\.(?:js|css)$/.test(name)) continue
+        const source = await readFile(path.join(dir, name), "utf8")
+        expect(output.split(source).length, `${folder}/${name}`).toBe(2)
+      }
+    }
   })
 
   test("stamps the package version into code.js", async () => {

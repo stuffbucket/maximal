@@ -150,10 +150,9 @@ export default [
       // (packages/plugin-*, packages/connector-kit) are root Bun workspaces
       // and are linted here.
       "packages/storybook/**",
-      // The FigJam plugin's sandbox and panel are still the single-file
-      // originals (plain browser/Figma JavaScript); its build copies them
-      // through. The Node stub tests load that output in a vm.
-      "packages/figjam-plugin/src/legacy/**",
+      // Classic Figma/browser scripts share bindings in the assembled plugin.
+      // The Node stub tests load that output in a vm.
+      "packages/figjam-plugin/src/**/*.js",
       "packages/figjam-plugin/test/sandbox/**",
       // Pi extension entry point: it imports Pi's host-provided packages, which
       // are not dependencies here. Its renderer and tests are linted normally.

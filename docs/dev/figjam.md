@@ -9,14 +9,24 @@ read and change the board through the same tools.
 
 | Package | What it holds |
 |---|---|
-| `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/legacy/code.js`), the panel (`src/legacy/ui.html`), and `scripts/build.ts`, which writes an importable plugin folder. |
+| `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/sandbox/`), the panel (`src/panel/`), and `scripts/build.ts`, which writes an importable plugin folder. |
 | `packages/figjam-bridge` | The bridge (`src/server.ts`, HTTP and WebSocket, preferred port 4150, walking upward when it is taken; `src/bridge.ts` is its CLI entry), the chat store (`src/chats-store.ts`, SQLite with FTS5) and the `figjam` CLI (`src/cli.ts`). |
 | `packages/plugin-figjam` | The built-in Maximal plugin (an `extension`, off by default) that runs the bridge in-process, writes the Figma development plugin and approves panels from Integrations. |
 | `packages/figjam-layout` | Layout and edge routing for boards. The recommended pipeline is plain TypeScript; the older baseline strategies use elkjs and libavoid-js. |
 
-The sandbox and panel are still the single-file sources they started as. The
-build embeds them (text imports, so a compiled Maximal can write the plugin without the source tree), stamps `PLUGIN_VERSION` from
-`packages/figjam-plugin/package.json`, and writes `manifest.json`.
+The plugin still ships as `code.js`, `ui.html` and `manifest.json`. The host
+embeds all inputs as text so a compiled Maximal needs no source tree. The build
+stamps `PLUGIN_VERSION` from `packages/figjam-plugin/package.json`.
+
+- `scripts/sandbox-sources.ts` orders the classic scripts. Register each tool
+  beside its schema. Keep registration order stable: it is the panel's tool list.
+  Use sandbox-compatible syntax (see `src/sandbox/startup.js`).
+- `src/panel/index.html` is the frame. `scripts/panel.ts` inlines the CSS and
+  orders the panel scripts for both Storybook and Maximal. Add new files to the
+  host's static imports in `scripts/panel-sources.ts` too.
+- Keep private helpers and mutable state in the owning closure. Shared primitives
+  such as sandbox geometry and panel state stay in their runtime's common scope.
+  Register listeners after their dependencies and keep panel initialization last.
 
 ## Use it from Maximal
 
