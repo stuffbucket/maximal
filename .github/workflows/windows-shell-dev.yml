@@ -109,18 +109,19 @@ jobs:
             sleep "$((attempt * 15))"
           done
 
+      # The test preload writes an empty UI manifest. Generate the real one afterward.
+      - name: Verify Modelfile discovery and /v1/models with a fixture catalog
+        shell: bash
+        run: |
+          bun test tests/modelfiles-registry.test.ts tests/modelfiles-listing.test.ts \
+            -t 'silently skips a folder|lists carry the FROM limits'
+
       - name: Build web UI + ui-embed manifest
         shell: bash
         run: |
           set -euo pipefail
           bun run build:ui
           bun run scripts/gen-ui-embed.ts
-
-      - name: Verify Modelfile discovery and /v1/models with a fixture catalog
-        shell: bash
-        run: |
-          bun test tests/modelfiles-registry.test.ts tests/modelfiles-listing.test.ts \
-            -t 'silently skips a folder|lists carry the FROM limits'
 
       # Compile the sidecar for win-x64 and place its target-triple input
       # under shell/src-tauri/binaries/ for Tauri's externalBin resolver.
@@ -538,10 +539,14 @@ jobs:
           } | ConvertTo-Json | Set-Content dist/reinstall-pids.json
           Write-Host "replacement shell PID $replacementShellPid and sidecar PID $($replacementSidecar.ProcessId) are healthy"
 
-      - name: Verify installed sidecar reads only regular Modelfiles
+      - name: Verify installed Settings UI and Modelfile discovery
         shell: pwsh
         run: |
           $port = (Get-Content dist/reinstall-pids.json -Raw | ConvertFrom-Json).replacementPort
+          $settings = Invoke-WebRequest -Uri "http://127.0.0.1:$port/ui/settings/" -TimeoutSec 10
+          if ($settings.StatusCode -ne 200 -or -not $settings.Content.Contains('id="quit-dialog-root"')) {
+            throw "Installed sidecar did not serve the Settings UI with its quit dialog root"
+          }
           # This offline profile has no catalog, so inspect parsed files rather than available aliases.
           $result = Invoke-RestMethod -Uri "http://127.0.0.1:$port/settings/api/modelfiles" -TimeoutSec 10
           if ($result.files.Count -ne 1 -or $result.files[0].name -ne 'good' -or $result.files[0].from -ne 'smoke-base') {
@@ -764,54 +769,6 @@ jobs:
             Start-Sleep -Milliseconds 100
           } while ((Get-Date) -lt $confirmDeadline)
           if (-not $confirmButton) {
-            # A native fallback may be an owned popup, not a WebView descendant.
-            # Keep UIA provider hangs and arbitrary window text out of the failure report.
-            try {
-              $probe = Start-Job -ArgumentList $windowHandle.ToInt64(), $shellPid -ScriptBlock {
-                param([IntPtr]$main, [int]$shellPid)
-                $ErrorActionPreference = 'Stop'
-                Add-Type -AssemblyName UIAutomationClient
-                Add-Type -AssemblyName UIAutomationTypes
-                Add-Type -Name QuitProbe -Namespace Smoke -MemberDefinition @'
-                [System.Runtime.InteropServices.DllImport("user32.dll")]
-                public static extern System.IntPtr GetLastActivePopup(System.IntPtr hwnd);
-          '@
-                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-                $popup = [Smoke.QuitProbe]::GetLastActivePopup($main)
-                foreach ($hwnd in @($main, $popup) | Select-Object -Unique) {
-                  if ($hwnd -eq [IntPtr]::Zero) { continue }
-                  $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
-                  if ($window.Current.ProcessId -ne $shellPid) { continue }
-                  $queue = [Collections.Generic.Queue[object]]::new()
-                  $queue.Enqueue($window)
-                  $types = @{}
-                  for ($i = 0; $queue.Count -and $i -lt 128; $i++) {
-                    $node = $queue.Dequeue()
-                    $info = $node.Current
-                    $type = $info.ControlType.ProgrammaticName
-                    $types[$type]++
-                    $label = switch -CaseSensitive ($info.Name) {
-                      'Quit Maximal' { 'confirm' }
-                      'Quit Maximal?' { 'title' }
-                      'Cancel' { 'cancel' }
-                      default { 'other' }
-                    }
-                    if ($i -eq 0 -or $label -ne 'other') {
-                      "main=$($hwnd -eq $main) type=$type match=$label offscreen=$($info.IsOffscreen) bounds=$($info.BoundingRectangle)"
-                    }
-                    $child = $walker.GetFirstChild($node)
-                    while ($child -and ($i + $queue.Count) -lt 127) {
-                      $queue.Enqueue($child)
-                      $child = $walker.GetNextSibling($child)
-                    }
-                  }
-                  "main=$($hwnd -eq $main) sampled types: $($types | ConvertTo-Json -Compress)"
-                }
-              }
-              $null = Wait-Job $probe -Timeout 8
-              Receive-Job $probe -ErrorAction SilentlyContinue | Write-Host
-              Remove-Job $probe -Force
-            } catch { Write-Host 'Quit UIA diagnostics unavailable' }
             throw "WM_CLOSE did not expose the 'Quit Maximal' confirmation button"
           }
 
