@@ -314,6 +314,10 @@ describe("bridge tool activity", () => {
     // A read on the same socket orders the next write after the drain notice.
     expect(await roundTrip("list_pages", next)).toBe(200)
     expect(await roundTrip("create_shape", next)).toBe(200)
-    next.close()
+    // An actual plugin re-run on the same board has no earlier sandbox work.
+    expect((await write()).status).toBe(504)
+    const fresh = await connectPanel("fresh-session")
+    expect(await roundTrip("create_shape", fresh)).toBe(200)
+    fresh.close()
   })
 })

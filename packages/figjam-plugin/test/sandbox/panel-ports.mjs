@@ -234,7 +234,11 @@ if (relayKey && bridgePort > 0) {
   first.onopen()
   await send(first, { type: "paired" })
   const call = send(first, { type: "tool", id: "r42", name: "list_pages" })
-  const tool = posted.find(m => m.pluginMessage.type === "tool").pluginMessage
+  const other = send(first, { type: "tool", id: "r43", name: "get_board" })
+  const tools = posted.filter(m => m.pluginMessage.type === "tool")
+  const finish = (index) => win.onmessage({ source: win.parent, data: { pluginMessage: {
+    type: "tool-result", id: tools[index].pluginMessage.id, ok: true, result: {},
+  } } })
   first.readyState = 3
   first.onclose({ code: 1006 })
   vm.runInContext("retryBridge()", context)
@@ -244,10 +248,13 @@ if (relayKey && bridgePort > 0) {
   next.onopen()
   assert.equal(next.sent[0].priorToolId, "r42")
   // Finishing during pairing must not leave a stale block or replay old data.
-  win.onmessage({ source: win.parent, data: { pluginMessage: { type: "tool-result", id: tool.id, ok: true, result: {} } } })
+  finish(0)
   await call
   await send(next, { type: "paired" })
-  assert.ok(next.sent.some(m => m.type === "prior-tool" && m.priorToolId === null))
+  assert.ok(next.sent.some(m => m.type === "prior-tool" && m.priorToolId === "r43"))
+  finish(1)
+  await other
+  assert.deepEqual(next.sent.at(-1), { type: "prior-tool", priorToolId: null })
   assert.ok(!next.sent.some(m => m.type === "tool-result"))
 }
 

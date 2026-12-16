@@ -111,6 +111,7 @@ interface PluginInfo {
 type Json = Record<string, unknown>
 
 interface Board {
+  priorToolId: string | null
   late: Map<string, number>
   id: string
   ws: ServerWebSocket<SocketData>
@@ -326,6 +327,7 @@ interface PairedClient {
 }
 
 interface HelloMsg {
+  priorToolId?: unknown
   session?: unknown
   token?: unknown
   user?: unknown
@@ -1000,6 +1002,7 @@ function admit(
   const previous = boards.get(id)
   ws.data.id = id
   const b: Board = {
+    priorToolId: str(msg.priorToolId),
     late: new Map(),
     id,
     ws,
@@ -1620,7 +1623,7 @@ function listen(hostname: string, port: number) {
         const write = !READ_TOOL.test(name)
         const st = stateOf(target)
         const blocked = () => {
-          const running = target.late.keys().next().value
+          const running = target.priorToolId ?? target.late.keys().next().value
           if (running)
             return json(
               {
@@ -1795,6 +1798,12 @@ function listen(hostname: string, port: number) {
         }
         if (msg.type === "changes") {
           recordChanges(b, msg)
+          return
+        }
+        if (msg.type === "prior-tool") {
+          // A restarted bridge can reuse request IDs. Never match old work
+          // against this socket's pending calls or late results.
+          b.priorToolId = str(msg.priorToolId)
           return
         }
         if (msg.type === "tool-result" && msg.id) {
