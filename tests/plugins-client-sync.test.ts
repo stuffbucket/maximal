@@ -109,6 +109,44 @@ describe("plugin client drivers", () => {
   })
 })
 
+describe("Claude Code profile ownership", () => {
+  beforeEach(async () => {
+    plugins = await startTestGateway([])
+  })
+
+  test("a fresh profile leaves another instance's Claude Code servers intact", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "client-sync-profile-"))
+    try {
+      const file = path.join(dir, ".claude.json")
+      const client = createClaudeCodePluginClient({
+        configPath: () => file,
+        settingsPath: () => path.join(dir, "settings.json"),
+      })
+      const original = JSON.stringify({
+        mcpServers: {
+          maximal: { type: "http", url: "http://127.0.0.1:4199/mcp/maximal" },
+          "maximal-workiq": {
+            type: "http",
+            url: "http://127.0.0.1:4199/mcp/workiq",
+          },
+        },
+      })
+      fs.writeFileSync(file, original)
+      writeConfig({})
+      expect(syncPluginClient(client)).toBe(false)
+      expect(fs.readFileSync(file, "utf8")).toBe(original)
+
+      writeConfig({ apps: { claudeCode: { enabled: false } } })
+      expect(syncPluginClient(client)).toBe(true)
+      expect(JSON.parse(fs.readFileSync(file).toString("utf8"))).toEqual({
+        mcpServers: {},
+      })
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("syncPluginClient", () => {
   beforeEach(async () => {
     plugins = await startTestGateway([
@@ -313,6 +351,7 @@ describe("syncPluginClient", () => {
 
   test("wants nothing when the integration is off", () => {
     writeConfig({
+      apps: { claudeCode: { enabled: false } },
       plugins: { alpha: { enabled: true, clients: ["claude-code"] } },
     })
     const client = fakeClient({ available: false })
