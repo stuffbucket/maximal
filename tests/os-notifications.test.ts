@@ -1,7 +1,7 @@
 /**
  * OS notifications: the switch persists in config.json, a test notification
  * travels the notice queue to the shell and back, and the routes answer for
- * on, off and no app. Real modules with the preload's temp COPILOT_API_HOME;
+ * on, off and no app. Real modules with the preload's temp MAXIMAL_CONFIG_DIR;
  * no module mocks. The shell's side (taking notices, reporting) is played by
  * the same routes it calls.
  */

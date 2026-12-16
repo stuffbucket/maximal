@@ -33,7 +33,7 @@ import { __resetPresenceForTests, recordPresence } from "~/lib/presence"
 import { closeUsageStore, recordTokenUsageEvent } from "~/lib/token-usage"
 import { budgetRoutes } from "~/routes/settings/budget"
 
-const SQLITE_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const SQLITE_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const NOON = new Date("2026-11-11T12:00:00.000Z")
 const AIU = 1_000_000_000
 const MINUTE = 60_000

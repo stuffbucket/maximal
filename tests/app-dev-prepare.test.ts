@@ -137,9 +137,9 @@ describe("app:dev worktree identity", () => {
     ).toBe(path.posix.join("/data/tester", identifier))
   })
 
-  test("preserves an explicit COPILOT_API_HOME", () => {
+  test("preserves an explicit MAXIMAL_CONFIG_DIR", () => {
     const profile = resolveDevProfile(
-      { COPILOT_API_HOME: "relative/dev-home" },
+      { MAXIMAL_CONFIG_DIR: "relative/dev-home" },
       "a1b2c3d4e5f6",
       { platform: "linux", homedir: "/home/tester" },
     )
@@ -175,7 +175,7 @@ describe("app:dev running session discovery", () => {
     )
 
     const running = discoverRunningAppDev(
-      { COPILOT_API_HOME: "relative/dev-home" },
+      { MAXIMAL_CONFIG_DIR: "relative/dev-home" },
       repo,
       (pid) => pid === 101,
     )
@@ -232,7 +232,7 @@ describe("app:dev running session discovery", () => {
 
     expect(
       discoverRunningAppDev(
-        { COPILOT_API_HOME: "relative/dev-home" },
+        { MAXIMAL_CONFIG_DIR: "relative/dev-home" },
         repo,
         isAlive,
       ),
@@ -245,7 +245,7 @@ describe("app:dev running session discovery", () => {
 
     expect(
       discoverRunningAppDev(
-        { COPILOT_API_HOME: "relative/dev-home" },
+        { MAXIMAL_CONFIG_DIR: "relative/dev-home" },
         repo,
         () => true,
       ),
@@ -389,10 +389,23 @@ describe("app:dev Tauri config", () => {
       identifier: prepared.identifier,
       productName: "Maximal Dev",
     })
-    expect("COPILOT_API_HOME" in prepared.env).toBe(false)
+    expect("MAXIMAL_CONFIG_DIR" in prepared.env).toBe(false)
   })
 
-  test("passes an explicit COPILOT_API_HOME through unchanged", () => {
+  test("passes an explicit MAXIMAL_CONFIG_DIR through, resolved", () => {
+    const repo = temporaryDirectory()
+    git(repo, "init", "--quiet")
+    const prepared = prepareAppDev(
+      { MAXIMAL_CONFIG_DIR: "relative/dev-home" },
+      repo,
+    )
+
+    const expected = path.join(repo, "relative", "dev-home")
+    expect(prepared.env.MAXIMAL_CONFIG_DIR).toBe(expected)
+    expect(prepared.home).toBe(expected)
+  })
+
+  test("passes the deprecated COPILOT_API_HOME on as MAXIMAL_CONFIG_DIR", () => {
     const repo = temporaryDirectory()
     git(repo, "init", "--quiet")
     const prepared = prepareAppDev(
@@ -401,7 +414,8 @@ describe("app:dev Tauri config", () => {
     )
 
     const expected = path.join(repo, "relative", "dev-home")
-    expect(prepared.env.COPILOT_API_HOME).toBe(expected)
+    expect(prepared.env.MAXIMAL_CONFIG_DIR).toBe(expected)
+    expect("COPILOT_API_HOME" in prepared.env).toBe(false)
     expect(prepared.home).toBe(expected)
   })
 

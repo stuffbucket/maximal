@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { z } from "zod"
 
+import { readMaximalEnv } from "~/lib/platform/maximal-env"
+
 const opencodePackageSchema = z.object({ version: z.string() }).loose()
 
 const execAsync = (command: string): Promise<string> => {
@@ -43,7 +45,7 @@ async function resolveOpencodeVersion(): Promise<void> {
 }
 
 export const initOpencodeVersion = (): Promise<void> => {
-  if (process.env.COPILOT_API_OAUTH_APP?.trim() !== "opencode") {
+  if (readMaximalEnv("MAXIMAL_GITHUB_OAUTH_APP") !== "opencode") {
     return Promise.resolve()
   }
   return resolveOpencodeVersion()

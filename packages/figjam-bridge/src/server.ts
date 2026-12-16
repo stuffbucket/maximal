@@ -75,6 +75,7 @@ import {
   loadPairingToken,
   pairingTokenPath,
 } from "./chats-store"
+import { envVar } from "./env"
 
 const BRIDGE_VERSION = "0.7.0"
 const TIMEOUT_MS = 120_000
@@ -234,7 +235,7 @@ const log = (line: string) =>
   console.log(`${new Date().toISOString().slice(11, 19)} ${line}`)
 
 // Development-only detail (bind attempts, hello outcomes, refused callers).
-// Off unless startBridge is given `verbose` or FIGJAM_BRIDGE_DEBUG=1, so a
+// Off unless startBridge is given `verbose` or MAXIMAL_FIGJAM_BRIDGE_DEBUG=1, so a
 // production bridge logs only what it always has. Never log a token here.
 const debug = (line: string) => {
   if (VERBOSE) log(`debug ${line}`)
@@ -2025,18 +2026,18 @@ export interface BridgeHandle {
 
 export interface BridgeOptions {
   /**
-   * The preferred port: default FIGJAM_BRIDGE_PORT, else 4150. When it is
+   * The preferred port: default MAXIMAL_FIGJAM_BRIDGE_PORT, else 4150. When it is
    * taken the bridge walks upward to the next free port (see `portAttempts`)
    * and reports the one it got as `BridgeHandle.port`. 0 picks any free port.
    */
   port?: number
   /** How many consecutive ports to try from `port` (default 64; 1 = no walking). */
   portAttempts?: number
-  /** Log development detail too. Default: FIGJAM_BRIDGE_DEBUG=1. */
+  /** Log development detail too. Default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1. */
   verbose?: boolean
   /** Default 127.0.0.1. */
   hostname?: string
-  /** Default $COPILOT_API_HOME, else the platform data dir. */
+  /** Default: `dataDir()` (data-dir.ts). */
   dataDir?: string
   /**
    * The relay key panels must present (`createRelayKey()`). Default: a fresh
@@ -2045,7 +2046,7 @@ export interface BridgeOptions {
    */
   relayKey?: string
   /** Seconds a pairing request waits for an answer. Default:
-   *  FIGJAM_PAIR_TTL_S, else 300. */
+   *  MAXIMAL_FIGJAM_PAIR_TTL_S, else 300. */
   pairTtlS?: number
   onEvent?: (event: BridgeEvent) => void
 }
@@ -2109,13 +2110,19 @@ export async function startBridge(
   running = true
   let server: Server<SocketData>
   const preferredPort = Number(
-    opts.port ?? process.env.FIGJAM_BRIDGE_PORT ?? 4150,
+    opts.port
+      ?? envVar("MAXIMAL_FIGJAM_BRIDGE_PORT", "FIGJAM_BRIDGE_PORT")
+      ?? 4150,
   )
   let chatsOpen = false
   PREFERRED_PORT = preferredPort
   try {
-    VERBOSE = opts.verbose ?? process.env.FIGJAM_BRIDGE_DEBUG === "1"
-    PAIR_TTL_S = opts.pairTtlS ?? Number(process.env.FIGJAM_PAIR_TTL_S ?? 300)
+    VERBOSE =
+      opts.verbose
+      ?? envVar("MAXIMAL_FIGJAM_BRIDGE_DEBUG", "FIGJAM_BRIDGE_DEBUG") === "1"
+    PAIR_TTL_S =
+      opts.pairTtlS
+      ?? Number(envVar("MAXIMAL_FIGJAM_PAIR_TTL_S", "FIGJAM_PAIR_TTL_S") ?? 300)
     RELAY_KEY = Buffer.from(relayKey)
     DATA_DIR = opts.dataDir ?? defaultDataDir()
     EXPORT_DIR = path.join(DATA_DIR, "figjam", "exports")

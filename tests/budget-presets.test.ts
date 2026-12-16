@@ -30,7 +30,7 @@ import {
 import { closeUsageStore } from "~/lib/token-usage"
 import { budgetRoutes } from "~/routes/settings/budget"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const AIU = 1_000_000_000
 const USD = { unit: "usd", creditUsd: 0.01 } as const
 

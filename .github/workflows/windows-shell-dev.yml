@@ -254,11 +254,11 @@ jobs:
           $codexHome = Join-Path $fixtureRoot 'codex'
           New-Item -ItemType Directory -Force $maximalHome, $claudeHome, $codexHome | Out-Null
 
-          $env:COPILOT_API_HOME = $maximalHome
+          $env:MAXIMAL_CONFIG_DIR = $maximalHome
           $env:CLAUDE_CONFIG_DIR = $claudeHome
           $env:CODEX_HOME = $codexHome
           foreach ($entry in @(
-            "COPILOT_API_HOME=$maximalHome",
+            "MAXIMAL_CONFIG_DIR=$maximalHome",
             "CLAUDE_CONFIG_DIR=$claudeHome",
             "CODEX_HOME=$codexHome"
           )) {
@@ -581,7 +581,7 @@ jobs:
           }
 
           $fixtureRoot = Join-Path $env:RUNNER_TEMP 'maximal-packaged-lifecycle'
-          $maximalConfigPath = Join-Path $env:COPILOT_API_HOME 'config.json'
+          $maximalConfigPath = Join-Path $env:MAXIMAL_CONFIG_DIR 'config.json'
           $claudeSettingsPath = Join-Path $env:CLAUDE_CONFIG_DIR 'settings.json'
           $codexConfigPath = Join-Path $env:CODEX_HOME 'config.toml'
           $codexBaselinePath = Join-Path $fixtureRoot 'codex-config.before.toml'

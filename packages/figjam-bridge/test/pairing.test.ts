@@ -114,10 +114,10 @@ beforeAll(async () => {
     {
       env: {
         ...process.env,
-        COPILOT_API_HOME: home,
-        FIGJAM_BRIDGE_PORT: String(PORT),
-        FIGJAM_PAIR_TTL_S: "2",
-        FIGJAM_PLUGIN_OUT: pluginDir,
+        MAXIMAL_CONFIG_DIR: home,
+        MAXIMAL_FIGJAM_BRIDGE_PORT: String(PORT),
+        MAXIMAL_FIGJAM_PAIR_TTL_S: "2",
+        MAXIMAL_FIGJAM_PLUGIN_OUT: pluginDir,
       },
       stdout: "ignore",
       stderr: "ignore",

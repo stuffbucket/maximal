@@ -1,3 +1,5 @@
+import { envVar } from "@stuffbucket/maximal-figjam-bridge/env"
+
 // Build a planned Layout on the board.
 //   build(L, pageId?)       recreate sections + cards on "Map — layout experiment" (a page we own), then edges.
 //                           Re-runs reuse the same sections/cards (stable clientIds) and replace the edges.
@@ -400,7 +402,7 @@ async function groupAll(page: string, ids: Array<string>): Promise<string> {
 export function gate(L: Layout) {
   const ck = L.checks ?? {}
   const bad = HARD_CHECKS.filter((k) => (ck[k] ?? 0) > 0)
-  if (bad.length > 0 && !process.env.LAYOUT_FORCE)
+  if (bad.length > 0 && !envVar("MAXIMAL_FIGJAM_LAYOUT_FORCE", "LAYOUT_FORCE"))
     throw new Error(
       `self-checks failed: ${bad.map((k) => `${k}=${ck[k]}`).join(", ")}`,
     )

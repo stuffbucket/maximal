@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boot (or stop) an isolated `maximal start` instance for UI verification.
 #
-# Isolated on purpose: its own port + throwaway COPILOT_API_HOME /
+# Isolated on purpose: its own port + throwaway MAXIMAL_CONFIG_DIR /
 # CLAUDE_CONFIG_DIR, so it never disturbs a running menu-bar app or the user's
 # real config. Serves the same on-disk shell/dist/ui the app uses.
 #
@@ -121,7 +121,7 @@ chmod 700 "$HOME_DIR" "$CLAUDE_DIR"
 
 ROOT="$(git rev-parse --show-toplevel)"
 export HOME="$HOME_DIR"
-export COPILOT_API_HOME="$HOME_DIR"
+export MAXIMAL_CONFIG_DIR="$HOME_DIR"
 export CLAUDE_CONFIG_DIR="$CLAUDE_DIR"
 
 # Build the UI from the current checkout so the preview reflects your edits.

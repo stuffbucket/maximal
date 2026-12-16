@@ -3,7 +3,7 @@
  *
  * Lives in its own dependency-free leaf module (no `config`/`paths` imports) so
  * `src/main.ts` can key its subcommand map on it WITHOUT dragging the config
- * chain into module-load — main.ts must set `COPILOT_API_*` env vars from argv
+ * chain into module-load — main.ts must set `MAXIMAL_*` env vars from argv
  * *before* anything reads `PATHS`. `~/lib/auth/api-key-helper` re-exports this so the
  * on-disk command builder and the CLI command name share one source of truth
  * and cannot drift.

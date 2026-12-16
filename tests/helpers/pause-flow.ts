@@ -29,7 +29,7 @@ import { pluginsRoutes } from "~/routes/settings/plugins"
 import { AIU } from "./budget-service-harness"
 import { useShellTakingNotices } from "./shell-notices"
 
-const DB_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 export const app = new Hono()
   .route("/budget", budgetRoutes)
   .route("/plugins", pluginsRoutes)

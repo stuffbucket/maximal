@@ -9,7 +9,7 @@
  * absent, and gate the upstream-touching routes with `requireGithubAuth`.
  *
  * This test starts the real `start` subprocess against a fresh
- * `COPILOT_API_HOME` (so no token record exists) and asserts:
+ * `MAXIMAL_CONFIG_DIR` (so no token record exists) and asserts:
  *   1. The port binds within 5s (no auth blocking startup).
  *   2. `/_debug/state` reports `github_token_present: false`.
  *   3. The inference routes answer 503 with no retry and a sign-in message
@@ -61,9 +61,9 @@ beforeAll(async () => {
     cwd,
     env: {
       ...process.env,
-      COPILOT_API_HOME: tmpHome,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
+      MAXIMAL_CONFIG_DIR: tmpHome,
+      MAXIMAL_GITHUB_OAUTH_APP: "",
+      MAXIMAL_GITHUB_ENTERPRISE_URL: "",
       // Make sure no env-bearer slips in.
       GITHUB_TOKEN: "",
     },

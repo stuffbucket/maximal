@@ -21,6 +21,15 @@ use tauri_plugin_shell::ShellExt;
 const PRODUCTION_IDENTIFIER: &str = "co.stuffbucket.maximal";
 const PRODUCTION_PORT: u16 = 4141;
 pub(super) const LOOPBACK_HOST: &str = "127.0.0.1";
+
+/// The environment every sidecar invocation shares: bind to loopback and use
+/// the shell's resolved app folder.
+pub(super) fn sidecar_env(data_dir: &Path) -> [(&'static str, &std::ffi::OsStr); 2] {
+    [
+        ("MAXIMAL_HOST", std::ffi::OsStr::new(LOOPBACK_HOST)),
+        ("MAXIMAL_CONFIG_DIR", data_dir.as_os_str()),
+    ]
+}
 const READY_MARKER: &str = "@@MAXIMAL_READY@@";
 /// Prefix relayed to the splash by the parent presentation coordinator.
 /// MUST match `BOOT_STATUS_MARKER` in `src/start.ts`.
@@ -399,8 +408,21 @@ fn production_data_dir() -> tauri::Result<PathBuf> {
     }
 }
 
+/// An explicit app folder: `MAXIMAL_CONFIG_DIR`, else the deprecated
+/// `COPILOT_API_HOME` (with a warning). An empty value counts as unset.
+fn config_dir_from_env(
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    let set = |name: &str| var(name).filter(|value| !value.is_empty());
+    set("MAXIMAL_CONFIG_DIR").or_else(|| {
+        let legacy = set("COPILOT_API_HOME")?;
+        eprintln!("[shell] COPILOT_API_HOME is deprecated; set MAXIMAL_CONFIG_DIR instead");
+        Some(legacy)
+    })
+}
+
 pub(super) fn profile_data_override(profile: AppProfile) -> tauri::Result<Option<PathBuf>> {
-    if let Some(home) = std::env::var_os("COPILOT_API_HOME").filter(|value| !value.is_empty()) {
+    if let Some(home) = config_dir_from_env(|name| std::env::var_os(name)) {
         return absolute_env_path(home).map(Some);
     }
     match profile {
@@ -1317,11 +1339,10 @@ fn spawn_generation(app: &AppHandle, recovery: bool) -> tauri::Result<()> {
         // group / Windows Job Object. Maximal's local plugin patch configures
         // the Windows job as kill-on-close before this suspended child starts.
         .set_process_group(true)
-        .env("HOST", LOOPBACK_HOST)
+        .envs(sidecar_env(&data_dir))
         .env("MAXIMAL_APP_PROFILE", profile.as_env())
         .env("MAXIMAL_INSTANCE_ID", &identifier)
-        .env("MAXIMAL_INSTANCE_NONCE", &spawn.nonce)
-        .env("COPILOT_API_HOME", data_dir.as_os_str());
+        .env("MAXIMAL_INSTANCE_NONCE", &spawn.nonce);
     if profile != AppProfile::Production {
         cmd = cmd.env("MAXIMAL_UPDATE_POLICY", "disabled");
     }
@@ -1755,8 +1776,7 @@ fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
         (Ok(c), Some(data_dir)) => c
             .args(["app", "claude-code", "--disable"])
             .set_process_group(true)
-            .env("HOST", LOOPBACK_HOST)
-            .env("COPILOT_API_HOME", data_dir.as_os_str()),
+            .envs(sidecar_env(&data_dir)),
         (Ok(_), None) => {
             eprintln!("[shell] could not build claude-code revert command: the app-data directory is not resolved");
             finish(app, false);
@@ -2250,6 +2270,48 @@ pub(super) fn respawn_sidecar(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::extract_error_reason;
+
+    #[test]
+    fn sidecars_get_only_the_maximal_env_names() {
+        use std::ffi::OsStr;
+        use std::path::Path;
+
+        let env = super::sidecar_env(Path::new("/data/maximal"));
+        assert_eq!(
+            env,
+            [
+                ("MAXIMAL_HOST", OsStr::new("127.0.0.1")),
+                ("MAXIMAL_CONFIG_DIR", OsStr::new("/data/maximal")),
+            ]
+        );
+    }
+
+    #[test]
+    fn config_dir_prefers_the_new_name_and_falls_back_to_the_old_one() {
+        use super::config_dir_from_env;
+        use std::ffi::OsString;
+
+        fn env(
+            pairs: &'static [(&'static str, &'static str)],
+        ) -> impl Fn(&str) -> Option<OsString> {
+            move |name| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| OsString::from(value))
+            }
+        }
+        let both = &[("MAXIMAL_CONFIG_DIR", "/new"), ("COPILOT_API_HOME", "/old")];
+        assert_eq!(config_dir_from_env(env(both)), Some("/new".into()));
+        let new_empty = &[("MAXIMAL_CONFIG_DIR", ""), ("COPILOT_API_HOME", "/old")];
+        assert_eq!(config_dir_from_env(env(new_empty)), Some("/old".into()));
+        assert_eq!(
+            config_dir_from_env(env(&[("COPILOT_API_HOME", "/old")])),
+            Some("/old".into())
+        );
+        assert_eq!(config_dir_from_env(env(&[("COPILOT_API_HOME", "")])), None);
+        assert_eq!(config_dir_from_env(env(&[])), None);
+    }
 
     #[test]
     fn plugin_attention_becomes_one_tray_entry_per_action() {

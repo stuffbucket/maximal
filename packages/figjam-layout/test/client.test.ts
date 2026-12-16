@@ -18,7 +18,14 @@ type Seen = {
   body: unknown
 }
 
-const ENV_KEYS = ["FIGJAM_BRIDGE_PORT", "FIGJAM_BOARD"] as const
+const ENV_KEYS = [
+  "MAXIMAL_FIGJAM_BRIDGE_PORT",
+  "MAXIMAL_FIGJAM_BOARD",
+  "MAXIMAL_FIGJAM_AGENT",
+  "FIGJAM_BRIDGE_PORT",
+  "FIGJAM_BOARD",
+  "FIGJAM_AGENT",
+] as const
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]))
 const unset = (k: string) => Reflect.deleteProperty(process.env, k)
 
@@ -50,14 +57,14 @@ async function failure(call: Promise<unknown>): Promise<string | undefined> {
 beforeAll(() => {
   for (const k of ENV_KEYS) unset(k)
   // client.ts reads the port on every call, so the stand-in bridge is always the target.
-  process.env.FIGJAM_BRIDGE_PORT = String(server.port)
+  process.env.MAXIMAL_FIGJAM_BRIDGE_PORT = String(server.port)
 })
 
 afterEach(() => {
   seen.length = 0
   reply = { ok: true, result: { id: "1:2" } }
-  process.env.FIGJAM_BRIDGE_PORT = String(server.port)
-  unset("FIGJAM_BOARD")
+  for (const k of ENV_KEYS) unset(k)
+  process.env.MAXIMAL_FIGJAM_BRIDGE_PORT = String(server.port)
 })
 
 afterAll(async () => {
@@ -71,12 +78,14 @@ afterAll(async () => {
 
 describe("tool", () => {
   test("refuses to guess a board", async () => {
-    expect(await failure(tool("board_tree", {}))).toContain("FIGJAM_BOARD")
+    expect(await failure(tool("board_tree", {}))).toContain(
+      "MAXIMAL_FIGJAM_BOARD",
+    )
     expect(seen).toEqual([])
   })
 
   test("posts the call for the named board without a token by default", async () => {
-    process.env.FIGJAM_BOARD = "grumpy-lynx"
+    process.env.MAXIMAL_FIGJAM_BOARD = "grumpy-lynx"
     const result = await tool("get_node", { id: "1:2" })
     expect(result).toEqual({ id: "1:2" })
     expect(seen).toEqual([
@@ -93,42 +102,61 @@ describe("tool", () => {
     ])
   })
 
+  test("still reads the deprecated FIGJAM_BRIDGE_PORT, FIGJAM_BOARD and FIGJAM_AGENT", async () => {
+    unset("MAXIMAL_FIGJAM_BRIDGE_PORT")
+    process.env.FIGJAM_BRIDGE_PORT = String(server.port)
+    process.env.FIGJAM_BOARD = "old-board"
+    process.env.FIGJAM_AGENT = "old-agent"
+    await tool("status", {})
+    expect(seen[0]).toMatchObject({
+      agent: "old-agent",
+      body: { board: "old-board", agent: "old-agent" },
+    })
+  })
+
+  test("prefers MAXIMAL_FIGJAM_BOARD over FIGJAM_BOARD", async () => {
+    process.env.MAXIMAL_FIGJAM_BOARD = "new-board"
+    process.env.FIGJAM_BOARD = "old-board"
+    await tool("status", {})
+    expect(seen[0]?.body).toMatchObject({ board: "new-board" })
+  })
+
   test("sends the token it is given", async () => {
-    process.env.FIGJAM_BOARD = "b"
+    process.env.MAXIMAL_FIGJAM_BOARD = "b"
     await tool("status", {}, { token: "t0k" })
     expect(seen[0]?.authorization).toBe("Bearer t0k")
   })
 
   test("ignores the environment: no token passed, none sent", async () => {
-    process.env.FIGJAM_BOARD = "b"
-    process.env.FIGJAM_TOKEN = "from-env"
+    process.env.MAXIMAL_FIGJAM_BOARD = "b"
+    process.env.MAXIMAL_FIGJAM_TOKEN = "from-env"
     try {
       await tool("status", {})
     } finally {
-      unset("FIGJAM_TOKEN")
+      unset("MAXIMAL_FIGJAM_TOKEN")
     }
     expect(seen[0]?.authorization).toBeNull()
   })
 
   test("turns a failed call into an error naming the tool", async () => {
-    process.env.FIGJAM_BOARD = "b"
+    process.env.MAXIMAL_FIGJAM_BOARD = "b"
     reply = { ok: false, error: "no such node" }
     expect(await failure(tool("get_node", { id: "9:9" }))).toContain("get_node")
   })
 
   test("refuses a port that isn't a plain number, so the token can't leave this machine", async () => {
-    process.env.FIGJAM_BOARD = "b"
+    process.env.MAXIMAL_FIGJAM_BOARD = "b"
     for (const port of ["1@evil.example", "4150/x", "70000", "0"]) {
-      process.env.FIGJAM_BRIDGE_PORT = port
+      process.env.MAXIMAL_FIGJAM_BRIDGE_PORT = port
       expect(await failure(tool("status", {}, { token: "t0k" }))).toContain(
-        "FIGJAM_BRIDGE_PORT",
+        "MAXIMAL_FIGJAM_BRIDGE_PORT",
       )
     }
     expect(seen).toEqual([])
   })
 
   test("doesn't follow a redirect away from the bridge", async () => {
-    process.env.FIGJAM_BOARD = "b"
+    process.env.MAXIMAL_FIGJAM_BOARD = "b"
     const redirector = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -136,7 +164,7 @@ describe("tool", () => {
         Response.redirect(`http://127.0.0.1:${server.port}/tool`, 307),
     })
     try {
-      process.env.FIGJAM_BRIDGE_PORT = String(redirector.port)
+      process.env.MAXIMAL_FIGJAM_BRIDGE_PORT = String(redirector.port)
       expect(await failure(tool("status", {}, { token: "t0k" }))).toBeDefined()
       expect(seen).toEqual([])
     } finally {

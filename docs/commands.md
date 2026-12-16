@@ -53,7 +53,8 @@ bun run app:dev      # build sidecar (if stale) + tauri dev
                      # Each worktree gets a persisted random app identifier,
                      # that identifier's platform-native Tauri app-data profile,
                      # and an OS-selected loopback port that is persisted for a
-                     # stable webview origin. An explicit COPILOT_API_HOME is
+                     # stable webview origin. An explicit MAXIMAL_CONFIG_DIR
+                     # (or the deprecated COPILOT_API_HOME, with a warning) is
                      # resolved and used instead of the default.
 bun run app:ui       # UI-only iteration: `bun run build:ui --watch` — rebuilds the
                      # settings + dashboard bundles into shell/dist on every save.
@@ -74,7 +75,8 @@ bun run app:windows:build # stage a Windows VM payload under dist-windows/
 default. `HOST` is not read: one set for another tool (a dev server, say) leaves
 Maximal on `127.0.0.1` and logs one warning naming the `MAXIMAL_HOST` value to
 set instead. Request auth lets every caller through by default, so expose it
-only on a trusted network.
+only on a trusted network. Every variable is listed in the README's
+[Environment variables](../README.md#environment-variables).
 
 Installing a released Maximal on Debian or Ubuntu (apt, the user service,
 updates) is covered in [Maximal on Linux](linux.md). The Linux packages are

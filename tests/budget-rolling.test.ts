@@ -499,7 +499,7 @@ const heldFor = (id: string, createdAtMs: number) => ({
 })
 
 describe("rolling spend in the usage database", () => {
-  const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+  const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 
   beforeEach(async () => {
     process.env[DB_PATH_ENV] = ":memory:"

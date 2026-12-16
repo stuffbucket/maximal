@@ -218,7 +218,7 @@ printed, and sends the rest to the debug level. Nothing logged contains a
 token, a pairing code, a relay key, a credential or a board's content.
 
 - The bridge: which port it bound and which were taken; with `verbose` (or
-  `FIGJAM_BRIDGE_DEBUG=1`) also refused browser callers, missing or wrong admin
+  `MAXIMAL_FIGJAM_BRIDGE_DEBUG=1`) also refused browser callers, missing or wrong admin
   tokens, and a `hello` carrying a token this bridge doesn't know (the panel was
   paired with another profile's bridge, or its pairing was forgotten).
 - The plugin: bind and port moves, why the Figma folder is stale and when it was
@@ -318,7 +318,7 @@ with `--port` (Maximal's status shows its **Port**). `startBridge` allows one
 bridge per process.
 
 ```sh
-bun run figjam:bridge                 # serves :4150 (FIGJAM_BRIDGE_PORT overrides)
+bun run figjam:bridge                 # serves :4150 (MAXIMAL_FIGJAM_BRIDGE_PORT overrides)
 bun run figjam -- status              # connected boards
 bun run figjam -- approve <name>      # approve a panel that asked to connect
 bun run figjam -- tools               # tool schemas, as the plugin reports them
@@ -326,7 +326,7 @@ bun run figjam -- get_board '{}' --board <name>
 ```
 
 `bun run figjam:bridge` also writes the development plugin for this run into
-`packages/figjam-plugin/dist/dev` (`FIGJAM_PLUGIN_OUT` overrides), stamped
+`packages/figjam-plugin/dist/dev` (`MAXIMAL_FIGJAM_PLUGIN_OUT` overrides), stamped
 with the bridge's port (so its manifest allows that socket) and relay key. Import that `manifest.json`; after
 restarting the bridge, run the plugin again.
 
@@ -334,7 +334,7 @@ restarting the bridge, run the plugin again.
 key. Whichever ran last wins: a `figjam:build` (or `--watch` rebuild) after
 starting the bridge leaves a panel that can't connect, and starting the
 bridge overwrites an unkeyed build. Run `figjam:build` with `--out`, or the
-bridge with `FIGJAM_PLUGIN_OUT`, to keep them apart.
+bridge with `MAXIMAL_FIGJAM_PLUGIN_OUT`, to keep them apart.
 
 ### Who can connect
 
@@ -375,7 +375,7 @@ the bridge holds the request until someone approves that name (in Maximal's
 Integrations page, or with `figjam approve <name>` from the CLI), or denies it. An approved panel gets a token of its
 own and reconnects without asking again (it still needs the relay key: the
 token doesn't stand in for it). Requests expire after five minutes
-(`FIGJAM_PAIR_TTL_S`).
+(`MAXIMAL_FIGJAM_PAIR_TTL_S`).
 
 HTTP callers (the CLI, scripts) authenticate with the admin token. Browser
 origins are refused.
@@ -389,8 +389,36 @@ Files live under Maximal's data directory, `<data>/figjam/`:
 | `pairing-token` | The admin token for HTTP callers (mode 0600) |
 | `exports/` | Images written by `export_png` |
 
-`<data>` is `COPILOT_API_HOME` when set; otherwise `%APPDATA%\maximal` on
-Windows, `$XDG_DATA_HOME/maximal`, or `~/.local/share/maximal`.
+`<data>` is Maximal's app folder, resolved as the core resolves it:
+`MAXIMAL_CONFIG_DIR` when set; otherwise `%APPDATA%\maximal` on Windows, or
+`~/.local/share/maximal`. `XDG_DATA_HOME` is ignored.
+
+### Environment variables
+
+The bridge, its CLI and the layout tools read these (`env.ts` in
+`figjam-bridge`). Each old name still works when the new one is unset or
+blank, and logs one warning per process on stderr naming the replacement;
+when both are set and differ, the new one wins, with a warning. Warnings
+never go to stdout, which agents parse, and never print a value.
+
+| Variable | Old name | Read by |
+|---|---|---|
+| `MAXIMAL_CONFIG_DIR` | `COPILOT_API_HOME` | `dataDir()`: everything under `<data>` |
+| `MAXIMAL_FIGJAM_BRIDGE_PORT` | `FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI and layout client (default 4150) |
+| `MAXIMAL_FIGJAM_BOARD` | `FIGJAM_BOARD` | CLI default for `--board`; layout client (required) |
+| `MAXIMAL_FIGJAM_AGENT` | `FIGJAM_AGENT` | CLI default for `--agent` (`cli`); layout client (`layout`) |
+| `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | `FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
+| `MAXIMAL_FIGJAM_PAIR_TTL_S` | `FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
+| `MAXIMAL_FIGJAM_PLUGIN_OUT` | `FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
+| `MAXIMAL_FIGJAM_TOKEN` | `FIGJAM_TOKEN` | layout tools: the bridge admin token |
+| `MAXIMAL_FIGJAM_USE_PAIRING_TOKEN` | `FIGJAM_USE_PAIRING_TOKEN` | layout tools: `1` reads `<data>/figjam/pairing-token` |
+| `MAXIMAL_FIGJAM_LAYOUT_FORCE` | `LAYOUT_FORCE` | layout `build`: builds despite failed hard checks |
+| `MAXIMAL_FIGJAM_LAYOUT_CROSS_COST` | `LAYOUT_CROSS_COST` | layout: cost of one crossing when picking magnets (800) |
+| `MAXIMAL_FIGJAM_LANES_DEBUG` | `LANES_DEBUG` | layout: logs door windows to stderr |
+
+The CLI's `--port`, `--board` and `--agent` flags beat the environment.
+`MAXIMAL_FIGJAM_RELAY_KEY` has no old name; Maximal sets it (see "Who can
+connect").
 
 ### Embedding
 
@@ -400,13 +428,13 @@ both thin wrappers around it.
 
 ```ts
 const bridge = await startBridge({
-  port: 0, // preferred: default FIGJAM_BRIDGE_PORT, else 4150; 0 picks any free port
+  port: 0, // preferred: default MAXIMAL_FIGJAM_BRIDGE_PORT, else 4150; 0 picks any free port
   portAttempts: 64, // ports tried upward from `port` when it's taken (1 = never walk)
-  verbose: false, // development logging (default: FIGJAM_BRIDGE_DEBUG=1)
+  verbose: false, // development logging (default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1)
   hostname: "127.0.0.1",
   dataDir, // default: the data directory described below
   relayKey, // default: createRelayKey(), new for this start
-  pairTtlS: 300, // seconds a pairing request waits (default: FIGJAM_PAIR_TTL_S, else 300)
+  pairTtlS: 300, // seconds a pairing request waits (default: MAXIMAL_FIGJAM_PAIR_TTL_S, else 300)
   onEvent: (e) => { /* BridgeEvent */ },
 })
 bridge.port // the port actually bound

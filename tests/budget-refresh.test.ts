@@ -41,7 +41,7 @@ import { closeUsageStore } from "~/lib/token-usage"
 import { budgetRoutes } from "~/routes/settings/budget"
 import * as githubUsage from "~/services/github/get-copilot-usage"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const OBSERVED = "2026-11-10T12:00:00.000Z"
 
 function window(id = "premium_interactions"): ProviderQuotaWindow {

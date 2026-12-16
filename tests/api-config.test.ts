@@ -13,19 +13,19 @@ import {
 import { cacheVSCodeVersion } from "../src/lib/platform/utils"
 import { state } from "../src/lib/runtime-state/state"
 
-const originalOauthApp = process.env.COPILOT_API_OAUTH_APP
+const originalOauthApp = process.env.MAXIMAL_GITHUB_OAUTH_APP
 
 afterEach(() => {
   if (originalOauthApp === undefined) {
-    delete process.env.COPILOT_API_OAUTH_APP
+    delete process.env.MAXIMAL_GITHUB_OAUTH_APP
     return
   }
 
-  process.env.COPILOT_API_OAUTH_APP = originalOauthApp
+  process.env.MAXIMAL_GITHUB_OAUTH_APP = originalOauthApp
 })
 
 test("prepareMessageProxyHeaders applies message proxy headers by default", () => {
-  delete process.env.COPILOT_API_OAUTH_APP
+  delete process.env.MAXIMAL_GITHUB_OAUTH_APP
 
   const headers: Record<string, string> = {
     "user-agent": "GitHubCopilotChat/0.42.3",
@@ -43,7 +43,7 @@ test("prepareMessageProxyHeaders applies message proxy headers by default", () =
 })
 
 test("copilotHeaders emits the current Copilot client profile", () => {
-  delete process.env.COPILOT_API_OAUTH_APP
+  delete process.env.MAXIMAL_GITHUB_OAUTH_APP
 
   const headers = copilotHeaders({
     accountType: "individual",
@@ -62,7 +62,7 @@ test("copilotHeaders emits the current Copilot client profile", () => {
 })
 
 test("prepareMessageProxyHeaders leaves opencode headers untouched", () => {
-  process.env.COPILOT_API_OAUTH_APP = "opencode"
+  process.env.MAXIMAL_GITHUB_OAUTH_APP = "opencode"
 
   const headers: Record<string, string> = {
     "Openai-Intent": "conversation-edits",

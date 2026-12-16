@@ -16,6 +16,7 @@ const withChecks = (checks: Record<string, number>): Layout => ({
 
 describe("gate", () => {
   afterEach(() => {
+    delete process.env.MAXIMAL_FIGJAM_LAYOUT_FORCE
     delete process.env.LAYOUT_FORCE
   })
 
@@ -30,7 +31,12 @@ describe("gate", () => {
     )
   })
 
-  test("LAYOUT_FORCE overrides the refusal", () => {
+  test("MAXIMAL_FIGJAM_LAYOUT_FORCE overrides the refusal", () => {
+    process.env.MAXIMAL_FIGJAM_LAYOUT_FORCE = "1"
+    expect(() => gate(withChecks({ clearance: 2 }))).not.toThrow()
+  })
+
+  test("the deprecated LAYOUT_FORCE still overrides it", () => {
     process.env.LAYOUT_FORCE = "1"
     expect(() => gate(withChecks({ clearance: 2 }))).not.toThrow()
   })

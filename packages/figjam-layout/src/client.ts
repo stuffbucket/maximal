@@ -1,28 +1,30 @@
 // Minimal HTTP client for the FigJam bridge (sends a pairing token only when the caller passes one).
 
+import { envVar } from "@stuffbucket/maximal-figjam-bridge/env"
+
 // Read per call, not at load, so a caller (or test) can point an already-imported client elsewhere.
 // The port goes into the 127.0.0.1 URL that carries the pairing token, so it must be a bare port
 // number: anything else (e.g. `1@evil.example`) could move the URL's host off this machine.
 function port(): string {
-  const p = process.env.FIGJAM_BRIDGE_PORT ?? "4150"
+  const p = envVar("MAXIMAL_FIGJAM_BRIDGE_PORT", "FIGJAM_BRIDGE_PORT") ?? "4150"
   if (!/^\d{1,5}$/.test(p) || Number(p) < 1 || Number(p) > 65535)
     throw new Error(
-      `FIGJAM_BRIDGE_PORT must be a port number from 1 to 65535, not ${JSON.stringify(p)}.`,
+      `MAXIMAL_FIGJAM_BRIDGE_PORT must be a port number from 1 to 65535, not ${JSON.stringify(p)}.`,
     )
   return p
 }
 
 function agent(): string {
-  return process.env.FIGJAM_AGENT ?? "layout"
+  return envVar("MAXIMAL_FIGJAM_AGENT", "FIGJAM_AGENT") ?? "layout"
 }
 
 // No default board: the bridge can serve several FigJam files at once, and a
 // layout read or write must never land on whichever one happens to be first.
 function board(): string {
-  const b = process.env.FIGJAM_BOARD
+  const b = envVar("MAXIMAL_FIGJAM_BOARD", "FIGJAM_BOARD")
   if (!b)
     throw new Error(
-      "Set FIGJAM_BOARD to the board name or id (bun run figjam -- status lists them).",
+      "Set MAXIMAL_FIGJAM_BOARD to the board name or id (bun run figjam -- status lists them).",
     )
   return b
 }

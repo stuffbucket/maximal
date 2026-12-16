@@ -43,7 +43,7 @@ import { COPILOT_PROVIDER_ID } from "~/services/copilot/upstream-request"
 
 import { definePlugin, startTestGateway } from "./helpers/plugins"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const AIU = 1_000_000_000
 const originalConfig = getConfig()
 const originalState = {

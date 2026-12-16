@@ -11,7 +11,7 @@ and an Ollama Cloud–backed search/fetch executor.
 Run the proxy locally, point your client at it, and Copilot serves the
 model. Claude Code thinks it's talking to `api.anthropic.com`; Codex
 thinks it's talking to `api.openai.com`; both are actually hitting GHC.
-GHE is supported via `COPILOT_API_ENTERPRISE_URL`.
+GHE is supported via `MAXIMAL_GITHUB_ENTERPRISE_URL`.
 
 Server-side web tools (`web_search_20250305`, `web_fetch_20250910`)
 that Copilot rejects natively are resolved by an internal agent loop:
@@ -130,13 +130,13 @@ wins:
 | # | Source | Lifetime | Notes |
 |---|---|---|---|
 | 1 | **CLI flags** | per-invocation | `--port`, `--account-type`, `--verbose`, etc. See `maximal start --help`. |
-| 2 | **Environment variables** | shell scope | `OLLAMA_API_KEY`, `ANTHROPIC_API_KEY`, `COPILOT_API_HOME`, `COPILOT_API_ENTERPRISE_URL`, `COPILOT_API_OAUTH_APP`. Bun also auto-loads `.env`. |
+| 2 | **Environment variables** | shell scope | See [Environment variables](#environment-variables). Bun also auto-loads `.env`. |
 | 3 | **Secrets files** | persistent, mode 0600 | `<app dir>/secrets/<provider>` (e.g. `secrets/ollama`). Refused if mode is broader than 0600. |
 | 4 | **Config file** | persistent | `<app dir>/config.json`. Schema-validated at boot; bad keys fail with a key path. Unknown keys warn but pass through. |
 | 5 | **Built-in defaults** | always | `src/lib/config/config.ts`. |
 
 The app dir is `~/.local/share/maximal` on macOS/Linux and
-`%APPDATA%\maximal` on Windows, unless `COPILOT_API_HOME` is set.
+`%APPDATA%\maximal` on Windows, unless `MAXIMAL_CONFIG_DIR` is set.
 
 ### Knob reference
 
@@ -151,13 +151,18 @@ The app dir is `~/.local/share/maximal` on macOS/Linux and
 | Ollama API key | — | `OLLAMA_API_KEY` | `secrets/ollama` | unset |
 | Anthropic API key | — | `ANTHROPIC_API_KEY` | `secrets/anthropic` | `config.anthropicApiKey` |
 | GitHub token | `--github-token` | — | `app/github_token` | from `auth` flow |
-| App home dir | — | `COPILOT_API_HOME` | — | see above |
-| Enterprise URL | — | `COPILOT_API_ENTERPRISE_URL` | — | unset |
-| OAuth app ID | — | `COPILOT_API_OAUTH_APP` | — | upstream default |
+| App folder | `--config-dir` | `MAXIMAL_CONFIG_DIR` | — | see above |
+| Enterprise URL | `--enterprise-url` | `MAXIMAL_GITHUB_ENTERPRISE_URL` | — | unset |
+| OAuth app ID | `--oauth-app` | `MAXIMAL_GITHUB_OAUTH_APP` | — | upstream default |
 | Use Messages API | — | — | `useMessagesApi` | `true` |
 | Use Apply Patch | — | — | `useFunctionApplyPatch` | `true` |
 | Web-search broker model (preferred `/responses` model for `web_search`) | — | — | `smallModel` | `gpt-5-mini` |
 | Log retention (days) | — | — | `logRetentionDays` | `7` (`0` = delete on cleanup tick) |
+
+The global flags `--config-dir`, `--enterprise-url` and `--oauth-app` go before
+the subcommand and take their value after `=` (`maximal --config-dir=/tmp/m
+debug`). Each sets the matching variable for that run and the processes it
+starts.
 
 Maximal listens on `127.0.0.1` by default, so only this computer can reach it.
 To let other machines use it (a LAN or a container host), set `MAXIMAL_HOST` to
@@ -171,6 +176,45 @@ something other than `127.0.0.1` and `MAXIMAL_HOST` is not, Maximal still
 listens on `127.0.0.1` and logs one warning, for example
 `HOST=0.0.0.0 is no longer read; listening on 127.0.0.1. To listen on 0.0.0.0,
 set MAXIMAL_HOST=0.0.0.0 instead.`
+
+### Environment variables
+
+Every variable Maximal owns starts with `MAXIMAL_`. A deprecated name is read
+only when its replacement is unset or empty, and Maximal logs one warning per
+process naming the replacement; when both are set and differ, the new name wins
+and Maximal warns. Maximal passes the new names, never the deprecated ones, to
+the processes it starts.
+
+| Variable | Meaning | Deprecated name |
+|---|---|---|
+| `MAXIMAL_CONFIG_DIR` | Maximal's app folder: `config.json`, GitHub accounts and tokens, `models/`, `logs/`, `secrets/`, the usage database. Same as `--config-dir`. | `COPILOT_API_HOME` (and `--api-home`) |
+| `MAXIMAL_GITHUB_ENTERPRISE_URL` | GitHub Enterprise Server host to sign in to and route through. Same as `--enterprise-url`. | `COPILOT_API_ENTERPRISE_URL` |
+| `MAXIMAL_GITHUB_OAUTH_APP` | Which OAuth app to sign in with (for example `opencode`); its tokens live in their own subfolder. Same as `--oauth-app`. | `COPILOT_API_OAUTH_APP` |
+| `MAXIMAL_HOST` | Address the proxy listens on. Default `127.0.0.1`. | none; `HOST` is ignored with a warning |
+| `MAXIMAL_UPDATE_POLICY` | `disabled` turns off update checks, whatever `checkUpdates` says. | — |
+| `MAXIMAL_MCP_API_KEY` | API key `maximal mcp stdio` sends to the proxy (see [`docs/commands.md`](docs/commands.md)). | — |
+| `MAXIMAL_PLUGIN_BUILTINS_DIR` | Where a packaged build looks first for its built-in plugins. | — |
+| `MAXIMAL_UI_DIST` | Development only: the built UI folder to serve instead of `shell/dist/ui`. | — |
+| `MAXIMAL_FIGJAM_*` | The FigJam bridge; see [`docs/dev/figjam.md`](docs/dev/figjam.md). | — |
+
+The desktop app sets `MAXIMAL_SHELL_KEY`, `MAXIMAL_INSTANCE_ID`,
+`MAXIMAL_INSTANCE_NONCE` and `MAXIMAL_SIDECAR_PARENT_PID` on the proxy it
+starts, and the proxy sets `MAXIMAL_PLUGIN_RUNNER_*` on its plugin runner. Don't
+set these yourself.
+
+`MAXIMAL_CONFIG_DIR` moves only Maximal's own files. It does not isolate the
+other apps Maximal configures: turning on an integration, or starting the proxy
+with one already on, still edits that app's real files, such as
+`~/.claude.json` and `~/.claude/settings.json` for Claude Code and the Codex,
+Claude Desktop and pi configs. To move those, use the app's own variable, such
+as `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`. The shared
+Microsoft developer-tools device ID (`~/Library/Application Support/Microsoft/DeveloperTools/deviceid`
+on macOS, under `XDG_CACHE_HOME` on Linux) also stays where it is.
+
+Maximal also reads these third-party variables: `ANTHROPIC_API_KEY`,
+`OLLAMA_API_KEY`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`,
+`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`, and the platform's own (`HOME`,
+`XDG_*`, `APPDATA`, `LOCALAPPDATA`).
 
 To inspect what the proxy actually thinks its config is:
 

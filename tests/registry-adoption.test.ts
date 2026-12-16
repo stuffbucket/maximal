@@ -1,7 +1,7 @@
 /**
  * A sign-in another process writes to accounts.json (`maximal auth`) reaches a
  * running sidecar that is signed out or degraded. The registry is the real
- * store, sandboxed to a temp COPILOT_API_HOME by the global test preload; the
+ * store, sandboxed to a temp MAXIMAL_CONFIG_DIR by the global test preload; the
  * mint and model refresh go through the auth-recovery DI shim.
  */
 

@@ -66,7 +66,7 @@ describe("live operation smoke arguments", () => {
       }),
     )
 
-    const parsed = parseArgs([], { COPILOT_API_HOME: "dev-home" }, repo)
+    const parsed = parseArgs([], { MAXIMAL_CONFIG_DIR: "dev-home" }, repo)
 
     expect(parsed.baseUrl.origin).toBe("http://127.0.0.1:49321")
   })

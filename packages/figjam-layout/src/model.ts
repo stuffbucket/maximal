@@ -1,4 +1,6 @@
 // Layout model + geometry + metrics. Pure functions, no bridge access.
+import { envVar } from "@stuffbucket/maximal-figjam-bridge/env"
+
 export type Pt = [number, number]
 export type Rect = { x: number; y: number; w: number; h: number }
 export type Side = "TOP" | "BOTTOM" | "LEFT" | "RIGHT"
@@ -488,10 +490,11 @@ export function score(L: Layout): Metrics {
   }
 }
 
-// LAYOUT_CROSS_COST overrides the cost of one crossing when picking magnets. Anything that isn't a
-// finite number is ignored: NaN would make every pair with a crossing lose.
+// MAXIMAL_FIGJAM_LAYOUT_CROSS_COST (formerly LAYOUT_CROSS_COST) overrides the cost of one crossing
+// when picking magnets. Anything that isn't a finite number is ignored: NaN would make every pair
+// with a crossing lose.
 function envCrossCost(): number {
-  const raw = process.env.LAYOUT_CROSS_COST
+  const raw = envVar("MAXIMAL_FIGJAM_LAYOUT_CROSS_COST", "LAYOUT_CROSS_COST")
   const n = raw === undefined ? Number.NaN : Number(raw)
   return Number.isFinite(n) ? n : 800
 }
