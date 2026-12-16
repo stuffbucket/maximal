@@ -1,9 +1,11 @@
-import { requestContext, generateTraceId } from "~/lib/http/request-context"
+import {
+  requestContext,
+  generateTraceId,
+  type RequestContextWindow,
+} from "~/lib/http/request-context"
 import { state } from "~/lib/runtime-state/state"
 import { pricedModelIsPaid } from "~/services/copilot/get-models"
 import { COPILOT_PROVIDER_ID } from "~/services/copilot/upstream-request"
-
-import type { RequestContextWindow } from "./request-meta"
 
 import { EventBus } from "../runtime-state/event-bus"
 import { deriveUsageClient } from "./client"

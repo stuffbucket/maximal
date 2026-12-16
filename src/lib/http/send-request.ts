@@ -190,6 +190,53 @@ function logCopilotSocketFailure(
   )
 }
 
+/** Error codes of a request that never reached the server: refused, no
+ *  route or DNS answer, or a TLS handshake that failed. */
+const CONNECT_FAILURE_CODES = new Set([
+  "ECONNREFUSED",
+  "ConnectionRefused",
+  "FailedToOpenSocket",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EAI_NONAME",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "EHOSTUNREACH",
+  "EHOSTDOWN",
+])
+const TLS_FAILURE_CODE = /CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_/
+
+/** Error codes of a connection that broke after the request went out. */
+const LOST_CODES = new Set([
+  "ECONNRESET",
+  "ConnectionClosed",
+  "EPIPE",
+  "ETIMEDOUT",
+])
+
+/**
+ * How a `fetch` that threw failed: `"connect"` when the request never left
+ * (refused, DNS, TLS), so sending it again is safe; `"lost"` when the
+ * connection broke or timed out after it was sent, so the server may have
+ * acted on it; `null` for anything else (an abort, a bug).
+ */
+export function transportFailure(error: unknown): "connect" | "lost" | null {
+  if (!(error instanceof Error)) return null
+  if (error.name === "TimeoutError") return "lost"
+  const code =
+    "code" in error && typeof error.code === "string" ? error.code : ""
+  if (CONNECT_FAILURE_CODES.has(code) || TLS_FAILURE_CODE.test(code)) {
+    return "connect"
+  }
+  if (
+    LOST_CODES.has(code)
+    || error.message.includes("socket connection was closed unexpectedly")
+  ) {
+    return "lost"
+  }
+  return null
+}
+
 /**
  * Send a request to a first-party host. The credential is selected from the
  * destination host — the caller passes only a URL (plus, for the sign-in flow,

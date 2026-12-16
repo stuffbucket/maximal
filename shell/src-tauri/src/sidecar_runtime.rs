@@ -1075,6 +1075,10 @@ impl SidecarRestarting {
             .expect("restart mutex poisoned")
             .remove(&generation)
     }
+
+    fn in_progress(&self) -> bool {
+        !self.0.lock().expect("restart mutex poisoned").is_empty()
+    }
 }
 
 /// Marks a child that the shell is stopping because startup already failed.
@@ -1336,10 +1340,7 @@ fn spawn_generation(app: &AppHandle, recovery: bool) -> tauri::Result<()> {
     // `get_shell_api_key` Tauri command and sends it on every
     // /settings/api/* request. Lets the user's own UI keep working
     // after they flip "Block unknown connections."
-    cmd = cmd.env(
-        "MAXIMAL_SHELL_KEY",
-        app.state::<ShellApiKey>().value().to_string(),
-    );
+    cmd = cmd.env("MAXIMAL_SHELL_KEY", app.state::<ShellApiKey>().value());
 
     let (mut rx, child) = cmd.spawn().map_err(|e| tauri::Error::Anyhow(e.into()))?;
 
@@ -1473,8 +1474,7 @@ fn handle_sidecar_exit(
         ExitKind::Replace => {
             eprintln!("[maximal] intentional restart — starting replacement");
             if let Err(err) = spawn_sidecar(handle) {
-                eprintln!("[shell] sidecar respawn failed: {err}");
-                send_event(handle, RuntimeEvent::State(SidecarState::Failed));
+                report_respawn_spawn_failure(handle, &err);
             }
         }
         // A clean exit signals an intentional shutdown: either kill_sidecar's
@@ -1496,13 +1496,11 @@ fn handle_sidecar_exit(
             );
             let interrupted = handle.state::<AppStatus>().get();
             let supervisor = handle.state::<CrashSupervisor>();
-            let decision = {
-                let mut history = supervisor.lock();
-                history.crashed_while(interrupted);
-                history.record_crash(now)
-            };
-            match decision {
+            let mut history = supervisor.lock();
+            history.crashed_while(interrupted);
+            match history.record_crash(now) {
                 CrashDecision::Restart { attempt, delay } => {
+                    drop(history);
                     eprintln!(
                         "[shell] sidecar stopped unexpectedly ({reason}); restart {attempt} in {delay:?}"
                     );
@@ -1513,6 +1511,17 @@ fn handle_sidecar_exit(
                     schedule_crash_restart(handle, spawn.generation, delay);
                 }
                 CrashDecision::GiveUp => {
+                    if !should_apply_give_up_effects(
+                        &history,
+                        &handle.state::<ManagedEndpoint>(),
+                        spawn.generation,
+                    ) {
+                        eprintln!(
+                            "[shell] stale crash give-up for generation {} ignored",
+                            spawn.generation
+                        );
+                        return;
+                    }
                     eprintln!("[shell] sidecar kept stopping ({reason}); not restarting it again");
                     reconcile_claude_code_revert(handle, RevertThen::Report);
                     send_event(handle, RuntimeEvent::State(SidecarState::Failed));
@@ -1572,6 +1581,38 @@ fn handle_sidecar_exit(
 /// has started a sidecar since (Retry, a deliberate restart) or the shell is
 /// quitting. The replacement goes through `spawn_generation` like every
 /// start, on the same selected port.
+fn respawn_spawn_failure_reason(err: &tauri::Error) -> String {
+    format!("could not restart the proxy: {err}")
+}
+
+fn record_respawn_spawn_failure(last_error: &LastSidecarError, err: &tauri::Error) -> String {
+    let reason = respawn_spawn_failure_reason(err);
+    last_error.set(Some(reason.clone()));
+    reason
+}
+
+fn report_respawn_spawn_failure(app: &AppHandle, err: &tauri::Error) {
+    let reason = record_respawn_spawn_failure(&app.state::<LastSidecarError>(), err);
+    eprintln!("[shell] {reason}");
+    reconcile_claude_code_revert(app, RevertThen::Report);
+    send_event(app, RuntimeEvent::State(SidecarState::Failed));
+}
+
+fn should_apply_give_up_effects(
+    _history_lock: &std::sync::MutexGuard<'_, CrashHistory>,
+    endpoint: &ManagedEndpoint,
+    crashed_generation: u64,
+) -> bool {
+    endpoint.is_latest(crashed_generation)
+}
+
+fn should_coalesce_respawn_request(
+    restarting: &SidecarRestarting,
+    stopping_generation: Option<u64>,
+) -> bool {
+    stopping_generation.is_none() && restarting.in_progress()
+}
+
 fn schedule_crash_restart(app: &AppHandle, crashed: u64, delay: Duration) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1588,12 +1629,8 @@ fn schedule_crash_restart(app: &AppHandle, crashed: u64, delay: Duration) {
             return;
         }
         if let Err(err) = spawn_generation(&app, true) {
-            let reason = format!("could not restart the proxy: {err}");
-            eprintln!("[shell] {reason}");
-            app.state::<LastSidecarError>().set(Some(reason));
+            report_respawn_spawn_failure(&app, &err);
             app.state::<CrashSupervisor>().lock().give_up();
-            reconcile_claude_code_revert(&app, RevertThen::Report);
-            send_event(&app, RuntimeEvent::State(SidecarState::Failed));
         }
     });
 }
@@ -2174,11 +2211,20 @@ pub(super) fn respawn_sidecar(app: &AppHandle) {
     // respawn also fails before printing its own error).
     app.state::<LastSidecarError>().set(None);
 
+    // Serialize overlapping deliberate reboot requests: while one request has
+    // already begun replacing an older generation, another request with no
+    // current managed child coalesces into that in-flight replacement.
+    let restarting = app.state::<SidecarRestarting>();
+    let stopping_generation = app.state::<Sidecar>().generation();
+    if should_coalesce_respawn_request(&restarting, stopping_generation) {
+        eprintln!("[shell] sidecar respawn already in progress; coalescing request");
+        return;
+    }
+
     // Mark this exact generation as an intentional restart BEFORE SIGTERM, so
     // a replacement that exits first cannot consume the old process's handoff.
-    let stopping_generation = app.state::<Sidecar>().generation();
     if let Some(generation) = stopping_generation {
-        app.state::<SidecarRestarting>().begin(generation);
+        restarting.begin(generation);
     }
 
     // Reap the current child (healthy, hung, or mid-crash). Every replacement
@@ -2192,11 +2238,10 @@ pub(super) fn respawn_sidecar(app: &AppHandle) {
         return;
     }
     if let Some(generation) = stopping_generation {
-        app.state::<SidecarRestarting>().consume(generation);
+        restarting.consume(generation);
     }
     if let Err(err) = spawn_sidecar(app) {
-        eprintln!("[shell] sidecar respawn failed: {err}");
-        send_event(app, RuntimeEvent::State(SidecarState::Failed));
+        report_respawn_spawn_failure(app, &err);
     }
 
     // The replacement generation starts polling after its validated ready line.
@@ -2577,6 +2622,98 @@ mod tests {
         assert!(!failures.consume(6));
         assert!(failures.consume(7));
         assert!(!failures.consume(7));
+    }
+
+    #[test]
+    fn stale_crash_give_up_is_ignored_after_a_newer_generation_starts() {
+        use super::{should_apply_give_up_effects, AppProfile, CrashSupervisor, ManagedEndpoint};
+
+        let supervisor = CrashSupervisor::new();
+        let history = supervisor.lock();
+        let endpoints = ManagedEndpoint::new();
+        let crashed = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(
+            should_apply_give_up_effects(&history, &endpoints, crashed.generation),
+            "current generation still owns the give-up effects"
+        );
+
+        let replacement = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(replacement.generation > crashed.generation);
+        assert!(
+            !should_apply_give_up_effects(&history, &endpoints, crashed.generation),
+            "once a newer generation starts, the old crash give-up is stale"
+        );
+    }
+
+    #[test]
+    fn give_up_effects_hold_the_crash_lock_until_they_finish() {
+        use super::{should_apply_give_up_effects, AppProfile, CrashSupervisor, ManagedEndpoint};
+        use std::{sync::Arc, time::Duration};
+
+        let supervisor = Arc::new(CrashSupervisor::new());
+        let history = supervisor.lock();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let supervisor_for_reset = Arc::clone(&supervisor);
+        std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            supervisor_for_reset.reset();
+            let _ = done_tx.send(());
+        });
+
+        ready_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("reset thread started");
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(20)).is_err(),
+            "respawn reset must block while give-up work holds the crash lock"
+        );
+
+        let endpoints = ManagedEndpoint::new();
+        let crashed = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(should_apply_give_up_effects(&history, &endpoints, crashed.generation));
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(20)).is_err(),
+            "lock is still held through the give-up generation check"
+        );
+
+        drop(history);
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("respawn reset unblocked once give-up finished");
+    }
+
+    #[test]
+    fn coalesces_overlapping_deliberate_respawn_requests() {
+        use super::{should_coalesce_respawn_request, SidecarRestarting};
+
+        let restarting = SidecarRestarting::new();
+        restarting.begin(41);
+
+        assert!(
+            should_coalesce_respawn_request(&restarting, None),
+            "no managed child + in-flight replacement => coalesce"
+        );
+        assert!(
+            !should_coalesce_respawn_request(&restarting, Some(41)),
+            "the request that owns generation 41 is not coalesced"
+        );
+
+        assert!(restarting.consume(41));
+        assert!(!should_coalesce_respawn_request(&restarting, None));
+    }
+
+    #[test]
+    fn deliberate_respawn_failures_record_last_sidecar_error() {
+        use super::{record_respawn_spawn_failure, LastSidecarError};
+
+        let last = LastSidecarError::new();
+        let error = tauri::Error::Anyhow(std::io::Error::other("spawn denied").into());
+        let reason = record_respawn_spawn_failure(&last, &error);
+        assert!(reason.starts_with("could not restart the proxy:"));
+        assert!(reason.contains("spawn denied"));
+        assert_eq!(last.get().as_deref(), Some(reason.as_str()));
     }
 
     #[test]

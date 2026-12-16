@@ -2,7 +2,6 @@ import consola from "consola"
 import { events } from "fetch-event-stream"
 
 import { copilotBaseUrl } from "~/lib/config/api-config"
-import { sendRequest } from "~/lib/http/send-request"
 import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { state } from "~/lib/runtime-state/state"
 
@@ -12,6 +11,7 @@ import type { CopilotCallOptions } from "./upstream-request"
 import {
   buildCopilotHeaders,
   finishUpstreamResponse,
+  sendCopilotRequest,
   requireCopilotToken,
 } from "./upstream-request"
 
@@ -400,11 +400,14 @@ export const createResponses = async (
 
   consola.log(`<-- model: ${payload.model}`)
 
-  let response = await sendRequest(`${copilotBaseUrl(state)}/responses`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-  })
+  let response = await sendCopilotRequest(
+    `${copilotBaseUrl(state)}/responses`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    },
+  )
 
   // Defensive fallback for the Copilot/OpenAI-Responses-specific
   // prompt_cache_retention param: some model/endpoint combos have historically
@@ -423,16 +426,19 @@ export const createResponses = async (
         "Copilot rejected prompt_cache_retention; retrying once without it",
       )
       delete payload.prompt_cache_retention
-      response = await sendRequest(`${copilotBaseUrl(state)}/responses`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-      })
+      response = await sendCopilotRequest(
+        `${copilotBaseUrl(state)}/responses`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        },
+      )
     }
   }
 
   response = await retryWithoutRefusedSampling(response, payload, (body) =>
-    sendRequest(`${copilotBaseUrl(state)}/responses`, {
+    sendCopilotRequest(`${copilotBaseUrl(state)}/responses`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),

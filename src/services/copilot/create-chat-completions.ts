@@ -2,7 +2,6 @@ import consola from "consola"
 import { events } from "fetch-event-stream"
 
 import { copilotBaseUrl } from "~/lib/config/api-config"
-import { sendRequest } from "~/lib/http/send-request"
 import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { state } from "~/lib/runtime-state/state"
 
@@ -12,6 +11,7 @@ import { chatCompletionsInitiator } from "./agent-initiator"
 import {
   buildCopilotHeaders,
   finishUpstreamResponse,
+  sendCopilotRequest,
   requireCopilotToken,
 } from "./upstream-request"
 
@@ -41,7 +41,7 @@ export const createChatCompletions = async (
   consola.log(`<-- model: ${payload.model}`)
 
   const send = (body: object) =>
-    sendRequest(`${copilotBaseUrl(state)}/chat/completions`, {
+    sendCopilotRequest(`${copilotBaseUrl(state)}/chat/completions`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),

@@ -307,6 +307,36 @@ describe("plugin IPC transport", () => {
     expect(disconnected.runner.closed).toBe(true)
   })
 
+  test("treats a large wall-clock jump as suspension instead of an IPC timeout", async () => {
+    let wallNow = 0
+    const ports = createInMemoryIpcPair()
+    const parent = new BunIpcTransport(ports.parent, {
+      role: "parent",
+      generation,
+      nonce,
+      heartbeatIntervalMs: 0,
+      heartbeatTimeoutMs: 20,
+      now: () => wallNow,
+    })
+    const runner = new BunIpcTransport(ports.runner, {
+      role: "runner",
+      generation,
+      nonce,
+      heartbeatIntervalMs: 0,
+      heartbeatTimeoutMs: 20,
+      now: () => wallNow,
+    })
+    await Promise.all([parent.connected, runner.connected])
+
+    wallNow = 5_000
+    await Bun.sleep(25)
+
+    expect(parent.closed).toBe(false)
+    expect(runner.closed).toBe(false)
+    parent.close()
+    runner.close()
+  })
+
   test("a peer that disconnects before the handshake leaves no unhandled rejection", async () => {
     // A plugin runner killed while it starts: nothing has sent yet, so
     // nothing awaits `connected`.

@@ -2,11 +2,19 @@ import type { Context, MiddlewareHandler } from "hono"
 
 import consola from "consola"
 
+import { copilotAccess } from "~/lib/auth/auth-controller"
+import {
+  copilotHoldDeadline,
+  holdForCopilot,
+} from "~/lib/auth/copilot-reachability"
 import { getConfig, type AppConfig } from "~/lib/config/config"
-import { NoUpstreamError } from "~/lib/errors/http-errors"
+import {
+  CopilotUnreachableError,
+  NoUpstreamError,
+} from "~/lib/errors/http-errors"
 import { recordClient } from "~/lib/http/active-clients"
 import { requestContext } from "~/lib/http/request-context"
-import { hasGithubToken, state } from "~/lib/runtime-state/state"
+import { state } from "~/lib/runtime-state/state"
 
 interface AuthMiddlewareOptions {
   getApiKeys?: () => Array<string>
@@ -260,16 +268,38 @@ type AuthDecision =
 /**
  * Gate for routes that forward to the GitHub Copilot upstream. Orthogonal
  * to {@link createAuthMiddleware} (which validates the *client's* API key);
- * this one short-circuits when the proxy itself has no GitHub token to
- * forward with. Lets the HTTP server come up in "unauthenticated mode"
- * (settings + diagnostics still reachable) without the Tauri shell
- * needing to handshake the device-code flow before port 4141 listens.
+ * this one short-circuits when the proxy itself can't reach Copilot with its
+ * sign-in (`copilotAccess`). Lets the HTTP server come up in
+ * "unauthenticated mode" (settings + diagnostics still reachable) without the
+ * Tauri shell needing to handshake the device-code flow before port 4141
+ * listens.
  *
- * Throws `NoUpstreamError`: its own response is the `401 not_authenticated`
- * contract; an inference route's error handler answers in the client's
- * format instead (`proxy-errors.ts`).
+ * Throws `NoUpstreamError` without a sign-in (its own response is the
+ * `401 not_authenticated` contract) and `CopilotUnreachableError` while a
+ * saved sign-in waits for Copilot (`503 copilot_unreachable`); an inference
+ * route's error handler answers either in the client's format instead
+ * (`proxy-errors.ts`). This gate never waits: `/usage` and the other plain
+ * routes answer at once.
  */
 export const requireGithubAuth: MiddlewareHandler = async (_c, next) => {
-  if (!hasGithubToken()) throw new NoUpstreamError()
+  const access = copilotAccess()
+  if (access === "unreachable") throw new CopilotUnreachableError()
+  if (access === "signed-out") throw new NoUpstreamError()
   await next()
+}
+
+/**
+ * The gate of the inference and pass-through routes: like
+ * {@link requireGithubAuth}, except that a request arriving while a saved
+ * sign-in waits for Copilot is held (`holdForCopilot`) until the background
+ * retry gets through, and goes ahead then.
+ */
+export const awaitCopilotAccess: MiddlewareHandler = async (c, next) => {
+  if (copilotAccess() === "unreachable") {
+    await holdForCopilot(() => copilotAccess() !== "unreachable", {
+      signal: c.req.raw.signal,
+      deadlineMs: copilotHoldDeadline(),
+    })
+  }
+  return requireGithubAuth(c, next)
 }

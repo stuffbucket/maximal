@@ -175,6 +175,17 @@ describe("bridgeAvailability", () => {
       ),
     ).toBe("starting")
   })
+
+  test("does not report bridge availability from cached plugin facts when the runner is down", () => {
+    expect(bridgeAvailability(gatewayWith(active()), "circuit-open")).toEqual({
+      available: false,
+      reason: "error",
+    })
+    expect(bridgeAvailability(gatewayWith(active()), "backing-off")).toEqual({
+      available: false,
+      reason: "starting",
+    })
+  })
 })
 
 const up: BridgeAvailability = { available: true, port: 4151 }

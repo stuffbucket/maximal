@@ -371,6 +371,9 @@ export async function runInternalPluginRunner(): Promise<void> {
     role: "runner",
     generation: selection.token.generationId,
     nonce,
+    onProtocolError: () => {
+      process.exit(1)
+    },
   })
   const dispatcher = new DuplexRpcDispatcher(transport, "runner")
   try {

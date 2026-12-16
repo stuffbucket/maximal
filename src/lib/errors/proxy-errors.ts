@@ -4,9 +4,12 @@
  * An inference route module (`/v1/messages`, `/chat/completions`,
  * `/responses`, ...) registers `proxyErrorHandler(wire)` as its Hono
  * `onError` and lets errors propagate: an upstream error response
- * (`HTTPError`), an account the upstream rejected (`CopilotAuthFatalError`),
- * no upstream at all (`NoUpstreamError`, thrown by the GitHub-token gate), or
- * a failure of our own. The handler turns the error into a wire-neutral
+ * (`HTTPError`), a sign-in GitHub rejected (`CopilotAuthFatalError`), a
+ * request Copilot refused for its credential (`CopilotRefusedError`),
+ * no upstream at all (`NoUpstreamError`, thrown by the GitHub-token gate),
+ * Copilot out of reach with the sign-in intact (`CopilotUnreachableError`), a
+ * connection to Copilot that broke after sending (`CopilotConnectionLostError`),
+ * or a failure of our own. The handler turns the error into a wire-neutral
  * `ProxyErrorReply`, passes it through the wire's ordered rewrites (each may
  * return a replacement or leave it), and renders it: Anthropic's typed
  * envelope or OpenAI's `{ error }` object, with `retry: "never"` sent as
@@ -16,8 +19,9 @@
  * - A reply is always an error (4xx/5xx); nothing here can pose as a model
  *   answer.
  * - A rewrite that throws is logged and skipped; the reply so far stands.
- * - Side effects belong to the error, not the rewrites: an account the
- *   upstream rejected is degraded once, before any rewrite runs.
+ * - Replies have no side effects: an account GitHub rejected was degraded
+ *   where the mint failed (`setupCopilotToken`).
+ * - Copilot's credential is never answered 401/403 (see `credentialReply`).
  *
  * A failure after a stream has started can't change the response, so
  * `routes/messages/stream-error.ts` runs the same rewrites itself and writes
@@ -32,8 +36,6 @@ import { isOperationUnavailableError } from "@stuffbucket/maximal-plugin-sdk/gat
 import consola from "consola"
 import { HTTPException } from "hono/http-exception"
 
-import { markAuthDegraded } from "~/lib/auth/auth-controller"
-import { isCopilotUnreachable } from "~/lib/auth/copilot-reachability"
 import { BudgetExceededError, type BudgetRefusal } from "~/lib/budget/errors"
 import { DAY_MS } from "~/lib/budget/periods"
 import { NANO_AIU_PER_CREDIT } from "~/lib/budget/units"
@@ -43,7 +45,12 @@ import {
   type AnthropicErrorType,
 } from "~/lib/errors/anthropic-error"
 import {
+  COPILOT_UNREACHABLE_REPLY,
+  COPILOT_UNREACHABLE_RETRY_SECONDS,
   CopilotAuthFatalError,
+  CopilotConnectionLostError,
+  CopilotRefusedError,
+  CopilotUnreachableError,
   HTTPError,
   NoUpstreamError,
   type UpstreamCall,
@@ -225,8 +232,33 @@ function remoteReply(error: WireRemoteError): ProxyErrorReply {
   }
 }
 
+/** A refusal of Copilot's credential: 503, not retried, with the
+ *  remediation URL in the message (Anthropic) or beside it (OpenAI). */
+function credentialReply(
+  {
+    message,
+    remediationUrl,
+  }: { message: string; remediationUrl: string | null },
+  wire: ProxyWire,
+  openaiType: string,
+): ProxyErrorReply {
+  return {
+    status: 503,
+    type: "api_error",
+    message:
+      wire === "anthropic" && remediationUrl ?
+        `${message} (${remediationUrl})`
+      : message,
+    retry: "never",
+    openai: {
+      type: openaiType,
+      ...(remediationUrl ? { extra: { remediation_url: remediationUrl } } : {}),
+    },
+  }
+}
+
 /** The reply before any rewrite: the error as it is. */
-function baseReply(event: ProxyErrorEvent): ProxyErrorReply {
+export function baseReply(event: ProxyErrorEvent): ProxyErrorReply {
   const { error, upstream, wire } = event
   if (error instanceof NoUpstreamError) {
     // Nothing will work until it's fixed, so say so at once: 503 with no
@@ -239,22 +271,48 @@ function baseReply(event: ProxyErrorEvent): ProxyErrorReply {
       openai: { type: "service_unavailable" },
     }
   }
-  if (error instanceof CopilotAuthFatalError) {
-    const withUrl =
-      error.remediationUrl ?
-        `${error.message} (${error.remediationUrl})`
-      : error.message
+  if (error instanceof CopilotUnreachableError) {
+    // The request was held as long as it may be (or the circuit is open), and
+    // Maximal keeps retrying: no "sign in", and the client may try again about
+    // when Maximal next does. Never 529: Claude Code reads that as Anthropic
+    // at capacity and switches models.
     return {
-      status: error.status,
-      type: anthropicErrorType(error.status),
-      message: wire === "anthropic" ? withUrl : error.message,
-      openai: {
-        type: "auth_fatal",
-        ...(error.remediationUrl ?
-          { extra: { remediation_url: error.remediationUrl } }
-        : {}),
-      },
+      status: 503,
+      type: "api_error",
+      message: COPILOT_UNREACHABLE_REPLY,
+      headers: { "retry-after": String(COPILOT_UNREACHABLE_RETRY_SECONDS) },
+      openai: { type: "service_unavailable", code: "copilot_unreachable" },
     }
+  }
+  if (error instanceof CopilotConnectionLostError) {
+    // Not resent (Copilot may have billed it); the client decides.
+    return {
+      status: 502,
+      type: "api_error",
+      message: "The connection to GitHub Copilot broke before it answered.",
+      openai: { type: "upstream_error", code: "copilot_connection_lost" },
+    }
+  }
+  if (error instanceof CopilotAuthFatalError) {
+    // GitHub refused the saved sign-in when Maximal minted a Copilot token
+    // (`setupCopilotToken` degraded the account). Never 401/403: a client
+    // whose key comes from an apiKeyHelper would rerun it and blame its
+    // Maximal key. Nothing works until the person signs in, so no retry.
+    return credentialReply(error, wire, "auth_fatal")
+  }
+  if (error instanceof CopilotRefusedError) {
+    // Copilot refused its credential, with a fresh token for a 401. The
+    // sign-in is kept (only the token endpoint can reject it), and retrying
+    // at once would only mint again.
+    const message =
+      error.status === 401 ?
+        `GitHub Copilot refused the request even with a fresh token: ${error.message}`
+      : `GitHub Copilot refused the request: ${error.message}`
+    return credentialReply(
+      { message, remediationUrl: error.remediationUrl },
+      wire,
+      "copilot_refused",
+    )
   }
   if (error instanceof BudgetExceededError) return budgetReply(error, wire)
   if (error instanceof WireRemoteError) return remoteReply(error)
@@ -300,7 +358,6 @@ async function toEvent(
   wire: ProxyWire,
   error: unknown,
 ): Promise<ProxyErrorEvent> {
-  if (error instanceof CopilotAuthFatalError) await degradeAuth(error)
   if (!(error instanceof HTTPError)) return { wire, error }
   const upstream = await readUpstream(error)
   consola.error("HTTP error:", upstream.text)
@@ -410,30 +467,13 @@ export function proxyErrorHandler(
   rewrites: ReadonlyArray<ProxyErrorRewrite> = PROXY_ERROR_REWRITES[wire],
 ): ErrorHandler {
   return (error, c) => {
-    if (error instanceof HTTPException && !(error instanceof NoUpstreamError)) {
+    if (
+      error instanceof HTTPException
+      && !(error instanceof NoUpstreamError)
+      && !(error instanceof CopilotUnreachableError)
+    ) {
       return error.getResponse()
     }
     return proxyErrorResponse(c, error, { wire, rewrites })
-  }
-}
-
-/** Best-effort: a failure inside the auth handler must not block the client
- *  response. While the Copilot token can't be refreshed (offline), a 401 is
- *  most likely that token expiring, not the sign-in being revoked: the next
- *  refresh asks GitHub and decides (copilot-reachability.ts). */
-async function degradeAuth(error: CopilotAuthFatalError): Promise<void> {
-  if (isCopilotUnreachable()) {
-    consola.warn(
-      "Copilot refused a request while its token can't be refreshed; leaving the sign-in alone until a refresh gets through.",
-    )
-    return
-  }
-  try {
-    await markAuthDegraded(error)
-  } catch (handlerErr) {
-    consola.warn(
-      "markAuthDegraded failed while forwarding upstream error:",
-      handlerErr,
-    )
   }
 }

@@ -2,7 +2,11 @@ import { copilotBaseUrl, copilotHeaders } from "~/lib/config/api-config"
 import { sendRequest } from "~/lib/http/send-request"
 import { state } from "~/lib/runtime-state/state"
 
-import { finishUpstreamResponse, requireCopilotToken } from "./upstream-request"
+import {
+  finishUpstreamResponse,
+  requireCopilotToken,
+  sendCopilotRequest,
+} from "./upstream-request"
 
 /** A Copilot endpoint body: JSON (sent as a string) or a multipart form. */
 export type CopilotPostBody = Record<string, unknown> | FormData
@@ -42,12 +46,16 @@ export const postCopilotJson = async <T>(
       )
     : baseHeaders
 
-  const response = await send(`${copilotBaseUrl(state)}${path}`, {
-    method: "POST",
-    headers,
-    body: isForm ? body : JSON.stringify(body),
-    signal,
-  })
+  const response = await sendCopilotRequest(
+    `${copilotBaseUrl(state)}${path}`,
+    {
+      method: "POST",
+      headers,
+      body: isForm ? body : JSON.stringify(body),
+      signal,
+    },
+    send,
+  )
 
   // `stream: false` always yields the parsed body.
   return (await finishUpstreamResponse<T>(response, {

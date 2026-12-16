@@ -51,6 +51,25 @@ export class CopilotAuthFatalError extends Error {
   }
 }
 
+/**
+ * Copilot refused a request for its credential (401, or a 403 naming the
+ * account's entitlement) after the request was resent with a fresh Copilot
+ * token, or (403) on the first try. Unlike `CopilotAuthFatalError`, this says
+ * nothing sure about the GitHub sign-in, which only the token endpoint can
+ * reject, so the account is kept. Never answered as 401/403: a client that
+ * gets its key from an `apiKeyHelper` would blame its Maximal key.
+ */
+export class CopilotRefusedError extends Error {
+  status: number
+  remediationUrl: string | null
+
+  constructor(message: string, status: number, remediationUrl: string | null) {
+    super(message)
+    this.status = status
+    this.remediationUrl = remediationUrl
+  }
+}
+
 export const NOT_SIGNED_IN_HINT =
   "Open Settings → Account to sign in, or run `maximal auth`."
 
@@ -72,5 +91,56 @@ export class NoUpstreamError extends HTTPException {
         { status: 401 },
       ),
     })
+  }
+}
+
+/** What a client is told while Maximal can't reach Copilot. */
+export const COPILOT_UNREACHABLE_REPLY =
+  "Maximal is trying to reach GitHub Copilot, it will retry in the background."
+
+/** Seconds a client may wait before trying again: about Maximal's next
+ *  background attempt (the refresh loop and the registry adoption watcher
+ *  retry every 15 s). */
+export const COPILOT_UNREACHABLE_RETRY_SECONDS = 15
+
+/**
+ * Maximal can't reach Copilot, and nothing has rejected the sign-in: GitHub
+ * couldn't be reached to mint a Copilot token, or the request couldn't
+ * connect to Copilot, and a hold (`holdForCopilot`) ended without it coming
+ * back. Maximal keeps retrying in the background. Its own response, for
+ * `/usage`, `/models` and `/embeddings`, is
+ * `503 { error: "copilot_unreachable", message }`; an inference route's error
+ * handler answers in the client's format instead (`proxy-errors.ts`). Either
+ * way with `retry-after` and without `x-should-retry: false`, so a client
+ * retries about when Maximal does.
+ */
+export class CopilotUnreachableError extends HTTPException {
+  readonly reason = "copilot-unreachable" as const
+
+  constructor(options?: { cause?: unknown }) {
+    super(503, {
+      message: "Maximal can't reach GitHub Copilot.",
+      cause: options?.cause,
+      res: Response.json(
+        { error: "copilot_unreachable", message: COPILOT_UNREACHABLE_REPLY },
+        {
+          status: 503,
+          headers: {
+            "retry-after": String(COPILOT_UNREACHABLE_RETRY_SECONDS),
+          },
+        },
+      ),
+    })
+  }
+}
+
+/**
+ * The connection to Copilot broke after the request was sent (a reset, a
+ * timeout). It isn't resent: Copilot may already have billed it as a premium
+ * request. Answered 502 with the usual retry semantics.
+ */
+export class CopilotConnectionLostError extends Error {
+  constructor(options: { cause: unknown }) {
+    super("The connection to GitHub Copilot broke before it answered.", options)
   }
 }

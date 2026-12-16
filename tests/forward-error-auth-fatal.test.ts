@@ -1,10 +1,11 @@
 /**
- * forwardError's CopilotAuthFatalError branch — degrades NON-DESTRUCTIVELY:
- * drops the live in-memory token, stashes the rejection reason, emits an
- * auth_fatal envelope, and flags the active account needs-reauth — but RETAINS
- * the on-disk credential (it does NOT unlink the token file or remove the
- * account). The old behaviour ran signOut()+unlink here; these tests guard that
- * a transient completion 401 can never delete the saved credential.
+ * forwardError's replies about Copilot's credential: 503, never 401/403, and
+ * no side effects (only a mint GitHub refused degrades the account, where the
+ * mint failed). The degrade itself is NON-DESTRUCTIVE: it drops the live
+ * in-memory token and flags the active account needs-reauth but RETAINS the
+ * on-disk credential (it does NOT unlink the token file or remove the
+ * account). The old behaviour ran signOut()+unlink; these tests guard that a
+ * rejection can never delete the saved credential.
  *
  * Registry/token paths are isolated to a temp COPILOT_API_HOME by the global
  * test preload (tests/test-setup.ts), so the real registry is never touched. We
@@ -39,6 +40,7 @@ afterAll(async () => {
 
 const errorMod = await import("~/lib/errors/error")
 const { CopilotAuthFatalError, forwardError, HTTPError } = errorMod
+const { CopilotRefusedError } = await import("~/lib/errors/http-errors")
 const stateMod = await import("~/lib/runtime-state/state")
 const { state } = stateMod
 const { PATHS } = await import("~/lib/platform/paths")
@@ -50,9 +52,9 @@ const {
   readDefaultRegistry,
   writeDefaultRegistry,
 } = await import("~/lib/auth/github-token-store")
-const { __resetAuthControllerForTests, getAuthStatus } =
+const { __resetAuthControllerForTests, getAuthStatus, markAuthDegraded } =
   await import("~/lib/auth/auth-controller")
-const { __resetCopilotReachabilityForTests, noteCopilotUnreachable } =
+const { __resetCopilotReachabilityForTests } =
   await import("~/lib/auth/copilot-reachability")
 
 beforeEach(async () => {
@@ -100,7 +102,7 @@ function makeContextStub(): {
 }
 
 describe("forwardError", () => {
-  test("CopilotAuthFatalError: clears githubToken and returns auth_fatal body", async () => {
+  test("CopilotAuthFatalError: 503 auth_fatal, never 401/403, not retried", async () => {
     state.githubToken = "gho_pretend_real"
     const { ctx, captured } = makeContextStub()
     const error = new CopilotAuthFatalError(
@@ -114,9 +116,9 @@ describe("forwardError", () => {
       error,
     )
 
-    expect(state.githubToken).toBeUndefined()
-    expect(captured.status).toBe(403)
-    expect(response.status).toBe(403)
+    expect(captured.status).toBe(503)
+    expect(response.status).toBe(503)
+    expect(captured.headers["x-should-retry"]).toBe("false")
     expect(captured.body).toEqual({
       error: {
         message: "tos",
@@ -127,7 +129,6 @@ describe("forwardError", () => {
   })
 
   test("CopilotAuthFatalError without remediation URL: omits remediation_url field", async () => {
-    state.githubToken = "gho_pretend_real"
     const { ctx, captured } = makeContextStub()
     const error = new CopilotAuthFatalError("subscription_lapsed", 401, null)
 
@@ -136,8 +137,7 @@ describe("forwardError", () => {
       error,
     )
 
-    expect(state.githubToken).toBeUndefined()
-    expect(captured.status).toBe(401)
+    expect(captured.status).toBe(503)
     expect(captured.body).toEqual({
       error: {
         message: "subscription_lapsed",
@@ -146,7 +146,7 @@ describe("forwardError", () => {
     })
   })
 
-  test("CopilotAuthFatalError RETAINS the account — flags needs-reauth, never unlinks or removes", async () => {
+  test("a degraded account is RETAINED — flagged needs-reauth, never unlinked or removed", async () => {
     // Seed an active account in the (temp-isolated) registry.
     await addAccountToDefaultRegistry(
       makeAccountRecord({
@@ -157,12 +157,9 @@ describe("forwardError", () => {
       }),
     )
     state.githubToken = "ghu_seed_credential"
-    const { ctx } = makeContextStub()
 
-    await forwardError(
-      ctx as unknown as Parameters<typeof forwardError>[0],
-      new CopilotAuthFatalError("revoked", 401, null),
-    )
+    // What a mint GitHub refused does (setupCopilotToken).
+    await markAuthDegraded(new CopilotAuthFatalError("revoked", 401, null))
 
     const reg = await readDefaultRegistry()
     const key = accountKey("alice", "github.com")
@@ -177,11 +174,9 @@ describe("forwardError", () => {
     expect(state.githubToken).toBeUndefined()
   })
 
-  test("while the Copilot token can't be refreshed, a 401 leaves the sign-in alone", async () => {
-    // An outage: the refresh loop failed, so the Copilot token this request
-    // carried may simply have expired. The 401 still reaches the client, but
-    // the account isn't flagged (which would make the shell ask for a new
-    // sign-in) and the session isn't torn down; the next refresh decides.
+  test("a reply about Copilot's credential never degrades the account", async () => {
+    // Only the token endpoint can reject the sign-in; a completion's refusal
+    // (even with a fresh token) or a sign-in reply leaves the account alone.
     await addAccountToDefaultRegistry(
       makeAccountRecord({
         login: "alice",
@@ -191,15 +186,19 @@ describe("forwardError", () => {
       }),
     )
     state.githubToken = "ghu_seed_credential"
-    noteCopilotUnreachable()
-    const { ctx, captured } = makeContextStub()
 
-    await forwardError(
-      ctx as unknown as Parameters<typeof forwardError>[0],
+    for (const error of [
+      new CopilotRefusedError("expired", 401, null),
       new CopilotAuthFatalError("expired", 401, null),
-    )
+    ]) {
+      const { ctx, captured } = makeContextStub()
+      await forwardError(
+        ctx as unknown as Parameters<typeof forwardError>[0],
+        error,
+      )
+      expect(captured.status).toBe(503)
+    }
 
-    expect(captured.status).toBe(401)
     const reg = await readDefaultRegistry()
     const key = accountKey("alice", "github.com")
     expect(reg.accounts[key].needsReauth ?? false).toBe(false)

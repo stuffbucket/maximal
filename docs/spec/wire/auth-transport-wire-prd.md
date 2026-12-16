@@ -87,27 +87,83 @@ without exposing those endpoints to remote callers.
 | No GitHub token, inference or pass-through route (`/chat/completions`, `/responses`, `/images/*`, `/decisions`, `/systemone`, with or without `/v1`) | `503` | `{ "error": { "message": "Maximal isn't signed in to GitHub, …", "type": "service_unavailable", "code": "maximal_not_signed_in" } }` + `x-should-retry: false` |
 | A budget limit is spent (`/v1/messages`, `/chat/completions`, `/responses`, `/images/*`, `/decisions`, `/systemone`) | `402` | Anthropic wire: `{ "type": "error", "error": { "type": "billing_error", "message": "Maximal rule \"…\" blocked this request: it is used up (… used); the request needs about …. Resets <ISO> (in …). Raise or remove it in Maximal → Rules." } }` + `x-maximal-budget-limit-id`, `-scope`, `-limit`, `-used`, `-resets-at`. OpenAI wire: `{ "error": { "message": …, "type": "insufficient_quota", "code": "budget_exceeded", "metadata": { "limit_source", "scope", "limit_id", "limit_usd", "spend_usd", "limit_credits", "spend_credits", "resets_at", "remedy_hint", … } } }`. Both: `x-should-retry: false`, and `Retry-After` when the reset is within 24 h. A refusal caused only by calls in progress keeps the status but omits `x-should-retry` and sends `Retry-After: 5`. A token or request limit sends `x-maximal-budget-unit` (`total_tokens`, `input_tokens`, `output_tokens`, `nano_aiu` or `requests`) on the Anthropic wire, with `limit` and `used` in that unit, and on the OpenAI wire `error.metadata` has `unit`, `limit`, `spend` and `requested` instead of the dollar, credit and nano-AIU fields (a cost limit keeps those and adds `unit`). A rule that asks (`action: "ask"`) adds `x-maximal-budget-approval: pending|declined` on the Anthropic wire and `error.metadata.approval` (with a `remedy_hint` of "Allow more in the Maximal menu or Rules, then retry." while pending) on the OpenAI wire, and ends the message with "Approval was requested in Maximal: …" while pending. |
 | No GitHub token, other gated route (`/usage`, `/models`, `/embeddings`, with or without `/v1`; `/:provider/v1/models`) | `401` | `{ "error": "not_authenticated", "hint": "Open Settings → Account to sign in, or run \`maximal auth\`." }` |
+| Maximal can't reach Copilot (see *Held requests*), inference or pass-through route | `503`, after the hold | Anthropic wire: `{ "type": "error", "error": { "type": "api_error", "message": "Maximal is trying to reach GitHub Copilot, it will retry in the background." } }`. OpenAI wire: `{ "error": { "message": (same), "type": "service_unavailable", "code": "copilot_unreachable" } }`. Both: `retry-after: 15`, no `x-should-retry`. |
+| A saved sign-in waiting for Copilot, other gated route (`/usage`, `/models`, `/embeddings`, …) | `503`, never held | `{ "error": "copilot_unreachable", "message": "Maximal is trying to reach GitHub Copilot, it will retry in the background." }` + `retry-after: 15`. `/usage` answers the same when its own GitHub read can't connect. |
 
-## GitHub token gate (`requireGithubAuth`)
+## GitHub token gate (`requireGithubAuth`, `awaitCopilotAccess`)
 
 Mounted by the inference route modules themselves (messages, provider
 messages, chat completions, responses) and the pass-through route modules
-(images, decisions, SystemOne), and in `src/server.ts` on
-`/models(*)`, `/embeddings(*)`, `/usage(*)`, their `/v1` forms and
-`/:provider/v1/models(*)`.
+(images, decisions, SystemOne) as `awaitCopilotAccess`, and in
+`src/server.ts` on `/models(*)`, `/embeddings(*)`, `/usage(*)`, their `/v1`
+forms and `/:provider/v1/models(*)` as `requireGithubAuth`.
 
-When the sidecar boots **without** a GitHub token, the HTTP server still
-listens (so the desktop shell can load Settings and trigger auth on
-demand), but every upstream-touching endpoint refuses instead of
-crashing or firing the device-code flow. The gate throws
-`NoUpstreamError`. On the inference and pass-through routes it reaches the route's error
-handler (`src/lib/errors/proxy-errors.ts`), which answers `503` in the
-client's format with a sign-in instruction and `x-should-retry: false`:
-the person sees what to do at once, and the client doesn't retry. A `401`
-would not do: a client that gets its key from an `apiKeyHelper` (Claude
-Code, set up by Maximal) re-runs the helper and retries a 401 for minutes
-before showing anything. Elsewhere the error's own response is the
-`not_authenticated` 401 above, which the Dashboard reads on `/usage`.
+Both ask `copilotAccess()` (`src/lib/auth/auth-controller.ts`), the one
+classification of the sign-in:
+
+- **signed out**: no GitHub token. That includes a sign-in GitHub's token
+  endpoint rejected (401/403), whose token `markAuthDegraded()` dropped. Only
+  the token endpoint can sign an account out: a mint that fails on the
+  network, times out, or gets a 429 or 5xx is unreachable.
+- **unreachable**: a saved sign-in whose boot, sign-in or adoption mint
+  couldn't reach GitHub (`markCopilotUnreachable()`), retried every 15 s by the
+  registry adoption watcher, whether or not its GitHub token is in memory (a
+  device-code sign-in keeps it).
+- **ready**: otherwise.
+
+When the sidecar has **no** sign-in, the HTTP server still listens (so the
+desktop shell can load Settings and trigger auth on demand), but every
+upstream-touching endpoint refuses instead of crashing or firing the
+device-code flow. The gate throws `NoUpstreamError`. On the inference and
+pass-through routes it reaches the route's error handler
+(`src/lib/errors/proxy-errors.ts`), which answers `503` in the client's
+format with a sign-in instruction and `x-should-retry: false`: the person
+sees what to do at once, and the client doesn't retry. A `401` would not do:
+a client that gets its key from an `apiKeyHelper` (Claude Code, set up by
+Maximal) re-runs the helper and retries a 401 for minutes before showing
+anything. Elsewhere the error's own response is the `not_authenticated` 401
+above, which the Dashboard reads on `/usage`.
+
+While the sign-in is **unreachable**, `awaitCopilotAccess` holds the request
+(below) and lets it through once the watcher's retry signs in; at the end of
+the hold it throws `CopilotUnreachableError`. `requireGithubAuth` never holds:
+it throws `CopilotUnreachableError` at once, whose own response is the typed
+`503 copilot_unreachable` the Dashboard shows as "can't reach Copilot".
+
+### Held requests
+
+Maximal owns the retrying, so a client waits while Maximal retries instead of
+retrying on top of it (`src/lib/auth/copilot-reachability.ts`):
+
+- A request is held, before any byte of its response is sent, when the gate
+  finds the sign-in unreachable, when it can't connect to Copilot (refused,
+  DNS, TLS: it never left, so sending it again is safe), and when a Copilot
+  `401`'s new mint can't reach GitHub. No SSE ping is sent while held: it
+  would commit the response to `200`.
+- It waits for the background retries (the refresh loop, nudged by
+  `refreshCopilotTokenSoon()` to try within 15 s of its last attempt, and the
+  registry adoption watcher), never polling: every held request shares one
+  wake-up, which a mint or refresh that works, an auth transition, or a
+  Copilot answer fires. It then goes ahead normally.
+- One window per request: `COPILOT_HOLD_MS` = 35 s, under the 45 s after
+  which Claude Code shows "Waiting for API response · check your network". At
+  most `MAX_HELD_REQUESTS` (64) wait at once; more are answered at once. A
+  client that disconnects ends its hold.
+- **Circuit**: once a held request has waited the whole window, later
+  requests are answered at once, without a hold, until a mint or refresh works
+  or Copilot answers a request. Only the first request of an outage waits.
+- The answer after the hold, or while the circuit is open, is `503` with
+  `retry-after: 15` (about Maximal's next background attempt) and no
+  `x-should-retry`, never a 401, 403 or 529. Claude Code retries it within its
+  own retry budget, so an unattended session (`CLAUDE_CODE_RETRY_WATCHDOG`)
+  rides an outage out and recovers by itself.
+
+A connection that breaks after the request was sent (a reset, a timeout) is
+not resent, since Copilot may already have billed it as a premium request:
+`502 api_error` with the usual retry semantics. Once a stream has started, a
+failure is an SSE `error` event of type `api_error` (never
+`overloaded_error`, which Claude Code reads as Anthropic at capacity and
+switches models on).
 
 ## Upstream authentication (proxy → Copilot)
 
@@ -283,12 +339,12 @@ which extracts a human message from `obj.message` /
 `obj.notification.message` / `obj.error.message` / `obj.error` /
 `obj.error_description`, and a remediation URL from `documentation_url` /
 `message_url` / `url` / `notification.url` / an embedded `github.com`
-link. `isAuthFatal()` true — any `401`, or a `403` whose message/URL
-contains entitlement markers ("terms of service", "not entitled",
-"license revoked", "subscription required", "copilot/signup", …) — throws
-`CopilotAuthFatalError`; anything else records the rejection with
-`setLastUpstreamRejection()` (a dismissable Settings banner that the next
-success clears) and throws `HTTPError`.
+link. Every refusal is recorded with `setLastUpstreamRejection()` (a dismissable
+Settings banner that the next success clears). `isAuthFatal()` true — any
+`401`, or a `403` whose message/URL contains entitlement markers ("terms of
+service", "not entitled", "license revoked", "subscription required",
+"copilot/signup", …) — throws `CopilotRefusedError`; anything else throws
+`HTTPError`.
 
 The route then maps the error with `forwardError()` (OpenAI-shaped routes)
 or `forwardAnthropicError()` (`/v1/messages`, its `count_tokens`, and the
@@ -296,7 +352,11 @@ provider-scoped messages route), both in `src/lib/errors/error.ts`:
 
 | Class | Client status | `forwardError()` body | `forwardAnthropicError()` body | Side effect |
 |---|---|---|---|---|
-| **Auth-fatal** | upstream status (401/403) | `{ "error": { "message", "type": "auth_fatal", "remediation_url"? } }` | Anthropic error envelope; remediation URL appended to the message | `markAuthDegraded()` stops the refresh loop, drops the live tokens, and flags the account `needsReauth` on disk. The saved credential is **retained**, so a restart retries it. Skipped while the Copilot token can't be refreshed (offline): the next refresh decides. |
+| **Copilot token refused** (`401`) | — | — | — | Not answered yet: `sendCopilotRequest()` mints a new Copilot token with the saved GitHub token (`renewCopilotToken()`: one mint shared by a burst of 401s, a 401 for a token a mint already replaced just resends, and a failed mint answers the 401s of the next 5 s) and resends the request once. The resend's answer is the reply. A mint GitHub refuses (401/403) is **Signed-out**; a mint that can't reach GitHub (network, timeout, 429, 5xx) is **Copilot unreachable**. Logged with the refused token's age. |
+| **Signed out** (`CopilotAuthFatalError`: the token endpoint rejected the saved GitHub token) | `503` + `x-should-retry: false` | `{ "error": { "message", "type": "auth_fatal", "remediation_url"? } }` | `api_error` envelope; remediation URL appended to the message | Raised where the mint failed: `markAuthDegraded()` stops the refresh loop, drops the live tokens, and flags the account `needsReauth` on disk. The saved credential is **retained**, so a restart retries it. |
+| **Copilot refused** (`CopilotRefusedError`: a `401` on the resend with a fresh token, or a `403` whose message/URL names the account's entitlement) | `503` + `x-should-retry: false` | `{ "error": { "message": "GitHub Copilot refused the request even with a fresh token: …" (401) or "GitHub Copilot refused the request: …" (403), "type": "copilot_refused", "remediation_url"? } }` | `api_error` envelope; remediation URL appended to the message | Logged and recorded with `setLastUpstreamRejection()`. The sign-in is **kept**: only the token endpoint can reject it. |
+| **Copilot unreachable** (`CopilotUnreachableError`: a hold ended without Copilot coming back, or the circuit is open) | `503` + `retry-after: 15`, no `x-should-retry` | `{ "error": { "message": "Maximal is trying to reach GitHub Copilot, it will retry in the background.", "type": "service_unavailable", "code": "copilot_unreachable" } }` | `api_error` envelope, same message | None: the sign-in is kept and nothing is flagged. |
+| **Connection lost** (`CopilotConnectionLostError`: reset or timed out after sending) | `502` | `{ "error": { "message": "The connection to GitHub Copilot broke before it answered.", "type": "upstream_error", "code": "copilot_connection_lost" } }` | `api_error` envelope, same message | Not resent. |
 | **HTTP error** | upstream status, except that `forwardAnthropicError()` turns transient `500`/`502`/`503`/`504` into `529 overloaded_error` and a 4xx (not 429) context overflow into a `400` with a `prompt is too long: …` message | `{ "error": { "message", "type": "error" } }` | `{ "type": "error", "error": { "type", "message" } }` | On `429` (and, for Anthropic routes, transient 5xx), `retry-after` and all `x-*` upstream headers are copied to the client response. Recognizable errors get advice text from `adviseUpstreamError()`: a `400 model_not_supported` for a catalog model whose `supported_endpoints` lacks the called endpoint names that endpoint and the catalog models that serve it; for any other model it lists the plan's picker models. Token **not** cleared. |
 | **Timed out** (a bounded GitHub read hit its `AbortSignal.timeout`, below) | `forwardError()`: `504`; `forwardAnthropicError()` and the inference routes' `onError`: `500` (generic) | `{ "error": { "message": "GitHub didn't respond in time. Try again in a moment.", "type": "upstream_timeout" } }` | generic `api_error` envelope | — |
 | **Generic** (any other exception, e.g. missing Copilot token) | `500` | `{ "error": { "message", "type": "error" } }` | `api_error` envelope | — |
@@ -308,6 +368,8 @@ provider-scoped messages route), both in `src/lib/errors/error.ts`:
 - `COPILOT_TOKEN_TIMEOUT_MS = 30_000` — token mint + refresh.
 - `GITHUB_API_TIMEOUT_MS = 15_000` — user lookup, device-code request.
 - `DEVICE_POLL_TIMEOUT_MS = 15_000` — one device-code poll attempt.
+- `COPILOT_HOLD_MS = 35_000` (`src/lib/auth/copilot-reachability.ts`) — the
+  longest a request is held while Maximal can't reach Copilot.
 
 Per-completion upstream fetches inherit Copilot's own latency; streaming
 responses are held open for the duration of the stream.
@@ -321,6 +383,13 @@ responses are held open for the duration of the stream.
    has no GitHub token → `503` with `x-should-retry: false` and the
    sign-in message in the client's format; to any other upstream endpoint → `401`
    `not_authenticated` with the Settings hint. The server stays up.
+2a. While a saved sign-in can't reach Copilot, a request to an inference or
+   pass-through endpoint is held for at most 35 s, goes through if a
+   background retry signs in meanwhile, and otherwise gets `503` with
+   `retry-after: 15`, no `x-should-retry`, and "Maximal is trying to reach
+   GitHub Copilot, it will retry in the background." in the client's format;
+   later requests get that at once until Copilot is back. `/usage` answers
+   `503 copilot_unreachable` at once, never `401 not_authenticated`.
 3. A remote (non-loopback) `GET /usage` with a valid key succeeds; with
    no/invalid key → `401`. The same path from loopback succeeds without a
    key.
@@ -328,9 +397,12 @@ responses are held open for the duration of the stream.
    `editor-version`; every completion call carries an `x-initiator`
    consistent with the last turn; `copilot-integration-id: vscode-chat`
    is present except on messages-proxy requests.
-5. An upstream `401`, or a `403` containing "not entitled", drops the
+5. An upstream `401` mints a new Copilot token and resends once; the
+   account is kept when the mint works, and when Copilot refuses the
+   resend too (`503 copilot_refused`). Only a mint GitHub refuses drops the
    live token, flags the account `needsReauth` (credential retained), and
-   returns an auth-fatal error; an upstream `429` is relayed with
+   returns `503 auth_fatal` with `x-should-retry: false`; no reply about
+   Copilot's credential is a `401` or `403`; an upstream `429` is relayed with
    `retry-after` and leaves the token intact.
 6. A non-loopback `POST /_internal/shutdown` or `/_internal/reload`
    returns `404` even with a valid key.

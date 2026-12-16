@@ -12,7 +12,7 @@ import type { OperationDispatch } from "@stuffbucket/maximal-plugin-sdk/gateway"
 
 import { Hono } from "hono"
 
-import { requireGithubAuth } from "~/lib/auth/request-auth"
+import { awaitCopilotAccess } from "~/lib/auth/request-auth"
 import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
 import { pluginOperations } from "~/lib/plugins/gateway"
 import { runOperation } from "~/routes/passthrough"
@@ -32,7 +32,7 @@ export function createImagesRoutes(deps: ImagesRoutesDeps = {}): Hono {
   // the token gate's "not signed in" goes the same way.
   const routes = new Hono()
   routes.onError(proxyErrorHandler("openai"))
-  routes.use(requireGithubAuth)
+  routes.use(awaitCopilotAccess)
 
   routes.post("/generations", async (c) => {
     const payload = await c.req.json<Record<string, unknown>>()

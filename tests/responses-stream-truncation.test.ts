@@ -9,8 +9,8 @@ import { handleWithResponsesApi } from "~/routes/messages/api-flows"
 import { noopBudgetHold } from "./helpers/budget-hold"
 
 // A Responses stream that closes before `response.completed` is an upstream
-// drop, so the client should retry it: the terminal event must be a typed
-// `overloaded_error`, not a generic `api_error`. Uses a locally-swapped global
+// drop: the terminal event is a typed `api_error`, never `overloaded_error`
+// (which Claude Code reads as Anthropic at capacity). Uses a locally-swapped global
 // fetch (restored in afterEach) rather than mocking a shared module.
 
 const originalFetch = globalThis.fetch
@@ -64,7 +64,7 @@ function truncatedStream(): Response {
   )
 }
 
-test("a Responses stream that ends early emits a retryable overloaded_error", async () => {
+test("a Responses stream that ends early emits an api_error, never overloaded_error", async () => {
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = (() =>
     Promise.resolve(truncatedStream())) as unknown as typeof fetch
 
@@ -95,5 +95,5 @@ test("a Responses stream that ends early emits a retryable overloaded_error", as
     )
     .find((event) => event.type === "error")
 
-  expect(errorData?.error?.type).toBe("overloaded_error")
+  expect(errorData?.error?.type).toBe("api_error")
 })

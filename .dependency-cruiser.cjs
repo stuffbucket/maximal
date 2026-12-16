@@ -3,10 +3,12 @@ module.exports = {
   forbidden: [
     {
       name: "no-circular",
-      severity: "warn",
+      severity: "error",
       comment:
         "Circular dependencies make code hard to reason about and refactor. " +
-        "Break cycles by extracting shared types/helpers.",
+        "Break cycles by extracting shared types/helpers. The loops that " +
+        "already exist are listed in .dependency-cruiser-known-violations.json " +
+        "and allowed; a new one fails `bun run deps:check` (and CI).",
       from: {},
       to: { circular: true },
     },

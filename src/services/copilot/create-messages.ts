@@ -10,7 +10,6 @@ import {
   copilotBaseUrl,
   prepareMessageProxyHeaders,
 } from "~/lib/config/api-config"
-import { sendRequest } from "~/lib/http/send-request"
 import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
 import { state } from "~/lib/runtime-state/state"
@@ -26,6 +25,7 @@ import {
 import {
   buildCopilotHeaders,
   finishUpstreamResponse,
+  sendCopilotRequest,
   requireCopilotToken,
 } from "./upstream-request"
 
@@ -161,7 +161,7 @@ const sendWithContextFallback = async ({
   omitContextManagement,
 }: ContextFallbackRequest): Promise<ContextFallbackResult> => {
   const requestUrl = `${baseUrl}/v1/messages`
-  const response = await sendRequest(requestUrl, {
+  const response = await sendCopilotRequest(requestUrl, {
     method: "POST",
     headers,
     body: JSON.stringify(requestPayload),
@@ -191,7 +191,7 @@ const sendWithContextFallback = async ({
   }
   const retryPayload = withoutContextManagement(payload)
   return {
-    response: await sendRequest(requestUrl, {
+    response: await sendCopilotRequest(requestUrl, {
       method: "POST",
       headers: retryHeaders,
       body: JSON.stringify(retryPayload),
@@ -272,7 +272,7 @@ export const createMessages = async (
     first.response,
     first.sentPayload,
     (body) =>
-      sendRequest(`${baseUrl}/v1/messages`, {
+      sendCopilotRequest(`${baseUrl}/v1/messages`, {
         method: "POST",
         headers: first.sentHeaders,
         body: JSON.stringify(body),

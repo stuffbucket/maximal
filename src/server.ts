@@ -198,10 +198,12 @@ server.route("/figjam", figjamRoutes)
 // When the sidecar boots without one, the HTTP server still listens (so
 // the Tauri shell can load Settings and trigger auth on demand) but the
 // proxy endpoints refuse instead of crashing or firing the device-code
-// flow. These answer `401 not_authenticated`; the inference routes
+// flow. These answer `401 not_authenticated`, or `503 copilot_unreachable`
+// at once while a saved sign-in waits for Copilot; the inference routes
 // (messages, chat completions, responses) and the images, decisions and
-// SystemOne pass-through routes gate themselves, so the refusal reaches their
-// error handler and is answered in the client's format.
+// SystemOne pass-through routes gate themselves (`awaitCopilotAccess`, which
+// holds such a request), so the refusal reaches their error handler and is
+// answered in the client's format.
 // `/x/*` also matches `/x` in Hono, so each path is mounted once.
 for (const path of [
   "/models",
