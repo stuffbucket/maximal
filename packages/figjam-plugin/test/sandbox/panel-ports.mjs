@@ -179,6 +179,10 @@ if (!relayKey) {
   assert.ok(allowed.includes(new URL(sockets[0].url).origin.replace(/^http/, "ws")))
   assert.deepEqual(sockets[0].protocols, [relayKey])
   assert.equal(status(), `Connecting to the bridge on localhost:${bridgePort}…`)
+  sockets[0].onclose({ code: 1006 })
+  assert.match(status(), /standalone bridge/i)
+  assert.match(status(), /Integrations/)
+  assert.doesNotMatch(status(), /retrying/)
 } else if (discovery === "ok") {
   // Through Maximal: one discovery request carrying the key, then the socket on
   // Maximal's own origin (never a bridge port), offering the same key.
