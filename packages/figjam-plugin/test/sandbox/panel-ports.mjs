@@ -179,10 +179,18 @@ if (!relayKey) {
   assert.ok(allowed.includes(new URL(sockets[0].url).origin.replace(/^http/, "ws")))
   assert.deepEqual(sockets[0].protocols, [relayKey])
   assert.equal(status(), `Connecting to the bridge on localhost:${bridgePort}…`)
-  sockets[0].onclose({ code: 1006 })
+  // Retire the failed socket so further scenarios start with the live one.
+  const failed = sockets.shift()
+  failed.readyState = 3
+  failed.onclose({ code: 1006 })
   assert.match(status(), /standalone bridge/i)
   assert.match(status(), /Integrations/)
   assert.doesNotMatch(status(), /retrying/)
+  vm.runInContext("retryNow()", context)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(sockets.length, 1, "manual retry opens one fresh standalone socket")
+  assert.notEqual(sockets[0], failed)
+  assert.equal(sockets[0].url, failed.url)
 } else if (discovery === "ok") {
   // Through Maximal: one discovery request carrying the key, then the socket on
   // Maximal's own origin (never a bridge port), offering the same key.
