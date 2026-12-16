@@ -80,12 +80,12 @@ use sidecar_runtime::{
     begin_exit, extract_error_reason, fetch_plugin_attention, fetch_rejection, fetch_setup_status,
     fetch_update_payload, kill_sidecar, manual_check_outcome, parse_attention_menu_id,
     parse_update_status, profile_data_override, read_preferred_port, runtime_event_channel,
-    spawn_sidecar, update_status_endpoint, AppDataDir, AppProfile, AppStatus, AttentionEntry,
-    CrashSupervisor, LastRejection, LastSidecarError, LatestUpdate, ManagedEndpoint, ManualCheck,
-    PluginAttention, RejectionSnapshot, RuntimeEvent, RuntimeExiting,
+    sidecar_env, spawn_sidecar, update_status_endpoint, AppDataDir, AppProfile, AppStatus,
+    AttentionEntry, CrashSupervisor, LastRejection, LastSidecarError, LatestUpdate,
+    ManagedEndpoint, ManualCheck, PluginAttention, RejectionSnapshot, RuntimeEvent, RuntimeExiting,
     SetupStatusResponse, ShellApiKey, Sidecar, SidecarEndpoint, SidecarFailureStop, SidecarHandoff,
     SidecarRestarting, SidecarState, TokenUsageEvent, UpdateCheck, UpdateSnapshot,
-    DASHBOARD_WINDOW_LABEL, LOOPBACK_HOST, SETTINGS_WINDOW_LABEL, UPDATE_PAGE_URL,
+    DASHBOARD_WINDOW_LABEL, SETTINGS_WINDOW_LABEL, UPDATE_PAGE_URL,
 };
 
 /// Brand-minimum time the splash stays on screen once the sidecar reaches a
@@ -3880,7 +3880,7 @@ fn ensure_windows_taskbar_window(app: &AppHandle) {
 }
 
 /// The profile-specific app-data root resolved once during setup and passed
-/// explicitly to every sidecar as `COPILOT_API_HOME`.
+/// explicitly to every sidecar as `MAXIMAL_CONFIG_DIR`.
 fn maximal_data_dir(app: &AppHandle) -> Option<PathBuf> {
     sidecar_runtime::app_data_dir(app)
 }
@@ -4586,18 +4586,14 @@ async fn uninstall_maximal(app: AppHandle, purge: bool) -> Result<(), String> {
     if purge {
         args.push("--purge".to_string());
     }
+    let data_dir = maximal_data_dir(&app)
+        .ok_or_else(|| "the app-data directory is not resolved".to_string())?;
     let command = app
         .shell()
         .sidecar("maximal")
         .map_err(|err| format!("could not build uninstall command: {err}"))?
         .args(args)
-        .env("HOST", LOOPBACK_HOST)
-        .env(
-            "COPILOT_API_HOME",
-            maximal_data_dir(&app)
-                .ok_or_else(|| "the app-data directory is not resolved".to_string())?
-                .as_os_str(),
-        );
+        .envs(sidecar_env(&data_dir));
     let output = command
         .output()
         .await
