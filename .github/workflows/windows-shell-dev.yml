@@ -260,10 +260,6 @@ jobs:
           $codexHome = Join-Path $fixtureRoot 'codex'
           New-Item -ItemType Directory -Force $maximalHome, $claudeHome, $codexHome | Out-Null
 
-          $models = Join-Path $maximalHome 'models'
-          New-Item -ItemType Directory -Force (Join-Path $models 'x.Modelfile') | Out-Null
-          'FROM smoke-base' | Set-Content (Join-Path $models 'good.Modelfile') -Encoding utf8
-
           $env:MAXIMAL_CONFIG_DIR = $maximalHome
           $env:CLAUDE_CONFIG_DIR = $claudeHome
           $env:CODEX_HOME = $codexHome
@@ -537,17 +533,6 @@ jobs:
             replacementPort = $replacementPort
           } | ConvertTo-Json | Set-Content dist/reinstall-pids.json
           Write-Host "replacement shell PID $replacementShellPid and sidecar PID $($replacementSidecar.ProcessId) are healthy"
-
-      - name: Verify installed sidecar reads only regular Modelfiles
-        shell: pwsh
-        run: |
-          $port = (Get-Content dist/reinstall-pids.json -Raw | ConvertFrom-Json).replacementPort
-          # This offline profile has no catalog, so inspect parsed files rather than available aliases.
-          $result = Invoke-RestMethod -Uri "http://127.0.0.1:$port/settings/api/modelfiles" -TimeoutSec 10
-          if ($result.files.Count -ne 1 -or $result.files[0].name -ne 'good' -or $result.files[0].from -ne 'smoke-base') {
-            throw "Expected only good.Modelfile with FROM smoke-base; found: $($result.files.name)"
-          }
-          Write-Host 'Installed sidecar parsed good.Modelfile and skipped directory x.Modelfile'
 
       # Exercise the ordinary Windows taskbar and X-close path before abrupt
       # containment. Startup must expose a minimized taskbar-eligible window
@@ -885,10 +870,29 @@ jobs:
 
           $shellPid = [int]$shellProcess.ProcessId
           $sidecarPid = [int]$sidecarProcess.ProcessId
-          $listenerPorts = @(
-            Get-NetTCPConnection -OwningProcess $sidecarPid -State Listen -ErrorAction SilentlyContinue |
-              Select-Object -ExpandProperty LocalPort -Unique
-          )
+          $deadline = (Get-Date).AddSeconds(60)
+          do {
+            $listenerPorts = @(
+              Get-NetTCPConnection -OwningProcess $sidecarPid -State Listen -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty LocalPort -Unique
+            )
+            if ($listenerPorts.Count -gt 0) { break }
+            Start-Sleep -Milliseconds 500
+          } while ((Get-Date) -lt $deadline)
+          if (-not $listenerPorts.Count) { throw "sidecar PID $sidecarPid did not open a listener" }
+
+          $models = Join-Path $env:MAXIMAL_CONFIG_DIR 'models'
+          New-Item -ItemType Directory -Force (Join-Path $models 'x.Modelfile') | Out-Null
+          'FROM smoke-base' | Set-Content (Join-Path $models 'good.Modelfile') -Encoding utf8
+
+          $port = $listenerPorts[0]
+          # This offline profile has no catalog, so inspect parsed files rather than available aliases.
+          $result = Invoke-RestMethod -Uri "http://127.0.0.1:$port/settings/api/modelfiles" -TimeoutSec 10
+          if ($result.files.Count -ne 1 -or $result.files[0].name -ne 'good' -or $result.files[0].from -ne 'smoke-base') {
+            throw "Expected only good.Modelfile with FROM smoke-base; found: $($result.files.name)"
+          }
+          Write-Host 'Installed sidecar parsed good.Modelfile and skipped directory x.Modelfile'
+
           [ordered]@{
             shellPid = $shellPid
             sidecarPid = $sidecarPid
