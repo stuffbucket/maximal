@@ -16,7 +16,7 @@ import { requestContext } from "~/lib/http/request-context"
 import { closeUsageStore, recordTokenUsageEvent } from "~/lib/token-usage"
 import { getNanoAiuSpend } from "~/lib/token-usage/spend"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const NOW = Date.parse("2026-11-10T12:00:00Z") // a Tuesday
 const AIU = 1_000_000_000
 

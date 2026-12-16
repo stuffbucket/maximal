@@ -172,7 +172,8 @@ export interface TokenUsageEventsPage {
   total_pages: number
 }
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+// Test-only: lets a test point the usage database at a fixture file.
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const DEFAULT_DB_FILENAME = "copilot-api.sqlite"
 
 let writeQueue: Promise<void> = Promise.resolve()

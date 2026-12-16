@@ -18,7 +18,7 @@ import { startTestGateway, type TestGateway } from "./helpers/plugins"
 // plugin host and Copilot provider, and a stubbed `fetch` as the only
 // upstream, answering the Messages turns and the decision models' endpoints.
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const originalFetch = globalThis.fetch
 const originalConfig = getConfig()
 const originalState = {

@@ -34,7 +34,7 @@ import { responsesRoutes } from "~/routes/responses/route"
 // upstream receives. Modelfiles live in the sandbox's app folder; the catalog
 // is seeded and the upstream is a swapped-in fetch, restored after each test.
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const originalFetch = globalThis.fetch
 const originalConfig = getConfig()
 const originalAnthropicApiKey = process.env.ANTHROPIC_API_KEY

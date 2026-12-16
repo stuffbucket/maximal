@@ -25,7 +25,7 @@ import { responsesRoutes } from "../src/routes/responses/route"
 import { resolveResponsesCompactThreshold } from "../src/routes/responses/utils"
 import { tokenUsageRoute } from "../src/routes/token-usage/route"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 
 const originalFetch = globalThis.fetch
 const originalConfig = getConfig()

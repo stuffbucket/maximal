@@ -31,7 +31,7 @@ import { closeUsageStore, recordTokenUsageEvent } from "~/lib/token-usage"
 import { settingsApiRoutes } from "~/routes/settings/api"
 import { budgetRoutes } from "~/routes/settings/budget"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const AIU = 1_000_000_000
 
 function buildApp(): Hono {

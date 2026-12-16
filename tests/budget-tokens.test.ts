@@ -297,7 +297,7 @@ describe("the sentences", () => {
   })
 })
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 
 interface Row {
   at?: number

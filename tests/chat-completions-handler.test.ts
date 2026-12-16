@@ -7,7 +7,7 @@ import { state } from "../src/lib/runtime-state/state"
 import { closeUsageStore } from "../src/lib/token-usage"
 import { completionRoutes } from "../src/routes/chat-completions/route"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const originalFetch = globalThis.fetch
 const originalConfig = getConfig()
 const originalState = {

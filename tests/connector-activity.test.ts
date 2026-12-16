@@ -320,13 +320,13 @@ describe("GET /token-usage/sessions: connector_activity", () => {
   beforeEach(async () => {
     await closeUsageStore()
     home = fs.mkdtempSync(path.join(os.tmpdir(), "maximal-connector-route-"))
-    process.env.COPILOT_API_SQLITE_DB_PATH = path.join(home, "usage.sqlite")
+    process.env.MAXIMAL_TEST_USAGE_DB_PATH = path.join(home, "usage.sqlite")
     __resetInFlightForTests()
   })
 
   afterEach(async () => {
     await closeUsageStore()
-    Reflect.deleteProperty(process.env, "COPILOT_API_SQLITE_DB_PATH")
+    Reflect.deleteProperty(process.env, "MAXIMAL_TEST_USAGE_DB_PATH")
     fs.rmSync(home, { recursive: true, force: true })
     for (const dispose of disposers.splice(0)) await dispose()
     setPluginGateway(undefined)

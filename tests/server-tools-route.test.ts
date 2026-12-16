@@ -29,7 +29,7 @@ import {
 // the real handler, the real plugin gateway composed from a fake plugin, the
 // native Messages transport, and a stubbed `fetch` as the only upstream.
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const originalFetch = globalThis.fetch
 const originalConfig = getConfig()
 const originalState = {

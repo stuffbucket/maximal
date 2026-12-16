@@ -28,7 +28,7 @@ import {
 } from "~/lib/token-usage"
 import { getNanoAiuSpend } from "~/lib/token-usage/spend"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const AIU = 1_000_000_000
 const NOON = Date.UTC(2026, 10, 11, 12, 0, 0)
 
