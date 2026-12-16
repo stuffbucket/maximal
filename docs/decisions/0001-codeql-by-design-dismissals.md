@@ -62,7 +62,7 @@ The current suppressed sites (grep `codeql\[` to enumerate):
 | `js/http-to-file-access` | `scripts/sync-homebrew-formula.ts` | Release tooling renders a formula |
 | `js/file-access-to-http` | `packages/figjam-layout/src/client.ts` | The opted-in pairing token, and layouts the operator passes as files, go only to the FigJam bridge: a fixed 127.0.0.1 host, a validated numeric port and no redirects |
 | `js/file-access-to-http` | `packages/figjam-bridge/test/pairing.test.ts` | Test reads a throwaway bridge's admin token from its temp data directory |
-| `js/client-side-request-forgery` | `packages/figjam-plugin/src/legacy/ui.html` | The panel fetches image URLs for the Figma sandbox; Figma enforces the manifest's `networkAccess` hosts as the iframe's CSP |
+| `js/client-side-request-forgery` | `packages/figjam-plugin/src/panel/sandbox.js` | The panel fetches image URLs for the Figma sandbox; Figma enforces the manifest's `networkAccess` hosts as the iframe's CSP |
 
 ## One HTTP mechanism owns token attachment
 
