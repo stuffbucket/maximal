@@ -16,7 +16,7 @@ function isSidecarPackage(name: string): boolean {
  * `packages/figjam-*` and `connector-kit` workspace.
  *
  * `plugin-figjam` imports the bridge and the Figma plugin build, and the
- * plugin build embeds `src/legacy/code.js` and `ui.html` as text, so those
+ * plugin build embeds the sandbox and panel sources as text, so those
  * packages (and `figjam-plugin/scripts/build.ts`) are part of the binary even
  * though nothing under `src/` of the root imports them directly.
  */

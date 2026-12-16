@@ -109,7 +109,7 @@ export function resolveContextWindow(input: {
   const { limits } = model.capabilities
   const ceilingTokens = limits.max_prompt_tokens ?? null
   // The value /v1/models serves as `max_input_tokens`.
-  const listed = limits.max_context_window_tokens ?? limits.max_prompt_tokens
+  const listed = limits.max_prompt_tokens ?? limits.max_context_window_tokens
 
   if (client === "codex") {
     return codexWindow({ model, listed, codexCatalog, maximalCompacts })

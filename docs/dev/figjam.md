@@ -9,14 +9,24 @@ read and change the board through the same tools.
 
 | Package | What it holds |
 |---|---|
-| `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/legacy/code.js`), the panel (`src/legacy/ui.html`), and `scripts/build.ts`, which writes an importable plugin folder. |
+| `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/sandbox/`), the panel (`src/panel/`), and `scripts/build.ts`, which writes an importable plugin folder. |
 | `packages/figjam-bridge` | The bridge (`src/server.ts`, HTTP and WebSocket, preferred port 4150, walking upward when it is taken; `src/bridge.ts` is its CLI entry), the chat store (`src/chats-store.ts`, SQLite with FTS5) and the `figjam` CLI (`src/cli.ts`). |
 | `packages/plugin-figjam` | The built-in Maximal plugin (an `extension`, off by default) that runs the bridge in-process, writes the Figma development plugin and approves panels from Integrations. |
 | `packages/figjam-layout` | Layout and edge routing for boards. The recommended pipeline is plain TypeScript; the older baseline strategies use elkjs and libavoid-js. |
 
-The sandbox and panel are still the single-file sources they started as. The
-build embeds them (text imports, so a compiled Maximal can write the plugin without the source tree), stamps `PLUGIN_VERSION` from
-`packages/figjam-plugin/package.json`, and writes `manifest.json`.
+The plugin still ships as `code.js`, `ui.html` and `manifest.json`. The host
+embeds all inputs as text so a compiled Maximal needs no source tree. The build
+stamps `PLUGIN_VERSION` from `packages/figjam-plugin/package.json`.
+
+- `scripts/sandbox-sources.ts` orders the classic scripts. Register each tool
+  beside its schema. Keep registration order stable: it is the panel's tool list.
+  Use sandbox-compatible syntax (see `src/sandbox/startup.js`).
+- `src/panel/index.html` is the frame. `scripts/panel.ts` inlines the CSS and
+  orders the panel scripts for both Storybook and Maximal. Add new files to the
+  host's static imports in `scripts/panel-sources.ts` too.
+- Keep private helpers and mutable state in the owning closure. Shared primitives
+  such as sandbox geometry and panel state stay in their runtime's common scope.
+  Register listeners after their dependencies and keep panel initialization last.
 
 ## Use it from Maximal
 
@@ -310,7 +320,9 @@ Figma's REST API can't resolve comments, and there are no delete tools.
 
 ## The bridge
 
-Developers can run the bridge without Maximal's plugin. It's then reachable
+For ordinary development use `bun run app:dev` and set up FigJam in that
+profile’s Settings → Integrations. To work on the bridge by itself, explicitly
+start `bun run figjam:bridge` in a foreground terminal. It's then reachable
 only by the CLI and agents, and by the panel of the plugin it writes (see "How
 the panel reaches the bridge"). Running both is fine: whichever starts second
 walks upward from 4150 to a free port, so point the CLI at the one you mean
@@ -325,16 +337,20 @@ bun run figjam -- tools               # tool schemas, as the plugin reports them
 bun run figjam -- get_board '{}' --board <name>
 ```
 
-`bun run figjam:bridge` also writes the development plugin for this run into
-`packages/figjam-plugin/dist/dev` (`MAXIMAL_FIGJAM_PLUGIN_OUT` overrides), stamped
-with the bridge's port (so its manifest allows that socket) and relay key. Import that `manifest.json`; after
-restarting the bridge, run the plugin again.
+The terminal prints the standalone PID, owner (parent PID), port and manifest
+path. **Ctrl+C in that terminal** stops only this bridge, even with open boards.
+Close your panels first to avoid interrupting calls. The bridge also stops after
+30 minutes without connected boards or pending approvals. If the parent exits
+or the terminal hangs up, it stops at the next check (every two seconds) with
+no boards or pending approvals. A connected board keeps it alive even when
+nobody is making calls. These limits do not apply to the app.
 
-`bun run figjam:build` writes to the same `dist/dev` by default, without a
-key. Whichever ran last wins: a `figjam:build` (or `--watch` rebuild) after
-starting the bridge leaves a panel that can't connect, and starting the
-bridge overwrites an unkeyed build. Run `figjam:build` with `--out`, or the
-bridge with `MAXIMAL_FIGJAM_PLUGIN_OUT`, to keep them apart.
+Import `packages/figjam-plugin/dist/standalone/<port>/manifest.json` from the
+printed path. A restart changes the key: run the plugin again, or import the
+new manifest if the port changed. To switch back, import the app profile’s
+manifest instead. `figjam:build` and watch builds still use `dist/dev` and
+cannot overwrite this panel by default. If you set `MAXIMAL_FIGJAM_PLUGIN_OUT`,
+choose a directory dedicated to that bridge.
 
 ### Who can connect
 

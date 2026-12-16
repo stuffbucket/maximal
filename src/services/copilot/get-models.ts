@@ -141,25 +141,8 @@ export function normalizeModelsResponse(raw: unknown): ModelsResponse {
   return {
     ...parsed,
     object: typeof parsed.object === "string" ? parsed.object : "list",
-    data: parsed.data.map((model) => parseModel(model)),
+    data: parsed.data.map((model) => normalizeModel(modelSchema.parse(model))),
   }
-}
-
-function parseModel(raw: unknown): Model {
-  const parsed = modelSchema.parse(raw)
-  const capabilities = parsed.capabilities ?? {}
-  return normalizeModel({
-    ...parsed,
-    capabilities: {
-      ...capabilities,
-      family: capabilities.family ?? "",
-      type: capabilities.type ?? "",
-      tokenizer: capabilities.tokenizer ?? "o200k_base",
-      object: capabilities.object ?? "model_capabilities",
-      limits: capabilities.limits ?? {},
-      supports: capabilities.supports ?? {},
-    },
-  })
 }
 
 /**
@@ -177,12 +160,16 @@ function parseModel(raw: unknown): Model {
  * number. The principle: secondary metadata gaps degrade gracefully; they
  * never error out the critical path.
  */
-export function normalizeModel(raw: Model): Model {
-  const capabilities =
-    (raw as { capabilities?: Partial<ModelCapabilities> }).capabilities ?? {}
+export function normalizeModel(
+  raw: Omit<Model, "capabilities"> & {
+    capabilities?: Partial<ModelCapabilities>
+  },
+): Model {
+  const capabilities = raw.capabilities ?? {}
   return {
     ...raw,
     capabilities: {
+      ...capabilities,
       family: capabilities.family ?? "",
       type: capabilities.type ?? "",
       tokenizer: capabilities.tokenizer ?? "o200k_base",

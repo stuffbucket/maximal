@@ -193,7 +193,7 @@ describe("resolveContextWindow", () => {
       max_prompt_tokens: 128000,
     })
     const expected: RequestContextWindow = {
-      windowTokens: 200000,
+      windowTokens: 128000,
       ceilingTokens: 128000,
       compactAtTokens: null,
       source: "model-listing",
@@ -262,7 +262,7 @@ describe("resolveContextWindow", () => {
         longContext: false,
       }),
     ).toEqual({
-      windowTokens: 200000,
+      windowTokens: 128000,
       ceilingTokens: 128000,
       compactAtTokens: null,
       source: "models-endpoint",

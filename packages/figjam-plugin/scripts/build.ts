@@ -3,12 +3,8 @@ import { watch } from "node:fs"
  * Builds the FigJam agent plugin into a folder Figma can import:
  * `code.js` (sandbox), `ui.html` (panel) and `manifest.json`.
  *
- * Today the sources are the single-file `src/legacy/code.js` and
- * `src/legacy/ui.html`, copied through unchanged except for the version
- * stamp in code.js and the build line in ui.html (`PANEL_BUILD`: the Maximal
- * and bridge ports and, when the process hosting the bridge builds it, that
- * bridge's relay key). Splitting them into modules happens behind this same
- * entry point.
+ * Domain scripts are embedded as text and assembled in registration order.
+ * Only the version and panel configuration are stamped here.
  *
  * A build from this command carries no relay key, so its panel can't open
  * the bridge socket: the bridge's host (Maximal's FigJam plugin, or
@@ -26,17 +22,8 @@ import path from "node:path"
 // Embedded when bundled, so a compiled Maximal can write the plugin without
 // the repo's source tree beside it.
 import packageJson from "../package.json" with { type: "json" }
-import codeSource from "../src/legacy/code.js" with { type: "text" }
-import uiSource from "../src/legacy/ui.html" with { type: "text" }
-
-// The text imports are typed as a module (code.js) or a bundle (ui.html); at
-// runtime Bun gives the file's text.
-function embeddedText(source: unknown, name: string): string {
-  if (typeof source !== "string") {
-    throw new TypeError(`The embedded ${name} is not text.`)
-  }
-  return source
-}
+import { uiSource } from "./panel-sources"
+import { codeSource } from "./sandbox-sources"
 
 const PACKAGE_DIR = path.resolve(import.meta.dir, "..")
 const SOURCE_DIR = path.join(PACKAGE_DIR, "src")
@@ -283,11 +270,8 @@ export async function renderPlugin(
   const version = await readPackageVersion()
   const resolved = resolveBuildOptions(options)
   return {
-    "code.js": stampVersion(embeddedText(codeSource, "code.js"), version),
-    "ui.html": stampPanel(
-      embeddedText(uiSource, "ui.html"),
-      panelBuild(resolved),
-    ),
+    "code.js": stampVersion(codeSource, version),
+    "ui.html": stampPanel(uiSource, panelBuild(resolved)),
     "manifest.json": `${JSON.stringify(pluginManifest(resolved), null, 2)}\n`,
   }
 }
