@@ -29,8 +29,8 @@ export function parseToolCallArguments(
     if (parsed && typeof parsed === "object") {
       return parsed as Record<string, unknown>
     }
-  } catch (error) {
-    consola.warn("Failed to parse tool call arguments", { error, rawArguments })
+  } catch {
+    consola.warn("Failed to parse tool call arguments")
   }
 
   return { raw_arguments: rawArguments }

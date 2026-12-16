@@ -24,6 +24,7 @@ import {
   type AnthropicMessagesPayload,
   type AnthropicStreamState,
 } from "~/lib/models/anthropic-types"
+import { COMPACT_REQUEST } from "~/lib/models/compact"
 import { debugJson, debugJsonTail, debugLazy } from "~/lib/platform/logger"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
 import {
@@ -71,6 +72,7 @@ import {
   translateToOpenAI,
 } from "./non-stream-translation"
 import { prepareMessagesApiPayload } from "./preprocess"
+import { ResponsesDiagnostics } from "./responses-diagnostics"
 import { emitStreamError } from "./stream-error"
 import { createStreamKeepAlive } from "./stream-keepalive"
 import { translateChunkToAnthropicEvents } from "./stream-translation"
@@ -209,15 +211,16 @@ function streamResponsesApi(
   response: ResponsesStream,
   input: {
     logger: ConsolaInstance
+    diagnostics: ResponsesDiagnostics
     keepAliveIntervalMs?: number
     hold: BudgetHold
     recordUsage: BudgetUsagePreparer
   },
 ): Response {
-  const { logger, keepAliveIntervalMs, hold, recordUsage } = input
-  logger.debug("Streaming response from Copilot (Responses API)")
+  const { logger, keepAliveIntervalMs, hold, recordUsage, diagnostics } = input
   return streamSSE(c, async (stream) => {
     const keepAlive = createStreamKeepAlive(stream, keepAliveIntervalMs)
+    stream.onAbort(() => diagnostics.finish("sse", "cancelled"))
     const streamState = createResponsesStreamState()
     let usage: UsageTokens = {}
 
@@ -230,8 +233,8 @@ function streamResponsesApi(
         const data = chunk.data
         if (!data) continue
 
-        debugLazy(logger, () => ["Responses raw stream event:", data])
         const responseEvent: unknown = JSON.parse(data)
+        diagnostics.upstream(responseEvent)
         const terminalUsage = usageFromResponsesTerminalEvent(responseEvent)
         if (terminalUsage) usage = terminalUsage
 
@@ -240,17 +243,17 @@ function streamResponsesApi(
           streamState,
         )) {
           const eventData = JSON.stringify(event)
-          debugLazy(logger, () => ["Translated Anthropic event:", eventData])
+          diagnostics.translated(event)
           await keepAlive.writeSSE({ event: event.type, data: eventData })
         }
 
         if (streamState.messageCompleted) {
-          logger.debug("Message completed, ending stream")
           break
         }
       }
     } catch (error) {
       keepAlive.stop()
+      diagnostics.finish("sse", stream.aborted ? "cancelled" : "error")
       await emitStreamError(stream, logger, { error, flow: "responses" })
       await finishBudgetUsage(hold, recordUsage, {
         usage,
@@ -258,6 +261,7 @@ function streamResponsesApi(
       })
       return
     } finally {
+      diagnostics.finish("sse", stream.aborted ? "cancelled" : undefined)
       keepAlive.stop()
     }
 
@@ -318,17 +322,26 @@ export const handleWithResponsesApi = async (
 
   compactInputByLatestCompaction(responsesPayload)
 
-  debugJson(logger, "Translated Responses payload:", responsesPayload)
+  const diagnostics = new ResponsesDiagnostics(
+    responsesPayload,
+    options.compactType === COMPACT_REQUEST,
+    logger,
+  )
 
   const { vision, initiator } = getResponsesRequestOptions(responsesPayload)
   let response: Awaited<ReturnType<typeof createResponses>>
   try {
     response = await createResponses(responsesPayload, {
+      onSerialized: diagnostics.serialized,
       vision,
       initiator,
       ...requestOptions,
     })
   } catch (error) {
+    diagnostics.finish(
+      responsesPayload.stream ? "sse" : "json",
+      c.req.raw.signal.aborted ? "cancelled" : "error",
+    )
     await options.hold.unreconcile("usage-missing")
     throw error
   }
@@ -336,6 +349,7 @@ export const handleWithResponsesApi = async (
   if (responsesPayload.stream && isAsyncIterable(response)) {
     return streamResponsesApi(c, response, {
       logger,
+      diagnostics,
       keepAliveIntervalMs,
       hold: options.hold,
       recordUsage,
@@ -343,7 +357,7 @@ export const handleWithResponsesApi = async (
   }
 
   return await finishNonStreamingResponses(c, response as ResponsesResult, {
-    logger,
+    diagnostics,
     hold: options.hold,
     recordUsage,
   })
@@ -373,26 +387,22 @@ async function finishNonStreamingResponses(
   c: Context,
   result: ResponsesResult,
   deps: {
-    logger: ConsolaInstance
+    diagnostics: ResponsesDiagnostics
     hold: BudgetHold
     recordUsage: (
       usage: UsageTokens,
     ) => ReturnType<typeof prepareCopilotTokenUsageEvent>
   },
 ): Promise<Response> {
-  const { logger, hold, recordUsage } = deps
-  debugJsonTail(logger, "Non-streaming Responses result:", {
-    value: result,
-    tailLength: 400,
-  })
+  const { diagnostics, hold, recordUsage } = deps
   const anthropicResponse = translateResponsesResultToAnthropic(result)
+  diagnostics.ordinary(result, anthropicResponse)
   await finishBudgetUsage(hold, recordUsage, {
     usage: withCopilotCost(
       normalizeResponsesUsage(result.usage),
       result.copilot_usage,
     ),
   })
-  debugJson(logger, "Translated Anthropic response:", anthropicResponse)
   return c.json(anthropicResponse)
 }
 
