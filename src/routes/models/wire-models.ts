@@ -94,7 +94,7 @@ function toDiscoveryMetadata(model: Model): DiscoveryMetadata {
     display_name: model.name,
     ...(model.description ? { description: model.description } : {}),
     max_input_tokens:
-      limits.max_context_window_tokens ?? limits.max_prompt_tokens ?? 0,
+      limits.max_prompt_tokens ?? limits.max_context_window_tokens ?? 0,
     max_tokens: limits.max_output_tokens ?? 0,
   }
 }
