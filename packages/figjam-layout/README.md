@@ -18,17 +18,22 @@ routes monotone inside families only: a cross-family route may be non-monotone w
 ≤ 1.25× with ≤ 4 bends. Its `plan.json` has the same shape as `plan`'s, so
 `build out/map/plan.json lanes` builds it.
 
-**Board:** commands that talk to the bridge (`fetch`, `build`) need `FIGJAM_BOARD` set to the
-board's name or id. There is no default, because the bridge can serve several FigJam files.
+**Board:** commands that talk to the bridge (`fetch`, `build`) need `MAXIMAL_FIGJAM_BOARD` set to
+the board's name or id. There is no default, because the bridge can serve several FigJam files.
 
 **Bridge auth:** the CLI and `build` send no token by default. The pairing token is a credential
 for the whole bridge, so using it is opt-in. `token.ts` resolves it and `client.ts`
 only sends what it is given:
-- `FIGJAM_TOKEN=<value>` passes the token directly.
-- `FIGJAM_USE_PAIRING_TOKEN=1` reads `<data>/figjam/pairing-token`. `<data>` is the bridge's data
-  directory (`dataDir()` in `figjam-bridge/src/data-dir.ts`): the same rules as in
-  `docs/dev/figjam.md`, so `COPILOT_API_HOME`, else `%APPDATA%\maximal` on Windows,
-  `$XDG_DATA_HOME/maximal`, or `~/.local/share/maximal`.
+- `MAXIMAL_FIGJAM_TOKEN=<value>` passes the token directly.
+- `MAXIMAL_FIGJAM_USE_PAIRING_TOKEN=1` reads `<data>/figjam/pairing-token`. `<data>` is the
+  bridge's data directory (`dataDir()` in `figjam-bridge/src/data-dir.ts`): the same rules as in
+  `docs/dev/figjam.md`, so `MAXIMAL_CONFIG_DIR`, else `%APPDATA%\maximal` on Windows, or
+  `~/.local/share/maximal`.
+
+**Environment:** `MAXIMAL_FIGJAM_BRIDGE_PORT` (default 4150) and `MAXIMAL_FIGJAM_AGENT` (default
+`layout`) also apply; `MAXIMAL_FIGJAM_LAYOUT_FORCE=1` lets `build` past failed hard checks. The old
+names (`FIGJAM_*`, `LAYOUT_FORCE`, `LAYOUT_CROSS_COST`, `LANES_DEBUG`, `COPILOT_API_HOME`) still
+work with a warning on stderr; the full list is in `docs/dev/figjam.md` → *Environment variables*.
 
 **Input:** `fixtures/map-8-248.live.json`, from a `board_tree` read of 8:248. It has 85 cards,
 101 edges and 6 family sections, and the legend is kept as a no-go block. Edge kinds come from

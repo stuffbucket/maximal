@@ -28,13 +28,16 @@
  * need it: they pair by approval (the name is the panel's instance name,
  * shown in Figma's window title, e.g. "Agent · grumpy-urchin").
  *
- * Options: --port <n> (default $FIGJAM_BRIDGE_PORT or 4150), --inline (keep
- * export base64 in the output), --board <id | file key | name> (default
- * $FIGJAM_BOARD; needed when more than one board is connected), --agent
- * <name> (default $FIGJAM_AGENT or "cli"; tags this agent's changes and claims).
+ * Options: --port <n> (default $MAXIMAL_FIGJAM_BRIDGE_PORT or 4150), --inline
+ * (keep export base64 in the output), --board <id | file key | name> (default
+ * $MAXIMAL_FIGJAM_BOARD; needed when more than one board is connected), --agent
+ * <name> (default $MAXIMAL_FIGJAM_AGENT or "cli"; tags this agent's changes and
+ * claims). Flags beat the environment. The old FIGJAM_* names still work, with
+ * a warning on stderr (see env.ts).
  */
 
 import { loadPairingToken, pairingTokenPath } from "./chats-store"
+import { envVar } from "./env"
 
 // The port goes into the 127.0.0.1 URL that carries the pairing token, so it
 // must be a bare port number.
@@ -49,10 +52,12 @@ function bridgePort(raw: string): number {
 }
 
 const args = process.argv.slice(2)
-let port = bridgePort(process.env.FIGJAM_BRIDGE_PORT ?? "4150")
+let port = bridgePort(
+  envVar("MAXIMAL_FIGJAM_BRIDGE_PORT", "FIGJAM_BRIDGE_PORT") ?? "4150",
+)
 let inline = false
-let board = process.env.FIGJAM_BOARD || undefined
-let agent = process.env.FIGJAM_AGENT || "cli"
+let board = envVar("MAXIMAL_FIGJAM_BOARD", "FIGJAM_BOARD") || undefined
+let agent = envVar("MAXIMAL_FIGJAM_AGENT", "FIGJAM_AGENT") || "cli"
 let since: number | undefined
 let follow = false
 let rotate = false

@@ -8,6 +8,7 @@
   "exports": {
     "./chats-store": "./src/chats-store.ts",
     "./data-dir": "./src/data-dir.ts",
+    "./env": "./src/env.ts",
     "./server": "./src/server.ts"
   },
   "bin": {

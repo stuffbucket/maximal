@@ -1,7 +1,9 @@
-import type { GlobalPlan } from "./global"
-
 // Doors for the "lanes" router: one window per (section, other section) on the section border,
 // aligned when the sections face, with one slot per edge so lanes nest instead of crossing.
+import { envVar } from "@stuffbucket/maximal-figjam-bridge/env"
+
+import type { GlobalPlan } from "./global"
+
 import { sectionOf } from "./engine"
 import {
   OPP,
@@ -336,7 +338,7 @@ export function placeWindows(b: Board, pr: Pairs): Array<Window> {
   const windows: Array<Window> = []
   if (b.opts.plan) windows.push(...planWindows(b, pr, b.opts.plan))
   else for (const k of pr.pairs.keys()) windows.push(...pairWindows(b, pr, k))
-  if (process.env.LANES_DEBUG)
+  if (envVar("MAXIMAL_FIGJAM_LANES_DEBUG", "LANES_DEBUG"))
     for (const w of windows)
       console.error(
         "win",

@@ -6,7 +6,7 @@
  * A panel opens the bridge socket only with this run's relay key, so the CLI
  * writes the Figma development plugin itself, stamped with that key and the
  * bridge's port: into the figjam-plugin package's `dist/dev` (what
- * `bun run figjam:build` writes), or `FIGJAM_PLUGIN_OUT`. Restarting the
+ * `bun run figjam:build` writes), or `MAXIMAL_FIGJAM_PLUGIN_OUT`. Restarting the
  * bridge makes a new key; run the plugin again in Figma to pick it up.
  */
 import {
@@ -15,11 +15,14 @@ import {
 } from "@stuffbucket/maximal-figjam-plugin/build"
 import path from "node:path"
 
+import { envVar } from "./env"
 import { startBridge } from "./server"
 
 if (import.meta.main) {
   const bridge = await startBridge()
-  const outDir = path.resolve(process.env.FIGJAM_PLUGIN_OUT ?? defaultOutDir())
+  const outDir = path.resolve(
+    envVar("MAXIMAL_FIGJAM_PLUGIN_OUT", "FIGJAM_PLUGIN_OUT") ?? defaultOutDir(),
+  )
   try {
     await buildPlugin({
       outDir,
