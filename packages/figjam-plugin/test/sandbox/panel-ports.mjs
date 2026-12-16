@@ -89,7 +89,8 @@ class FakeSocket {
   static OPEN = 1
   readyState = 0
   constructor(url, protocols) { this.url = url; this.protocols = protocols; sockets.push(this) }
-  send() {}
+  sent = []
+  send(text) { this.sent.push(JSON.parse(text)) }
   close() {}
 }
 
@@ -225,6 +226,30 @@ assert.equal(elements.baseUrl.value, `http://localhost:${maximalPort}`)
 
 // The static markup carries no port, so nothing wrong shows before the script runs.
 assert.ok(!/localhost:\d+/.test(html.replace(script, "")), "ui.html markup must not hard-code a port")
+
+if (relayKey && bridgePort > 0) {
+  const send = (ws, message) => ws.onmessage({ data: JSON.stringify(message) })
+  const first = sockets[0]
+  first.readyState = FakeSocket.OPEN
+  first.onopen()
+  await send(first, { type: "paired" })
+  const call = send(first, { type: "tool", id: "r42", name: "list_pages" })
+  const tool = posted.find(m => m.pluginMessage.type === "tool").pluginMessage
+  first.readyState = 3
+  first.onclose({ code: 1006 })
+  vm.runInContext("retryBridge()", context)
+  await new Promise(resolve => setImmediate(resolve))
+  const next = sockets[1]
+  next.readyState = FakeSocket.OPEN
+  next.onopen()
+  assert.equal(next.sent[0].priorToolId, "r42")
+  // Finishing during pairing must not leave a stale block or replay old data.
+  win.onmessage({ source: win.parent, data: { pluginMessage: { type: "tool-result", id: tool.id, ok: true, result: {} } } })
+  await call
+  await send(next, { type: "paired" })
+  assert.ok(next.sent.some(m => m.type === "prior-tool" && m.priorToolId === null))
+  assert.ok(!next.sent.some(m => m.type === "tool-result"))
+}
 
 console.log(`panel ports ${maximalPort}/${bridgePort} ${relayKey ? "keyed" : "unkeyed"} ${discovery} ok`)
 process.exit(0)

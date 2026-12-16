@@ -233,4 +233,53 @@ describe("bridge tool activity", () => {
     answer(received[offset + 2].id)
     expect((await next).status).toBe(200)
   })
+
+  test("reconnecting while a timed-out tool runs keeps writes blocked until it finishes", async () => {
+    const session = handle.status().boards[0].id
+    const call = (name = "create_shape") =>
+      fetch(`http://127.0.0.1:${handle.port}/tool`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name }),
+      })
+    const offset = received.length
+    expect((await call()).status).toBe(504)
+    const priorToolId = received[offset].id
+    ws.close()
+    await until(() => handle.status().boards.length === 0)
+    const next = new WebSocket(`ws://127.0.0.1:${handle.port}/plugin`, [
+      handle.relayKey,
+    ])
+    next.addEventListener("open", () => {
+      next.send(
+        JSON.stringify({
+          type: "hello",
+          session,
+          board: { boardId: "act1" },
+          priorToolId,
+        }),
+      )
+    })
+    const sent: Array<string> = []
+    next.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data)) as { type: string; id: string }
+      if (msg.type === "tool") {
+        sent.push(msg.id)
+        next.send(JSON.stringify({ type: "tool-result", id: msg.id, ok: true }))
+      }
+    })
+    await until(() => handle.status().pending.length === 1)
+    await handle.approve(session)
+    await until(() => handle.status().boards.length === 1)
+    const retry = await call()
+    expect(retry.status).toBe(409)
+    expect(await retry.json()).toMatchObject({ code: "busy", id: priorToolId })
+    expect(sent).toHaveLength(0)
+    next.send(JSON.stringify({ type: "prior-tool", priorToolId: null }))
+    // A read on the same socket orders the next write after the drain notice.
+    expect((await call("list_pages")).status).toBe(200)
+    expect((await call()).status).toBe(200)
+    expect(sent).toHaveLength(2)
+    next.close()
+  })
 })
