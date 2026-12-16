@@ -106,6 +106,34 @@ async function call(name, input, actor) {
   assert.deepEqual(pA.children.map(n => n.name), ["onCurrent"])
   assert.equal(figma.currentPage, pA); assert.equal(ctx.TARGET_PAGE, null)
 
+  // Retry while the first create holds the page lock, before it can stamp a node.
+  for (const batched of [false, true]) {
+    const count = pB.children.length
+    const loading = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    const load = pB.loadAsync
+    pB.loadAsync = () => { loading.resolve(); return resume.promise }
+    const create = async () => {
+      const input = { pageId: pB.id, text: "retry", clientId: batched ? "batch-retry" : "direct-retry" }
+      const reply = batched ? await call("batch", { calls: [{ name: "create_shape", input }] }) : await call("create_shape", input)
+      assert.ok(reply.ok, reply.error)
+      if (!batched) return reply.result
+      const [inner] = reply.result.results
+      assert.ok(inner.ok, inner.error)
+      return inner.result
+    }
+    const original = create()
+    await Promise.race([loading.promise, original.then(() => assert.fail("create finished without loading its page"))])
+    pB.loadAsync = load
+    const retry = create()
+    resume.resolve()
+    const [made, reused] = await Promise.all([original, retry])
+    assert.equal(pB.children.length, count + 1)
+    assert.equal(made.id, pB.children[count].id)
+    assert.equal(reused.id, made.id)
+    assert.equal(reused.changed, false)
+  }
+
   // clientId idempotence is per acted-on page
   const k1 = await call("create_shape", { text: "k", pageId: "0:3", clientId: "same" })
   const k2 = await call("create_shape", { text: "k", pageId: "0:3", clientId: "same" })

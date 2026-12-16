@@ -50,19 +50,25 @@ beforeAll(async () => {
       events.push(event)
     },
   })
-  ws = new WebSocket(`ws://127.0.0.1:${handle.port}/plugin`, [handle.relayKey])
-  ws.addEventListener("open", () => {
-    ws.send(
+  ws = await connectPanel("activity-panel")
+})
+
+async function connectPanel(session: string): Promise<WebSocket> {
+  const panel = new WebSocket(`ws://127.0.0.1:${handle.port}/plugin`, [
+    handle.relayKey,
+  ])
+  panel.addEventListener("open", () => {
+    panel.send(
       JSON.stringify({
         type: "hello",
-        session: "activity-panel",
+        session,
         board: { name: "Activity board", boardId: "act1", fileKey: "kact1" },
         plugin: { version: "test" },
         tools: [],
       }),
     )
   })
-  ws.addEventListener("message", (event) => {
+  panel.addEventListener("message", (event) => {
     const message = JSON.parse(String(event.data)) as {
       type: string
       id?: string
@@ -73,9 +79,18 @@ beforeAll(async () => {
     received.push({ id, name })
   })
   await until(() => handle.status().pending.length === 1)
-  await handle.approve("activity-panel")
-  await until(() => handle.status().boards.length === 1)
-})
+  expect((await handle.approve(session)).ok).toBe(true)
+  await until(() => handle.status().boards.some((b) => b.id === session))
+  return panel
+}
+
+function post(route: string, body: object): Promise<Response> {
+  return fetch(`http://127.0.0.1:${handle.port}/${route}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  })
+}
 
 afterAll(async () => {
   ws.close()
@@ -179,6 +194,57 @@ describe("bridge tool activity", () => {
     } finally {
       setSystemTime()
     }
+  })
+
+  test("reads pass a held write and a new claim blocks the waiting writer", async () => {
+    const offset = received.length
+    const first = post("tool", { name: "create_shape", agent: "owner" })
+    await until(() => received.length === offset + 1)
+    const update = { name: "update_node", input: { id: "2:1" }, agent: "other" }
+    const queued = post("tool", update)
+    const read = post("tool", { name: "list_pages" })
+    await until(() => received.length >= offset + 2)
+    expect(received[offset + 1].name).toBe("list_pages")
+    answer(received[offset + 1].id)
+    expect((await read).status).toBe(200)
+
+    const claim = await post("claims", { agent: "owner", ids: ["2:1"] })
+    expect(claim.status).toBe(200)
+    answer(received[offset].id)
+    expect((await first).status).toBe(200)
+    for (const response of [await queued, await post("tool", update)]) {
+      expect(response.status).toBe(409)
+      expect(await response.json()).toMatchObject({
+        code: "claimed",
+        claim: { agent: "owner", ids: ["2:1"] },
+      })
+    }
+    expect(received).toHaveLength(offset + 2)
+    expect(handle.status().activity.inFlight).toBe(0)
+  })
+
+  test("a new panel on the same board interrupts the pending call and takes over", async () => {
+    const offset = received.length
+    const pending = post("tool", { name: "get_board" })
+    await until(() => received.length === offset + 1)
+    const replacement = await connectPanel("replacement-panel")
+    const previous = ws
+    ws = replacement
+    const interrupted = await pending
+    expect(interrupted.status).toBe(503)
+    expect(await interrupted.json()).toMatchObject({
+      board: "activity-panel",
+      error: "The board reconnected from a new panel.",
+    })
+    await until(() => previous.readyState === WebSocket.CLOSED)
+    expect(handle.status().boards.map((b) => b.id)).toEqual([
+      "replacement-panel",
+    ])
+    expect(handle.status().activity.inFlight).toBe(0)
+    const next = post("tool", { name: "get_board" })
+    await until(() => received.length === offset + 2)
+    answer(received[offset + 1].id)
+    expect((await next).status).toBe(200)
   })
 
   test("a tool name is bounded", async () => {
