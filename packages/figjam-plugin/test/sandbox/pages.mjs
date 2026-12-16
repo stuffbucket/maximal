@@ -110,5 +110,19 @@ async function call(name, input, actor) {
   const k1 = await call("create_shape", { text: "k", pageId: "0:3", clientId: "same" })
   const k2 = await call("create_shape", { text: "k", pageId: "0:3", clientId: "same" })
   assert.ok(k1.ok && k2.ok); assert.equal(k2.result.changed, false); assert.equal(k2.result.id, k1.result.id)
+  // A stalled holder must not let a timed-out waiter run later or steal its lock.
+  let release
+  const held = ctx.withPageLock(true, () => new Promise(resolve => { release = resolve }))
+  await Promise.resolve()
+  ctx.setTimeout = fn => setTimeout(fn, 10)
+  const blocked = await Promise.race([call("list_pages", {}), delay(200)])
+  assert.equal(blocked?.code, "timeout")
+  assert.equal((await call("create_shape", { pageId: "0:2" })).code, "timeout")
+  ctx.setTimeout = setTimeout
+  const beforeRelease = pB.children.length
+  release()
+  await held
+  assert.equal((await call("list_pages", {})).ok, true)
+  assert.equal(pB.children.length, beforeRelease)
   console.log("all page-targeting checks passed")
 })().catch(e => { console.error(e); process.exit(1) })

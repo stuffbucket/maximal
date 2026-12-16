@@ -1091,25 +1091,32 @@ function pageLockPump() {
       pageLock.writer = true
     } else pageLock.readers++
     pageLock.waiting.shift()
+    clearTimeout(next.timer)
     next.resolve()
   }
 }
 function withPageLock(exclusive, fn) {
-  return new Promise(function (resolve) {
-    pageLock.waiting.push({ exclusive: exclusive, resolve: resolve })
+  return new Promise(function (resolve, reject) {
+    var waiter = { exclusive: exclusive, resolve: resolve }
+    // Expire only waiters. A running tool owns TARGET_PAGE until it settles.
+    waiter.timer = setTimeout(function () {
+      var i = pageLock.waiting.indexOf(waiter)
+      if (i < 0) return
+      pageLock.waiting.splice(i, 1)
+      reject(toolError("timeout", "Timed out waiting for the page lock."))
+      pageLockPump()
+    }, FIGMA_API_TIMEOUT_MS)
+    pageLock.waiting.push(waiter)
     pageLockPump()
-  }).then(fn).then(function (value) {
-    release()
-    return value
-  }, function (error) {
-    release()
-    throw error
+  }).then(async function () {
+    try {
+      return await fn()
+    } finally {
+      if (exclusive) pageLock.writer = false
+      else pageLock.readers--
+      pageLockPump()
+    }
   })
-  function release() {
-    if (exclusive) pageLock.writer = false
-    else pageLock.readers--
-    pageLockPump()
-  }
 }
 
 function wantsPage(name, input) {
@@ -6079,8 +6086,10 @@ figma.ui.onmessage = async function (msg) {
     var actor = typeof msg.actor === "string" ? msg.actor : undefined
     var writes = Boolean(tools[msg.name]) && !toolMeta[msg.name].readOnly
     var callCtx = { actor: actor }
+    var acquired = false
     try {
       var result = await withPageLock(wantsPage(msg.name, msg.input), async function () {
+        acquired = true
         if (writes) currentCall = { actor: actor }
         var r = await runToolCall(msg.name, msg.input, callCtx)
         if (writes) figma.commitUndo()
@@ -6097,7 +6106,7 @@ figma.ui.onmessage = async function (msg) {
       text += " target: " + JSON.stringify(failure.target)
       figma.ui.postMessage({ type: "tool-result", id: msg.id, ok: false, error: text, code: failure.code, mismatches: failure.mismatches, target: failure.target, result: failure })
     } finally {
-      if (writes) {
+      if (writes && acquired) {
         currentCall = null
         lastCall = { actor: actor, endedAt: Date.now() }
       }

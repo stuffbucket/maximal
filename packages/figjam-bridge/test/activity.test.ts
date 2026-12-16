@@ -45,6 +45,7 @@ beforeAll(async () => {
   })
   handle = await startBridge({
     port: 0,
+    timeoutMs: 500,
     dataDir: dir,
     onEvent: (event) => {
       events.push(event)
@@ -193,5 +194,43 @@ describe("bridge tool activity", () => {
     expect(handle.status().activity.lastTool).toHaveLength(80)
     answer(received[offset].id)
     await call
+  })
+
+  test("a timed-out write blocks queued and new writes until its late reply", async () => {
+    const write = () =>
+      fetch(`http://127.0.0.1:${handle.port}/tool`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: "create_shape", input: {} }),
+      })
+    const offset = received.length
+    const first = write()
+    await until(() => received.length === offset + 1)
+    const queued = write()
+    await until(() => handle.status().activity.inFlight === 2)
+    expect((await first).status).toBe(504)
+    expect([409, 504]).toContain((await queued).status)
+    const retry = await write()
+    expect(retry.status).toBe(409)
+    expect(await retry.json()).toMatchObject({
+      code: "busy",
+      id: received[offset].id,
+    })
+    expect(handle.status().activity.inFlight).toBe(0)
+    expect(received.length).toBe(offset + 1)
+    answer(received[offset].id)
+    // A round trip on the same socket orders the retry after the late reply.
+    const read = fetch(`http://127.0.0.1:${handle.port}/tool`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ name: "list_pages" }),
+    })
+    await until(() => received.length === offset + 2)
+    answer(received[offset + 1].id)
+    await read
+    const next = write()
+    await until(() => received.length === offset + 3)
+    answer(received[offset + 2].id)
+    expect((await next).status).toBe(200)
   })
 })
