@@ -319,7 +319,7 @@ describe("messages route usage metadata", () => {
       cacheTtlRequested: true,
       isCompact: false,
     })
-    expect(seenUsage?.context?.windowTokens).toBe(400_000)
+    expect(seenUsage?.context?.windowTokens).toBe(limits.max_prompt_tokens)
   })
 
   test("follows the upstream model's rule when routed to a GPT model", async () => {

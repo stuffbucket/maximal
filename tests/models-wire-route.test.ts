@@ -130,6 +130,8 @@ describe("GET /v1/models — input limits", () => {
           headers: { "user-agent": `${protocol}/test` },
         })
         const { data } = (await res.json()) as { data: Array<Entry> }
+        const discriminator = protocol === "anthropic" ? "type" : "object"
+        expect(data[0]).toHaveProperty(discriminator, "model")
         expect(data[0].max_input_tokens).toBe(expected)
         expect(data[0].max_tokens).toBe(32_000)
       },
