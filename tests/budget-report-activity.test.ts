@@ -5,7 +5,7 @@
  * a migration to an older database).
  *
  * Real config and usage store (the preload gives each run a temp
- * `COPILOT_API_HOME`); nothing is module-mocked.
+ * `MAXIMAL_CONFIG_DIR`); nothing is module-mocked.
  */
 
 import {

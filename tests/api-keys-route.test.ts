@@ -3,7 +3,7 @@
  *
  * Uses the REAL `~/lib/config/config`, which the global preload
  * (tests/test-setup.ts) has already redirected to a throwaway
- * COPILOT_API_HOME temp dir — so `getConfig()`/`writeConfig()` round-trip
+ * MAXIMAL_CONFIG_DIR temp dir — so `getConfig()`/`writeConfig()` round-trip
  * through a temp `config.json`, never the developer's real config. We do
  * NOT `mock.module("~/lib/config/config", …)` here: Bun shares module mocks across
  * the whole `bun test` process and never resets them between files, so an

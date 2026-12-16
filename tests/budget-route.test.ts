@@ -1,7 +1,7 @@
 /**
  * /settings/api/budget — status and limit CRUD.
  *
- * Uses the REAL config module (the test preload points COPILOT_API_HOME at a
+ * Uses the REAL config module (the test preload points MAXIMAL_CONFIG_DIR at a
  * temp dir) and the real token-usage store on an in-memory database; nothing
  * is module-mocked.
  */

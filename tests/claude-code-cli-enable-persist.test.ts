@@ -11,7 +11,7 @@
  * forward-persisting hazard — see apps-cli.test.ts):
  *   - CLAUDE_CONFIG_DIR → a temp dir, so applyProxyBaseUrl writes a throwaway
  *     settings.json instead of the developer's real ~/.claude/settings.json.
- *   - config.json lives under COPILOT_API_HOME, already redirected to a temp
+ *   - config.json lives under MAXIMAL_CONFIG_DIR, already redirected to a temp
  *     dir by the global preload (tests/test-setup.ts); we reset it per test.
  */
 

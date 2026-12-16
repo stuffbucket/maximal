@@ -2,7 +2,7 @@
  * The decisions and SystemOne plugins start on for everyone: a boot migration
  * writes `plugins.<id>.enabled = true` where there is no choice yet, so the
  * `/v1/decisions` and `/v1/systemone` routes keep answering after the upgrade.
- * `config.json` lives under the preload's sandboxed `COPILOT_API_HOME`.
+ * `config.json` lives under the preload's sandboxed `MAXIMAL_CONFIG_DIR`.
  */
 
 import * as decisions from "@stuffbucket/maximal-plugin-decisions"
@@ -87,7 +87,7 @@ describe("migrateDefaultOnPlugins", () => {
 describe("migratePluginSettings", () => {
   test("writes the defaults into config.json under the sandboxed app dir", () => {
     expect(path.dirname(PATHS.CONFIG_PATH)).toBe(
-      process.env.COPILOT_API_HOME ?? "",
+      process.env.MAXIMAL_CONFIG_DIR ?? "",
     )
 
     migratePluginSettings()

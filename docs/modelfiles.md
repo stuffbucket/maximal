@@ -14,7 +14,7 @@ Put them in `<app dir>/models`, next to `config.json`. The app dir is:
 | --- | --- |
 | macOS, Linux | `~/.local/share/maximal` |
 | Windows | `%APPDATA%\maximal` |
-| Any | `COPILOT_API_HOME`, when set |
+| Any | `MAXIMAL_CONFIG_DIR` (deprecated: `COPILOT_API_HOME`), when set |
 
 Maximal creates the folder when it starts, and watches it: a new, changed or
 removed file takes effect within a moment, without a restart. It also

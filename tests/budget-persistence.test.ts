@@ -1,6 +1,6 @@
 /**
  * The budget across a restart: spend and holds live in the token-usage
- * database under the test sandbox's temp `COPILOT_API_HOME`, so a service
+ * database under the test sandbox's temp `MAXIMAL_CONFIG_DIR`, so a service
  * built after the usage store is closed and reopened sees what the first one
  * did. Also the migration that adds `budget_holds` to a pre-budget database.
  */

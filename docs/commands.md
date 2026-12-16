@@ -74,7 +74,8 @@ bun run app:windows:build # stage a Windows VM payload under dist-windows/
 default. `HOST` is not read: one set for another tool (a dev server, say) leaves
 Maximal on `127.0.0.1` and logs one warning naming the `MAXIMAL_HOST` value to
 set instead. Request auth lets every caller through by default, so expose it
-only on a trusted network.
+only on a trusted network. Every variable is listed in the README's
+[Environment variables](../README.md#environment-variables).
 
 Installing a released Maximal on Debian or Ubuntu (apt, the user service,
 updates) is covered in [Maximal on Linux](linux.md). The Linux packages are

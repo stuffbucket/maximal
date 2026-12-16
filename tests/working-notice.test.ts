@@ -1,7 +1,7 @@
 /**
  * The one-time "Maximal is working" notice: arm on enable, announce on the
  * first tokens after, stay quiet after that, re-arm only when turned off.
- * Uses the preload's temp COPILOT_API_HOME, so notices.json is throwaway.
+ * Uses the preload's temp MAXIMAL_CONFIG_DIR, so notices.json is throwaway.
  */
 import { beforeEach, describe, expect, test } from "bun:test"
 import fs from "node:fs"

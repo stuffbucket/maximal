@@ -541,7 +541,7 @@ describe("runner command, generation, and child lifecycle", () => {
         packaged: false,
         baseEnv: {
           ...baseEnv,
-          COPILOT_API_HOME: path.join(home, "child-app"),
+          MAXIMAL_CONFIG_DIR: path.join(home, "child-app"),
         },
       },
     })

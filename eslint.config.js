@@ -106,7 +106,7 @@ const blockingSpawnGuard = {
 // and a bare `mock.module(…)` expression statement. Awaiting is NOT enough for
 // a shared module: an awaited `afterAll` restore does not reliably land before
 // the next file's static imports on CI. Use the real module (the test preload
-// redirects COPILOT_API_HOME to a temp dir, so config/token round-trips are
+// redirects MAXIMAL_CONFIG_DIR to a temp dir, so config/token round-trips are
 // already isolated) or inject deps. See docs/architecture.md § Testing gotchas.
 //
 // `local/mock-module-snapshot` covers the other half: a restore built from a
@@ -127,7 +127,7 @@ const mockModuleLeakGuard = {
         selector:
           'ExpressionStatement > UnaryExpression[operator="void"] > CallExpression[callee.object.name="mock"][callee.property.name="module"]',
         message:
-          "Unrestored `void mock.module(...)` leaks across test files (Bun does not reset module mocks between files, and an unawaited restore never lands). Prefer the real module (COPILOT_API_HOME is redirected to a temp dir by the test preload) or injectable deps; if a stub is truly required, `await mock.module(id, factory)` and restore it in `afterAll(async () => { await mock.module(id, () => actual) })`.",
+          "Unrestored `void mock.module(...)` leaks across test files (Bun does not reset module mocks between files, and an unawaited restore never lands). Prefer the real module (MAXIMAL_CONFIG_DIR is redirected to a temp dir by the test preload) or injectable deps; if a stub is truly required, `await mock.module(id, factory)` and restore it in `afterAll(async () => { await mock.module(id, () => actual) })`.",
       },
       {
         selector:

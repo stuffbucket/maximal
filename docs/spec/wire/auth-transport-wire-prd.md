@@ -199,7 +199,7 @@ this (see ADR-0001).
 `copilotBaseUrl(state)` (`src/lib/config/api-config.ts`) resolves the
 upstream origin in this precedence:
 
-1. **Enterprise (GHES)** — `COPILOT_API_ENTERPRISE_URL` domain →
+1. **Enterprise (GHES)** — `MAXIMAL_GITHUB_ENTERPRISE_URL` domain →
    `https://copilot-api.<domain>`.
 2. **opencode OAuth app** → `https://api.githubcopilot.com`.
 3. **Token-discovered** — `state.copilotApiUrl`, taken from the

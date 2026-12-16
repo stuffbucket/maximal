@@ -325,7 +325,7 @@ afterAll(() => {
   // `mock.module` on `~/lib/config/config` or `~/lib/http/rate-limit` — see the
   // header comment at the createResponses DI shim for why. The real
   // config module is used directly (test isolation via the temp
-  // COPILOT_API_HOME preload), and rate limiting is inert because
+  // MAXIMAL_CONFIG_DIR preload), and rate limiting is inert because
   // `beforeEach` leaves `state.rateLimitSeconds` undefined.
   __resetCreateResponsesForTests()
 })

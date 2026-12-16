@@ -1,7 +1,7 @@
 /**
  * Boot-time integration for the multi-account registry (slice 3). Unit tests
  * cover the pure registry ops + migration in isolation; these spawn the real
- * `start` subprocess against a fresh COPILOT_API_HOME so the actual boot wiring
+ * `start` subprocess against a fresh MAXIMAL_CONFIG_DIR so the actual boot wiring
  * is exercised — the part no in-process test can reach cleanly because PATHS is
  * captured at import time.
  *
@@ -55,9 +55,9 @@ function spawnStart(
     cwd,
     env: {
       ...process.env,
-      COPILOT_API_HOME: tmpHome,
-      COPILOT_API_OAUTH_APP: "",
-      COPILOT_API_ENTERPRISE_URL: "",
+      MAXIMAL_CONFIG_DIR: tmpHome,
+      MAXIMAL_GITHUB_OAUTH_APP: "",
+      MAXIMAL_GITHUB_ENTERPRISE_URL: "",
       GITHUB_TOKEN: "",
     },
     stdout: "pipe",

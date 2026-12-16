@@ -159,7 +159,7 @@ sudo apt remove maximal-desktop maximal
 ```
 
 Your settings, sign-in and logs stay in `~/.local/share/maximal` (or
-`$COPILOT_API_HOME`). Delete that folder to remove them. To remove the
+`$MAXIMAL_CONFIG_DIR`). Delete that folder to remove them. To remove the
 repository too:
 
 ```sh

@@ -150,7 +150,7 @@ export async function start(options: {
       baseEnv: {
         ...baseEnv,
         ...options.env,
-        COPILOT_API_HOME: path.join(home, "child-app"),
+        MAXIMAL_CONFIG_DIR: path.join(home, "child-app"),
       },
     },
     desiredSettings: () => options.settings ?? { selected: { enabled: true } },

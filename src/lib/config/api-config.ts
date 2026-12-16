@@ -5,10 +5,11 @@ import type { State } from "~/lib/runtime-state/state"
 import { type CopilotHost, hostForAccountType } from "~/lib/auth/auth-types"
 import { requestContext } from "~/lib/http/request-context"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
+import { readMaximalEnv } from "~/lib/platform/maximal-env"
 import { getCachedOpencodeVersion } from "~/lib/platform/opencode"
 
 export const isOpencodeOauthApp = (): boolean => {
-  return process.env.COPILOT_API_OAUTH_APP?.trim() === "opencode"
+  return readMaximalEnv("MAXIMAL_GITHUB_OAUTH_APP") === "opencode"
 }
 
 export const normalizeDomain = (input: string): string => {
@@ -19,7 +20,7 @@ export const normalizeDomain = (input: string): string => {
 }
 
 export const getEnterpriseDomain = (): string | null => {
-  const raw = (process.env.COPILOT_API_ENTERPRISE_URL ?? "").trim()
+  const raw = readMaximalEnv("MAXIMAL_GITHUB_ENTERPRISE_URL")
   if (!raw) return null
   const normalized = normalizeDomain(raw)
   return normalized || null
@@ -157,7 +158,7 @@ export const copilotBaseUrl = (state: State): CopilotHost => {
   // Precedence, highest first. The two config-driven overrides INTENTIONALLY
   // outrank token discovery: both are explicit operator choices that pin the
   // edge, so a discovered endpoints.api must not silently redirect them.
-  //   1. Self-hosted GHES domain (COPILOT_API_ENTERPRISE_URL) — a fixed edge.
+  //   1. Self-hosted GHES domain (MAXIMAL_GITHUB_ENTERPRISE_URL) — a fixed edge.
   const enterpriseDomain = getEnterpriseDomain()
   if (enterpriseDomain) {
     // Already normalized by getEnterpriseDomain().
