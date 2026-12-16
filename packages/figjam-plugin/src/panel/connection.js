@@ -60,6 +60,7 @@ function bridgeIssue() {
       if (b.why === "pair-busy") return { text: "Bridge busy · retrying", say: "The bridge has too many requests. Retrying.", key: "b:busy" };
       return offline;
     case "blocked":
+      if (PANEL_BUILD.bridgePort > 0) return { text: "Standalone bridge offline · see Settings", say: b.error, key: "b:standalone" };
       return offline;
     default:
       return null;

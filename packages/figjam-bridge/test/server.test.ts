@@ -7,6 +7,7 @@ import path from "node:path"
 
 import type { BridgeEvent, BridgeHandle } from "../src/server"
 
+import { standaloneLifetime } from "../src/bridge"
 import { createRelayKey, startBridge } from "../src/server"
 
 let dir: string
@@ -263,6 +264,29 @@ describe("relay key", () => {
       startBridge({ port: 0, dataDir: dir, relayKey: "short" }),
     )
     expect(error?.message).toContain("relay key")
+  })
+
+  test("standalone idle and owner exit wait for active panels", async () => {
+    const owner = Bun.spawn([process.execPath, "-e", "process.exit(0)"])
+    const orphan = standaloneLifetime(handle, owner.pid)
+    const live = standaloneLifetime(handle, process.pid)
+    const later = performance.now() + 31 * 60_000
+    expect(live.check()).toBeUndefined()
+    expect(live.check(later)).toContain("idle")
+    const panel = openPanel(handle.port, "owner-lynx")
+    await panel.next("pair-pending")
+    await owner.exited
+    expect(orphan.check()).toBeUndefined()
+    await handle.approve("owner-lynx")
+    await panel.next("paired")
+    expect(orphan.check()).toBeUndefined()
+    expect(live.check(later)).toBeUndefined()
+    panel.ws.close()
+    await waitUntil(() => handle.status().boards.length === 0)
+    expect(orphan.check()).toBe("owner exited")
+    expect(live.check(later + 1000)).toBeUndefined()
+    live.detach()
+    expect(live.check()).toBe("owner exited")
   })
 
   test("a restart keeps a key it is given, and a new key shuts the old one out", async () => {

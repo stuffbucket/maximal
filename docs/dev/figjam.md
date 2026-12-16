@@ -320,7 +320,9 @@ Figma's REST API can't resolve comments, and there are no delete tools.
 
 ## The bridge
 
-Developers can run the bridge without Maximal's plugin. It's then reachable
+For ordinary development use `bun run app:dev` and set up FigJam in that
+profile’s Settings → Integrations. To work on the bridge by itself, explicitly
+start `bun run figjam:bridge` in a foreground terminal. It's then reachable
 only by the CLI and agents, and by the panel of the plugin it writes (see "How
 the panel reaches the bridge"). Running both is fine: whichever starts second
 walks upward from 4150 to a free port, so point the CLI at the one you mean
@@ -335,16 +337,20 @@ bun run figjam -- tools               # tool schemas, as the plugin reports them
 bun run figjam -- get_board '{}' --board <name>
 ```
 
-`bun run figjam:bridge` also writes the development plugin for this run into
-`packages/figjam-plugin/dist/dev` (`MAXIMAL_FIGJAM_PLUGIN_OUT` overrides), stamped
-with the bridge's port (so its manifest allows that socket) and relay key. Import that `manifest.json`; after
-restarting the bridge, run the plugin again.
+The terminal prints the standalone PID, owner (parent PID), port and manifest
+path. **Ctrl+C in that terminal** stops only this bridge, even with open boards.
+Close your panels first to avoid interrupting calls. The bridge also stops after
+30 minutes without connected boards or pending approvals. If the parent exits
+or the terminal hangs up, it stops at the next check (every two seconds) with
+no boards or pending approvals. A connected board keeps it alive even when
+nobody is making calls. These limits do not apply to the app.
 
-`bun run figjam:build` writes to the same `dist/dev` by default, without a
-key. Whichever ran last wins: a `figjam:build` (or `--watch` rebuild) after
-starting the bridge leaves a panel that can't connect, and starting the
-bridge overwrites an unkeyed build. Run `figjam:build` with `--out`, or the
-bridge with `MAXIMAL_FIGJAM_PLUGIN_OUT`, to keep them apart.
+Import `packages/figjam-plugin/dist/standalone/<port>/manifest.json` from the
+printed path. A restart changes the key: run the plugin again, or import the
+new manifest if the port changed. To switch back, import the app profile’s
+manifest instead. `figjam:build` and watch builds still use `dist/dev` and
+cannot overwrite this panel by default. If you set `MAXIMAL_FIGJAM_PLUGIN_OUT`,
+choose a directory dedicated to that bridge.
 
 ### Who can connect
 

@@ -245,6 +245,9 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
         pairStop = true;
         return setNet("bridge", "expired");
       }
+      if (PANEL_BUILD.bridgePort > 0 && !why) {
+        return setNet("bridge", "blocked", { error: `The standalone bridge on ${found.label} is unavailable. Restart it and run its plugin again. To switch to Maximal, import the plugin from Settings → Integrations → FigJam.` });
+      }
       bridgeFails++;
       let delay = backoff(bridgeFails);
       if (why === "pair-busy" && ended && ended.retryAfterSec) delay = Math.max(delay, ended.retryAfterSec * 1000);
