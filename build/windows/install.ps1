@@ -20,7 +20,9 @@
 #   # Latest:
 #   iex (irm https://<internal>/maximal/install.ps1)
 #   # Specific version:
-#   $env:COPILOT_API_VERSION = 'v0.2.0'; iex (irm ...)
+#   $env:MAXIMAL_INSTALL_VERSION = 'v0.2.0'; iex (irm ...)
+#   # The old COPILOT_API_VERSION / _REPO / _BASE_URL names still work, with
+#   # a warning, when the MAXIMAL_INSTALL_* name is unset.
 #   # Uninstall path (after install):
 #   # Apps & features, or directly:
 #   maximal uninstall
@@ -29,23 +31,35 @@
 
 [CmdletBinding()]
 param(
-  [string]$Version = $env:COPILOT_API_VERSION,
-  [string]$Repo = $env:COPILOT_API_REPO,
+  [string]$Version = $env:MAXIMAL_INSTALL_VERSION,
+  [string]$Repo = $env:MAXIMAL_INSTALL_REPO,
   # Override the download origin. When set, the zip + sha256 are fetched
   # from "<BaseUrl>/<zipName>" instead of the GitHub Releases URL. Lets
   # the dev harness (.github/workflows/windows-installer-dev.yml) point
   # the installer at a locally-served, un-released build. Empty = the
   # normal GitHub Releases path (unchanged behavior).
-  [string]$BaseUrl = $env:COPILOT_API_BASE_URL,
+  [string]$BaseUrl = $env:MAXIMAL_INSTALL_BASE_URL,
   [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# A parameter left unset falls back to the deprecated name of its variable.
+function Resolve-DeprecatedEnv {
+  param([string]$Value, [string]$Name, [string]$OldName)
+  if ($Value) { return $Value }
+  $old = [Environment]::GetEnvironmentVariable($OldName)
+  if ($old) { Write-Warning "$OldName is deprecated; set $Name instead." }
+  return $old
+}
+$Version = Resolve-DeprecatedEnv $Version 'MAXIMAL_INSTALL_VERSION' 'COPILOT_API_VERSION'
+$Repo = Resolve-DeprecatedEnv $Repo 'MAXIMAL_INSTALL_REPO' 'COPILOT_API_REPO'
+$BaseUrl = Resolve-DeprecatedEnv $BaseUrl 'MAXIMAL_INSTALL_BASE_URL' 'COPILOT_API_BASE_URL'
+
 if (-not $Repo) {
   # Default to the repo this script ships from. Override with
-  # COPILOT_API_REPO=<owner>/<name> when staging from a fork.
+  # MAXIMAL_INSTALL_REPO=<owner>/<name> when staging from a fork.
   $Repo = 'stuffbucket/maximal'
 }
 
