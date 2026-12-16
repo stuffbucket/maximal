@@ -24,6 +24,7 @@ var NO_PAGE_TARGET = { get_selection: true, select: true, focus: true, switch_pa
 var TARGET_PAGE = null
 function activePage() { return TARGET_PAGE || figma.currentPage }
 
+var PAGE_LOCK_TIMEOUT_MS = 20000
 var pageLock = { readers: 0, writer: false, waiting: [] }
 function pageLockPump() {
   while (pageLock.waiting.length && !pageLock.writer) {
@@ -33,25 +34,32 @@ function pageLockPump() {
       pageLock.writer = true
     } else pageLock.readers++
     pageLock.waiting.shift()
+    clearTimeout(next.timer)
     next.resolve()
   }
 }
 function withPageLock(exclusive, fn) {
-  return new Promise(function (resolve) {
-    pageLock.waiting.push({ exclusive: exclusive, resolve: resolve })
+  return new Promise(function (resolve, reject) {
+    var waiter = { exclusive: exclusive, resolve: resolve }
+    // Expire only waiters. A running tool owns TARGET_PAGE until it settles.
+    waiter.timer = setTimeout(function () {
+      var i = pageLock.waiting.indexOf(waiter)
+      if (i < 0) return
+      pageLock.waiting.splice(i, 1)
+      reject(toolError("timeout", "Timed out waiting for the page lock."))
+      pageLockPump()
+    }, PAGE_LOCK_TIMEOUT_MS)
+    pageLock.waiting.push(waiter)
     pageLockPump()
-  }).then(fn).then(function (value) {
-    release()
-    return value
-  }, function (error) {
-    release()
-    throw error
+  }).then(async function () {
+    try {
+      return await fn()
+    } finally {
+      if (exclusive) pageLock.writer = false
+      else pageLock.readers--
+      pageLockPump()
+    }
   })
-  function release() {
-    if (exclusive) pageLock.writer = false
-    else pageLock.readers--
-    pageLockPump()
-  }
 }
 
 function wantsPage(name, input) {

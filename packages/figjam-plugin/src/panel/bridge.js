@@ -35,7 +35,15 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
   // ("bun figjam.ts approve <name>" or Maximal); the bridge then sends
   // {paired, token, clientId}, which is stored per Figma user via save-settings.
   let bridgeFails = 0;
-  let bridgeToolsBusy = 0; // Claude Code tool calls running right now
+  // Sandbox calls outlive their socket, but not the panel that started them.
+  const bridgeTools = new Set();
+  function priorToolId(ws) {
+    for (const call of bridgeTools) if (call.ws !== ws) return call.id;
+    return null;
+  }
+  function reportPriorTool(ws) {
+    ws.send(JSON.stringify({ type: "prior-tool", priorToolId: priorToolId(ws) }));
+  }
   let bridgeDropNoted = false; // one log note per drop, at most
   let pairStop = false; // denied / expired / unpaired / replaced: wait for "Ask again"
   let expiredOnce = false; // an expired request is re-sent automatically once
@@ -172,10 +180,13 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
     ws.onerror = () => {
       if (!opened) devLog("warn", `bridge socket at ${found.label} failed before opening: Maximal may have stopped or restarted, FigJam may be switched off, or the manifest doesn't allow ${found.url.split("/").slice(0, 3).join("/")} (rebuild the plugin in Maximal and run it again)`);
     };
+    let priorAtHello = null;
     ws.onopen = () => {
       opened = true;
       devLog("info", `bridge socket open at ${found.label}; sending hello as ${SESSION}${settings.bridgeToken ? " with a saved pairing" : " (not paired yet)"}`);
       const hello = { type: "hello", session: SESSION, board: fileInfo, plugin: pluginInfo, tools: allTools };
+      priorAtHello = priorToolId(ws);
+      if (priorAtHello) hello.priorToolId = priorAtHello;
       if (settings.bridgeToken) hello.token = settings.bridgeToken;
       if (pluginInfo.user) hello.user = pluginInfo.user;
       ws.send(JSON.stringify(hello));
@@ -187,6 +198,8 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
       if (msg.type === "paired") {
         if (msg.token) storeBridgeToken(msg.token, msg.clientId);
         bridgePaired = true;
+        // A prior call may have finished while this hello awaited approval.
+        if (priorAtHello !== priorToolId(ws)) reportPriorTool(ws);
         bridgeFails = 0;
         expiredOnce = false;
         bridgeDropNoted = false;
@@ -209,12 +222,15 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
       if (msg.type === "chats-reply") return settleChatReply(msg);
       if (msg.type !== "tool" || !bridgePaired) return;
       const view = addTool(msg.name, msg.input || {}, "Claude Code");
-      bridgeToolsBusy++;
+      const call = { ws, id: msg.id };
+      bridgeTools.add(call);
       let out;
       try {
         out = await runTool(msg.name, msg.input || {}, relayedActor(msg.actor));
       } finally {
-        bridgeToolsBusy--;
+        bridgeTools.delete(call);
+        const current = pairedSocket();
+        if (current && current !== ws) reportPriorTool(current);
       }
       view.done(out.ok, out.ok ? out.result : out.error);
       compactNotify(`Claude Code · ${toolLabel(msg.name, msg.input || {}, out.ok ? "ed" : "fail")}`);
@@ -229,7 +245,7 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
       bridgePaired = false;
       storeOnline = false;
       failChatReplies();
-      if (bridgeToolsBusy > 0 && !bridgeDropNoted) {
+      if (bridgeTools.size > 0 && !bridgeDropNoted) {
         bridgeDropNoted = true;
         add("note", "The bridge disconnected while a Claude Code tool call was running, so its result couldn't be sent back.");
       }
