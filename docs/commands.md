@@ -69,9 +69,12 @@ bun run app:windows:build # stage a Windows VM payload under dist-windows/
 ```
 
 `bun run start`, `bun run dev` and `maximal start` listen on `127.0.0.1` unless
-`HOST` is set. To serve other machines, set `HOST=0.0.0.0` (every interface) or
-`HOST=::`; `src/lib/start/listen-host.ts` owns the default. Request auth lets
-every caller through by default, so expose it only on a trusted network.
+`MAXIMAL_HOST` is set. To serve other machines, set `MAXIMAL_HOST=0.0.0.0`
+(every interface) or `MAXIMAL_HOST=::`; `src/lib/start/listen-host.ts` owns the
+default. `HOST` is not read: one set for another tool (a dev server, say) leaves
+Maximal on `127.0.0.1` and logs one warning naming the `MAXIMAL_HOST` value to
+set instead. Request auth lets every caller through by default, so expose it
+only on a trusted network.
 
 Installing a released Maximal on Debian or Ubuntu (apt, the user service,
 updates) is covered in [Maximal on Linux](linux.md). The Linux packages are
