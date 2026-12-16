@@ -589,7 +589,7 @@ describe("Windows desktop lifecycle smoke", () => {
       workflow.match(/\$deadline = \(Get-Date\)\.AddSeconds\(60\)/gu),
     ).toHaveLength(4)
     expect(workflow).toContain("name: Seed isolated app integration fixtures")
-    expect(workflow).toContain("COPILOT_API_HOME=$maximalHome")
+    expect(workflow).toContain("MAXIMAL_CONFIG_DIR=$maximalHome")
     expect(workflow).toContain("CLAUDE_CONFIG_DIR=$claudeHome")
     expect(workflow).toContain("CODEX_HOME=$codexHome")
     expect(workflow).toContain(

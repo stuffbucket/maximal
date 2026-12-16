@@ -357,7 +357,12 @@ describe("packaged proxy", () => {
     const runtime = read("shell/src-tauri/src/sidecar_runtime.rs")
     const spawn = runtime.slice(runtime.indexOf("fn spawn_sidecar("))
     expect(spawn.slice(0, spawn.indexOf(".spawn()"))).toContain(
-      '.env("HOST", LOOPBACK_HOST)',
+      ".envs(sidecar_env(&data_dir))",
     )
+    const helper = runtime.slice(runtime.indexOf("fn sidecar_env("))
+    expect(helper.slice(0, helper.indexOf("\n}\n"))).toContain(
+      '("MAXIMAL_HOST", std::ffi::OsStr::new(LOOPBACK_HOST))',
+    )
+    expect(runtime).toContain('const LOOPBACK_HOST: &str = "127.0.0.1";')
   })
 })
