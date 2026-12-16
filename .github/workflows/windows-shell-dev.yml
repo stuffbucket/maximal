@@ -764,6 +764,54 @@ jobs:
             Start-Sleep -Milliseconds 100
           } while ((Get-Date) -lt $confirmDeadline)
           if (-not $confirmButton) {
+            # A native fallback may be an owned popup, not a WebView descendant.
+            # Keep UIA provider hangs and arbitrary window text out of the failure report.
+            try {
+              $probe = Start-Job -ArgumentList $windowHandle.ToInt64(), $shellPid -ScriptBlock {
+                param([IntPtr]$main, [int]$shellPid)
+                $ErrorActionPreference = 'Stop'
+                Add-Type -AssemblyName UIAutomationClient
+                Add-Type -AssemblyName UIAutomationTypes
+                Add-Type -Name QuitProbe -Namespace Smoke -MemberDefinition @'
+                [System.Runtime.InteropServices.DllImport("user32.dll")]
+                public static extern System.IntPtr GetLastActivePopup(System.IntPtr hwnd);
+          '@
+                $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+                $popup = [Smoke.QuitProbe]::GetLastActivePopup($main)
+                foreach ($hwnd in @($main, $popup) | Select-Object -Unique) {
+                  if ($hwnd -eq [IntPtr]::Zero) { continue }
+                  $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+                  if ($window.Current.ProcessId -ne $shellPid) { continue }
+                  $queue = [Collections.Generic.Queue[object]]::new()
+                  $queue.Enqueue($window)
+                  $types = @{}
+                  for ($i = 0; $queue.Count -and $i -lt 128; $i++) {
+                    $node = $queue.Dequeue()
+                    $info = $node.Current
+                    $type = $info.ControlType.ProgrammaticName
+                    $types[$type]++
+                    $label = switch -CaseSensitive ($info.Name) {
+                      'Quit Maximal' { 'confirm' }
+                      'Quit Maximal?' { 'title' }
+                      'Cancel' { 'cancel' }
+                      default { 'other' }
+                    }
+                    if ($i -eq 0 -or $label -ne 'other') {
+                      "main=$($hwnd -eq $main) type=$type match=$label offscreen=$($info.IsOffscreen) bounds=$($info.BoundingRectangle)"
+                    }
+                    $child = $walker.GetFirstChild($node)
+                    while ($child -and ($i + $queue.Count) -lt 127) {
+                      $queue.Enqueue($child)
+                      $child = $walker.GetNextSibling($child)
+                    }
+                  }
+                  "main=$($hwnd -eq $main) sampled types: $($types | ConvertTo-Json -Compress)"
+                }
+              }
+              $null = Wait-Job $probe -Timeout 8
+              Receive-Job $probe -ErrorAction SilentlyContinue | Write-Host
+              Remove-Job $probe -Force
+            } catch { Write-Host 'Quit UIA diagnostics unavailable' }
             throw "WM_CLOSE did not expose the 'Quit Maximal' confirmation button"
           }
 
