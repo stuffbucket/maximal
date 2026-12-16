@@ -143,7 +143,7 @@ The app dir is `~/.local/share/maximal` on macOS/Linux and
 | Knob | CLI | Env | File | Default |
 |---|---|---|---|---|
 | Listen port | `--port` | — | — | `4141` |
-| Listen address | — | `HOST` | — | `127.0.0.1` |
+| Listen address | — | `MAXIMAL_HOST` | — | `127.0.0.1` |
 | Account type | `--account-type` | — | — | `individual` |
 | Verbose logging | `--verbose` | — | — | off |
 | Manual approval | `--manual` | — | — | off |
@@ -160,10 +160,17 @@ The app dir is `~/.local/share/maximal` on macOS/Linux and
 | Log retention (days) | — | — | `logRetentionDays` | `7` (`0` = delete on cleanup tick) |
 
 Maximal listens on `127.0.0.1` by default, so only this computer can reach it.
-To let other machines use it (a LAN or a container host), set `HOST` to the
-address to listen on, for example `HOST=0.0.0.0 maximal start` for every
-interface (`HOST=::` for IPv6). Anyone who can reach that address can use your
-Copilot access, so expose it only on a network you trust.
+To let other machines use it (a LAN or a container host), set `MAXIMAL_HOST` to
+the address to listen on, for example `MAXIMAL_HOST=0.0.0.0 maximal start` for
+every interface (`MAXIMAL_HOST=::` for IPv6). Anyone who can reach that address
+can use your Copilot access, so expose it only on a network you trust.
+
+Maximal does not read `HOST`: other tools (dev servers, shells) set it for their
+own use, and an inherited one must not expose the proxy. If `HOST` is set to
+something other than `127.0.0.1` and `MAXIMAL_HOST` is not, Maximal still
+listens on `127.0.0.1` and logs one warning, for example
+`HOST=0.0.0.0 is no longer read; listening on 127.0.0.1. To listen on 0.0.0.0,
+set MAXIMAL_HOST=0.0.0.0 instead.`
 
 To inspect what the proxy actually thinks its config is:
 

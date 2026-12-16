@@ -375,29 +375,40 @@ function serveHostname(): string | undefined {
 }
 
 describe("runServer — listen hostname", () => {
-  const savedHost = process.env.HOST
+  const savedHost = process.env.MAXIMAL_HOST
+  const savedLegacyHost = process.env.HOST
   afterEach(() => {
-    if (savedHost === undefined) delete process.env.HOST
-    else process.env.HOST = savedHost
+    if (savedHost === undefined) delete process.env.MAXIMAL_HOST
+    else process.env.MAXIMAL_HOST = savedHost
+    if (savedLegacyHost === undefined) delete process.env.HOST
+    else process.env.HOST = savedLegacyHost
   })
 
-  test("binds 127.0.0.1 when HOST is unset", async () => {
+  test("an inherited HOST=0.0.0.0 still binds 127.0.0.1", async () => {
     const port = await freePort()
-    delete process.env.HOST
-    await runServer(baseOptions({ port }))
-    expect(serveHostname()).toBe("127.0.0.1")
-  })
-
-  test("binds 127.0.0.1 when HOST is empty", async () => {
-    const port = await freePort()
-    process.env.HOST = ""
-    await runServer(baseOptions({ port }))
-    expect(serveHostname()).toBe("127.0.0.1")
-  })
-
-  test("HOST=0.0.0.0 binds every interface and advertises local IPv4", async () => {
-    const port = await freePort()
+    delete process.env.MAXIMAL_HOST
     process.env.HOST = "0.0.0.0"
+    await runServer(baseOptions({ port }))
+    expect(serveHostname()).toBe("127.0.0.1")
+  })
+
+  test("binds 127.0.0.1 when MAXIMAL_HOST is unset", async () => {
+    const port = await freePort()
+    delete process.env.MAXIMAL_HOST
+    await runServer(baseOptions({ port }))
+    expect(serveHostname()).toBe("127.0.0.1")
+  })
+
+  test("binds 127.0.0.1 when MAXIMAL_HOST is empty", async () => {
+    const port = await freePort()
+    process.env.MAXIMAL_HOST = ""
+    await runServer(baseOptions({ port }))
+    expect(serveHostname()).toBe("127.0.0.1")
+  })
+
+  test("MAXIMAL_HOST=0.0.0.0 binds every interface and advertises local IPv4", async () => {
+    const port = await freePort()
+    process.env.MAXIMAL_HOST = "0.0.0.0"
     await runServer(baseOptions({ port }))
     expect(serveHostname()).toBe("0.0.0.0")
     expect(
@@ -407,7 +418,7 @@ describe("runServer — listen hostname", () => {
 
   test("an IPv6 wildcard binds as requested and advertises local IPv6", async () => {
     const port = await freePort()
-    process.env.HOST = "::"
+    process.env.MAXIMAL_HOST = "::"
     await runServer(baseOptions({ port }))
     expect(serveHostname()).toBe("::")
     expect(
