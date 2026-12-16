@@ -36,7 +36,7 @@ async function open(page: Page, conflict?: string) {
     content: "#__harness { display: none !important; }",
   })
   const row = page.locator('[data-app-id="pi"]')
-  await row.getByRole("button", { name: "Connect", exact: true }).click()
+  await row.getByRole("button", { name: "Set up", exact: true }).click()
   const dialog = page.locator("dialog[open]")
   await expect(dialog).toBeVisible()
   return { row, dialog }
@@ -52,7 +52,7 @@ test("fresh Pi setup is opt-in and returns focus to its enabled switch", async (
   await expect(dialog.getByLabel("Agent directory")).toBeHidden()
   await page.screenshot({ path: "/tmp/maximal-pi-setup.png" })
   const request = page.waitForRequest(TOGGLE)
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   expect((await request).postDataJSON()).toEqual({
     enabled: true,
     configDirectory: ENTRY.config_directory,
@@ -62,7 +62,7 @@ test("fresh Pi setup is opt-in and returns focus to its enabled switch", async (
   await expect(dialog).toHaveCount(0)
   await row.locator("label.switch").click()
   await expect(
-    row.getByRole("button", { name: "Connect", exact: true }),
+    row.getByRole("button", { name: "Set up", exact: true }),
   ).toBeVisible()
 })
 
@@ -75,7 +75,7 @@ test("canceling setup does not send a mutation", async ({ page }) => {
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(
-    row.getByRole("button", { name: "Connect", exact: true }),
+    row.getByRole("button", { name: "Set up", exact: true }),
   ).toBeFocused()
   expect(mutations).toBe(0)
 })
@@ -88,7 +88,7 @@ test("adopting an existing provider needs explicit confirmation", async ({
     "disconnecting restores the original configuration",
   )
   const request = page.waitForRequest(TOGGLE)
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   expect((await request).postDataJSON()).toMatchObject({
     enabled: true,
     adoptExisting: true,
@@ -117,14 +117,14 @@ test("changing the agent directory invalidates adoption consent until the new ta
   await dialog.getByText("Advanced", { exact: true }).click()
   await dialog.getByLabel("Agent directory").fill("/tmp/another-pi/")
   await page.screenshot({ path: "/tmp/maximal-pi-directory.png" })
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   await expect.poll(() => bodies.length).toBe(1)
   expect(bodies[0].adoptExisting).toBeUndefined()
   await expect(dialog.getByLabel("Agent directory")).toHaveValue(
     "/tmp/another-pi",
   )
   await expect(dialog).toBeVisible()
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   await expect(row.getByRole("checkbox")).toBeChecked()
   expect(bodies[1]).toMatchObject({
     configDirectory: "/tmp/another-pi",
@@ -158,18 +158,18 @@ test("a failed adoption does not carry consent to a newly typed directory", asyn
     })
   })
   const { dialog, row } = await open(page, "existing-provider")
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   await expect(dialog.getByRole("alert")).toContainText("Catalog unavailable")
   expect(bodies[0].adoptExisting).toBe(true)
 
   await dialog.getByText("Advanced", { exact: true }).click()
   await dialog.getByLabel("Agent directory").fill("/tmp/new-pi")
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   await expect.poll(() => bodies.length).toBe(2)
   expect(bodies[1].adoptExisting).toBeUndefined()
   await expect(dialog).toBeVisible()
 
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   await expect(row.getByRole("checkbox")).toBeChecked()
   expect(bodies[2].adoptExisting).toBe(true)
 })
@@ -182,7 +182,7 @@ test("invalid Pi configuration offers another agent directory", async ({
   await expect(dialog.getByText("Advanced", { exact: true })).toBeVisible()
   await page.screenshot({ path: "/tmp/maximal-pi-invalid-config.png" })
   await expect(
-    dialog.getByRole("button", { name: "Connect", exact: true }),
+    dialog.getByRole("button", { name: "Set up", exact: true }),
   ).toBeVisible()
 })
 
@@ -209,7 +209,7 @@ test("a failed connection keeps the custom directory and shows the error in the 
   const { dialog } = await open(page)
   await dialog.getByText("Advanced", { exact: true }).click()
   await dialog.getByLabel("Agent directory").fill("relative-path")
-  await dialog.getByRole("button", { name: "Connect", exact: true }).click()
+  await dialog.getByRole("button", { name: "Set up", exact: true }).click()
   await expect(dialog.getByRole("alert")).toContainText(
     "Choose an absolute Pi agent directory",
   )

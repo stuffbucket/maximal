@@ -1,4 +1,4 @@
-import { type Page, expect, test } from "@playwright/test"
+import { type Locator, type Page, expect, test } from "@playwright/test"
 
 const BASE = process.env.UI_HARNESS_URL ?? "http://127.0.0.1:4747"
 const APPS = `${BASE}/ui/settings/#apps`
@@ -33,7 +33,10 @@ async function openApps(page: Page): Promise<void> {
   await expect(page.locator('[data-app-id="claude-desktop"]')).toBeVisible()
 }
 
-function card(page: Page, id: "claude-desktop" | "claude-code") {
+function card(
+  page: Page,
+  id: "chatgpt" | "claude-desktop" | "claude-code" | "pi",
+) {
   return page.locator(`[data-app-id="${id}"]`)
 }
 
@@ -42,6 +45,13 @@ function toggle(page: Page, id: "claude-desktop" | "claude-code") {
 }
 
 const dialog = (page: Page) => page.locator("dialog[open]")
+
+async function bounds(locator: Locator) {
+  const box = await locator.boundingBox()
+  expect(box, "expected element to participate in layout").not.toBeNull()
+  if (!box) throw new Error("expected element to participate in layout")
+  return box
+}
 
 /** Fulfil the Desktop toggle with `body` (status 200 unless given). */
 async function answerToggle(
@@ -57,6 +67,41 @@ async function answerToggle(
     }),
   )
 }
+
+test("Status content is left-aligned and unconfigured apps say Set up", async ({
+  page,
+}) => {
+  await openApps(page)
+  const table = page.locator(".harnesses__table")
+  const setup = card(page, "pi").getByRole("button", { name: "Set up" })
+  await expect(setup).toBeVisible()
+
+  for (const width of [960, 772]) {
+    await page.setViewportSize({ width, height: 720 })
+    const [header, activeSwitch, comingSoon, setupButton, tableBox, wrapBox] =
+      await Promise.all([
+        bounds(page.locator(".harnesses__status-label")),
+        bounds(
+          card(page, "claude-code").locator(".harness-row__action .switch"),
+        ),
+        bounds(card(page, "chatgpt").locator(".harness-row__coming-soon")),
+        bounds(setup),
+        bounds(table),
+        bounds(page.locator(".harnesses__table-wrap")),
+      ])
+
+    for (const content of [activeSwitch, comingSoon, setupButton]) {
+      expect(Math.abs(header.x - content.x)).toBeLessThan(1)
+    }
+    expect(tableBox.width).toBeLessThanOrEqual(wrapBox.width + 1)
+  }
+
+  await page.setViewportSize({ width: 960, height: 720 })
+  await table.screenshot({
+    path: "test-results/harnesses-status-column.png",
+    animations: "disabled",
+  })
+})
 
 const DESKTOP_ENTRY = {
   id: "claude-desktop",
@@ -149,7 +194,7 @@ test("no dialog when enabling is refused", async ({ page }) => {
 
   await toggle(page, "claude-desktop").click()
   // The refusal turns the row's switch into Connect, which explains it.
-  await expect(desktop.getByRole("button", { name: "Connect" })).toBeVisible()
+  await expect(desktop.getByRole("button", { name: "Set up" })).toBeVisible()
   await expect(desktop.getByRole("checkbox")).toHaveCount(0)
   await expect(dialog(page)).toHaveCount(0)
   await expect(page.getByText(RELAUNCH)).toHaveCount(0)
@@ -182,10 +227,10 @@ test("no dialog when enabling is refused", async ({ page }) => {
   await refreshed
   await page.waitForTimeout(1_250)
 
-  await expect(desktop.getByRole("button", { name: "Connect" })).toBeVisible()
+  await expect(desktop.getByRole("button", { name: "Set up" })).toBeVisible()
   await expect(desktop.getByRole("checkbox")).toHaveCount(0)
   await expect(dialog(page)).toHaveCount(0)
-  await desktop.getByRole("button", { name: "Connect" }).click()
+  await desktop.getByRole("button", { name: "Set up" }).click()
   await expect(dialog(page).getByRole("button", { name: "OK" })).toBeVisible()
   await page.screenshot({ path: "test-results/desktop-refusal-stable.png" })
 })
@@ -222,13 +267,13 @@ async function connectOverOtherProfile(page: Page) {
   await openApps(page)
   const desktop = card(page, "claude-desktop")
 
-  await desktop.getByRole("button", { name: "Connect" }).click()
+  await desktop.getByRole("button", { name: "Set up" }).click()
   const connect = dialog(page)
   await expect(connect).toHaveAccessibleName(
-    "Connect Claude to this Maximal profile?",
+    "Set up Claude with this Maximal profile?",
   )
   const applied = page.waitForResponse(DESKTOP_TOGGLE)
-  await connect.getByRole("button", { name: "Connect" }).click()
+  await connect.getByRole("button", { name: "Set up" }).click()
   await applied
 
   await expect(dialog(page)).toHaveCount(1)
@@ -313,12 +358,12 @@ test("a refused transfer keeps the dialog open and the next step carries both co
   await openApps(page)
   const desktop = card(page, "claude-desktop")
 
-  await desktop.getByRole("button", { name: "Connect" }).click()
+  await desktop.getByRole("button", { name: "Set up" }).click()
   const refused = page.waitForResponse(DESKTOP_TOGGLE)
-  await dialog(page).getByRole("button", { name: "Connect" }).click()
+  await dialog(page).getByRole("button", { name: "Set up" }).click()
   await refused
   // Still open: nothing changed, and the gateway that's left is explained.
-  await expect(dialog(page)).toHaveAccessibleName("Connect Claude")
+  await expect(dialog(page)).toHaveAccessibleName("Set up Claude")
   await expect(dialog(page)).toContainText("Nothing was changed.")
   await expect(page.getByText(RELAUNCH)).toHaveCount(0)
 
@@ -356,14 +401,14 @@ test("a failed gateway confirmation keeps the dialog open with the error", async
   await openApps(page)
   const desktop = card(page, "claude-desktop")
 
-  await desktop.getByRole("button", { name: "Connect" }).click()
+  await desktop.getByRole("button", { name: "Set up" }).click()
   const failed = page.waitForResponse(DESKTOP_TOGGLE)
   await dialog(page).getByRole("button", { name: "OK" }).click()
   await failed
 
-  await expect(dialog(page)).toHaveAccessibleName("Connect Claude")
+  await expect(dialog(page)).toHaveAccessibleName("Set up Claude")
   await expect(dialog(page).getByRole("alert")).toContainText(
-    "Couldn’t connect Claude",
+    "Couldn’t set up Claude",
   )
   await expect(dialog(page).getByRole("button", { name: "OK" })).toBeEnabled()
   await expect(page.getByText(RELAUNCH)).toHaveCount(0)
@@ -390,7 +435,7 @@ test("an unreadable configuration offers no Take over", async ({ page }) => {
   await openApps(page)
 
   await card(page, "claude-desktop")
-    .getByRole("button", { name: "Connect" })
+    .getByRole("button", { name: "Set up" })
     .click()
   await expect(dialog(page)).toContainText(
     "Maximal can’t read the configuration Claude is using",
@@ -437,8 +482,8 @@ async function openTakeOver(page: Page) {
   })
   await openApps(page)
   const desktop = card(page, "claude-desktop")
-  await desktop.getByRole("button", { name: "Connect" }).click()
-  await expect(dialog(page)).toHaveAccessibleName("Connect Claude")
+  await desktop.getByRole("button", { name: "Set up" }).click()
+  await expect(dialog(page)).toHaveAccessibleName("Set up Claude")
   return { desktop, sent }
 }
 
@@ -471,13 +516,13 @@ test("another gateway: Enter and Escape close without taking over", async ({
   await page.keyboard.press("Enter")
   await expect(dialog(page)).toHaveCount(0)
 
-  await desktop.getByRole("button", { name: "Connect" }).click()
-  await expect(dialog(page)).toHaveAccessibleName("Connect Claude")
+  await desktop.getByRole("button", { name: "Set up" }).click()
+  await expect(dialog(page)).toHaveAccessibleName("Set up Claude")
   await page.keyboard.press("Escape")
   await expect(dialog(page)).toHaveCount(0)
 
   expect(sent).toEqual([])
-  await expect(desktop.getByRole("button", { name: "Connect" })).toBeVisible()
+  await expect(desktop.getByRole("button", { name: "Set up" })).toBeVisible()
 })
 
 test("another gateway: OK asks for exactly that override and the restart dialog follows", async ({
