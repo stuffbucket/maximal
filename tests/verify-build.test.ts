@@ -5,7 +5,6 @@ import {
   decideVerdict,
   extractSha,
   parseArgs,
-  resolveConfigPath,
   shaMatches,
   verifyBuild,
   type ShaComparison,
@@ -155,35 +154,6 @@ describe("assessConfigFlags", () => {
     expect(s.readable).toBe(false)
     expect(s.retention24h).toBe(false)
     expect(s.path).toBe("/x/config.json")
-  })
-})
-
-describe("resolveConfigPath", () => {
-  it("honors COPILOT_API_HOME on any platform", () => {
-    expect(
-      resolveConfigPath({
-        platform: "darwin",
-        homedir: "/home/u",
-        copilotApiHome: "/custom/home",
-      }),
-    ).toBe("/custom/home/config.json")
-  })
-
-  it("uses ~/.local/share/maximal on macOS/Linux", () => {
-    expect(resolveConfigPath({ platform: "darwin", homedir: "/home/u" })).toBe(
-      "/home/u/.local/share/maximal/config.json",
-    )
-  })
-
-  it(String.raw`uses %APPDATA%\maximal on win32`, () => {
-    const p = resolveConfigPath({
-      platform: "win32",
-      homedir: String.raw`C:\Users\u`,
-      appData: String.raw`C:\Users\u\AppData\Roaming`,
-    })
-    expect(p.replaceAll("\\", "/")).toBe(
-      "C:/Users/u/AppData/Roaming/maximal/config.json",
-    )
   })
 })
 

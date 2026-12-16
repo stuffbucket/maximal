@@ -12,7 +12,7 @@
  * `driveConnectorsBench` then runs a scripted MCP client session plus
  * Settings API calls and returns a pass/fail row per check.
  *
- * Call it only with `COPILOT_API_HOME` (and the rest of the user
+ * Call it only with `MAXIMAL_CONFIG_DIR` (and the rest of the user
  * environment) pointing at a throwaway directory: it writes `config.json`.
  */
 

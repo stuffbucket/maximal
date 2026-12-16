@@ -83,7 +83,7 @@ export function createTestUserSandbox(): TestUserSandbox {
     process.env[name] = directory
   }
   process.env[ROOT_ENV] = root
-  // A developer's deprecated Maximal names (COPILOT_API_HOME, HOST, ...) must
+  // A developer's deprecated Maximal names (COPILOT_API_HOME, ...) must
   // not reach the code under test or warn in every child process.
   for (const name of Object.values(DEPRECATED_ENV_NAMES)) {
     Reflect.deleteProperty(process.env, name)

@@ -40,7 +40,7 @@ bun .claude/skills/live-operation-smoke/scripts/smoke.ts
 
 The script reads this worktree's live `session-running` sentinel and verifies the
 recorded sidecar process before using its actual loopback port. If `app:dev` was
-launched with `COPILOT_API_HOME`, run the smoke with the same environment or use
+launched with `MAXIMAL_CONFIG_DIR`, run the smoke with the same environment or use
 an explicit `--base-url`. It then verifies Maximal identity via `/status`, checks
 the three plugin details, `/v1/models`, and `/settings/api/budget`, and reports
 bindings and readiness without sending a model request.

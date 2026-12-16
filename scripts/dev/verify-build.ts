@@ -38,8 +38,8 @@
 
 import { spawnSync } from "node:child_process"
 import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
+
+import { PATHS } from "~/lib/platform/paths"
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:4141"
 
@@ -184,30 +184,6 @@ export function assessConfigFlags(
     retention24h: value === "24h",
     path: configPath,
   }
-}
-
-/**
- * Resolve the app-data config path exactly as the app does
- * (src/lib/paths.ts → resolveAppDir): `$COPILOT_API_HOME` overrides everywhere;
- * else `%APPDATA%\maximal` on win32; else `~/.local/share/maximal`. Kept in
- * sync with paths.ts by mirroring its precedence — pure so it's testable.
- */
-export function resolveConfigPath(env: {
-  platform: NodeJS.Platform
-  homedir: string
-  copilotApiHome?: string
-  appData?: string
-}): string {
-  const override = env.copilotApiHome?.trim()
-  const appDir =
-    override ? override
-    : env.platform === "win32" ?
-      path.join(
-        env.appData?.trim() || path.join(env.homedir, "AppData", "Roaming"),
-        "maximal",
-      )
-    : path.join(env.homedir, ".local", "share", "maximal")
-  return path.join(appDir, "config.json")
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -377,13 +353,7 @@ function printReport(report: VerifyReport): void {
 
 async function main(): Promise<void> {
   const { baseUrl } = parseArgs(process.argv.slice(2))
-  const configPath = resolveConfigPath({
-    platform: process.platform,
-    homedir: os.homedir(),
-    copilotApiHome: process.env.COPILOT_API_HOME,
-    appData: process.env.APPDATA,
-  })
-  const report = await verifyBuild(baseUrl, configPath)
+  const report = await verifyBuild(baseUrl, PATHS.CONFIG_PATH)
 
   if (!report.proxyReachable) {
     printUnreachable(baseUrl)

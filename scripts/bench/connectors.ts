@@ -64,7 +64,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65_535) {
 // resolved at import time), and remove it however the process ends: Ctrl-C
 // goes through Maximal's own shutdown, which exits the process.
 const sandbox = createTestUserSandbox()
-process.env.HOST = "127.0.0.1"
+process.env.MAXIMAL_HOST = "127.0.0.1"
 // No update check against the real manifest server.
 process.env.MAXIMAL_TEST_UPDATE_MANIFEST_URL ??=
   "http://127.0.0.1:9/updates/manifest.json"
