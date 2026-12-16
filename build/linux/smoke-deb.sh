@@ -90,7 +90,7 @@ export MAXIMAL_TEST_UPDATE_MANIFEST_URL="http://127.0.0.1:8765/updates/manifest.
 # Start the proxy as a fresh user, wait for it, run the checks, stop it.
 start_proxy() {
   local log="$1"
-  HOME="$(mktemp -d)" HOST=127.0.0.1 maximal start --port 4141 >"$log" 2>&1 &
+  HOME="$(mktemp -d)" MAXIMAL_HOST=127.0.0.1 maximal start --port 4141 >"$log" 2>&1 &
   server_pid=$!
   for _ in $(seq 1 60); do
     if curl -fsS http://127.0.0.1:4141/status >/dev/null 2>&1; then return 0; fi

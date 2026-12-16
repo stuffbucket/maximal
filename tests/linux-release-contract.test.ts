@@ -350,7 +350,7 @@ describe("packaged proxy", () => {
     expect(unitSection).toContain("StartLimitIntervalSec=60")
     expect(unitSection).toContain("StartLimitBurst=5")
     expect(unit).not.toContain("network-online.target")
-    expect(unit).toContain("Environment=HOST=127.0.0.1")
+    expect(unit).toContain("Environment=MAXIMAL_HOST=127.0.0.1")
   })
 
   test("the tray app's proxy listens on loopback on every platform", () => {

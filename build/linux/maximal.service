@@ -8,9 +8,9 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
-# Loopback only. To reach it from other machines, override HOST in a drop-in
+# Loopback only. To reach it from other machines, set MAXIMAL_HOST in a drop-in
 # (systemctl --user edit maximal) and require an API key.
-Environment=HOST=127.0.0.1
+Environment=MAXIMAL_HOST=127.0.0.1
 ExecStart=/usr/bin/maximal start
 Restart=on-failure
 RestartSec=5
