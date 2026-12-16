@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.1-rc.2](https://github.com/stuffbucket/maximal/compare/v0.6.0-rc.2...v0.6.1-rc.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **figjam:** tie standalone bridges to their owner and isolate builds ([#808](https://github.com/stuffbucket/maximal/issues/808)) ([9467bf7](https://github.com/stuffbucket/maximal/commit/9467bf79b611ec90acf93ff3779ce77aa0ae62c8))
+* **models:** preserve unfamiliar capabilities when filling catalog defaults ([#806](https://github.com/stuffbucket/maximal/issues/806)) ([1c8c3a7](https://github.com/stuffbucket/maximal/commit/1c8c3a799a87029aa8f2261693e53a0913245713))
+* **models:** read multi-line " values in Modelfiles as Ollama does ([#771](https://github.com/stuffbucket/maximal/issues/771)) ([dd4f1c6](https://github.com/stuffbucket/maximal/commit/dd4f1c6a14d007b34ceac9801596e0e079c9d557))
+* **models:** report the prompt cap before the total context window ([#798](https://github.com/stuffbucket/maximal/issues/798)) ([8c36640](https://github.com/stuffbucket/maximal/commit/8c3664061fa2e3b586179841374b27351b302216))
+* **plugins:** leave Claude Code MCP entries alone in fresh profiles ([#799](https://github.com/stuffbucket/maximal/issues/799)) ([aa7b68a](https://github.com/stuffbucket/maximal/commit/aa7b68af3cc9aa8ba6abc4c874a2b534387f717e))
+* **settings:** align harness setup actions ([#774](https://github.com/stuffbucket/maximal/issues/774)) ([c3e8734](https://github.com/stuffbucket/maximal/commit/c3e873411587ef1f1a7f52f42c0a5386601f487e))
+* **start:** listen only where MAXIMAL_HOST says, and stop reading HOST ([#776](https://github.com/stuffbucket/maximal/issues/776)) ([53f8a8f](https://github.com/stuffbucket/maximal/commit/53f8a8f46b7335750b649c7c266e302c7af46b9e)), refs [#775](https://github.com/stuffbucket/maximal/issues/775)
+
 ## [0.6.0-rc.2](https://github.com/stuffbucket/maximal/compare/v0.6.0-rc.1...v0.6.0-rc.2) (2026-12-15)
 
 
