@@ -79,7 +79,10 @@ function rates(
   }
 }
 
-function piCost(model: Model, creditUsd: number): PiCost | undefined {
+export function projectPiCost(
+  model: Model,
+  creditUsd: number,
+): PiCost | undefined {
   const prices = model.billing?.token_prices
   if (!prices) return
   const batchSize = prices.batch_size ?? 1_000_000
@@ -194,7 +197,7 @@ function projectModel(
   if (!contextWindow || contextWindow <= 0 || !maxTokens || maxTokens <= 0)
     return
   const efforts = supports.reasoning_effort ?? []
-  const cost = piCost(model, creditUsd)
+  const cost = projectPiCost(model, creditUsd)
   const compat = compatFor(api, model)
   return {
     id: model.id,

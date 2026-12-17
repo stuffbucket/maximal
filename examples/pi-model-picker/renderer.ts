@@ -1,7 +1,9 @@
-/** Display-only adapter for Pi 1.5.x's exported ModelSelectorComponent.
- * Selection, filtering, scoped models, defaults and catalog refresh stay native;
- * only the list area below the search box is re-rendered as a table.
+/** Table adapter for Pi's exported ModelSelectorComponent.
+ * Disabled rows share the visual scroll window but never enter Pi's model array.
+ * Chat selection, filtering, scopes, defaults and refresh stay native.
  */
+import { inactiveTypeName, routeName, routeTag } from "./routes"
+
 export interface Rates {
   input: number
   output: number
@@ -13,6 +15,7 @@ export interface PickerModel {
   id: string
   name?: string
   provider: string
+  baseUrl?: string
   contextWindow?: number
   maxTokens?: number
   reasoning?: boolean
@@ -42,8 +45,22 @@ export interface Style {
   measure: (text: string) => number
 }
 
+export interface InactiveModel {
+  id: string
+  name: string
+  type: string
+  contextWindow?: number
+  maxTokens?: number
+  maxInputs?: number
+  cost?: PickerModel["cost"]
+}
+
 export interface PickerView {
   models: ReadonlyArray<PickerModel>
+  inactiveModels?: ReadonlyArray<InactiveModel>
+  query?: string
+  inactiveIndex?: number
+  detailTierCount?: number
   selectedIndex: number
   isCurrent: (model: PickerModel) => boolean
   isDefault: (model: PickerModel) => boolean
@@ -54,6 +71,8 @@ export interface PickerView {
 
 interface Selector {
   filteredModels: Array<{ model: PickerModel }>
+  allModels?: Array<{ model: PickerModel }>
+  searchInput?: { getValue?: () => unknown }
   selectedIndex: number
   currentModel?: PickerModel
   listContainer?: { children: Array<Component> }
@@ -75,8 +94,8 @@ type Align = "left" | "right"
 const MAX_VISIBLE = 10
 const RATE_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const
 type RateKey = (typeof RATE_KEYS)[number]
-const MAX_NAME_WIDTH = 44
 const MIN_NAME_WIDTH = 12
+const modelName = (model: PickerModel) => model.name?.trim() || model.id
 
 export function knownCost(model: PickerModel): boolean {
   const cost = model.cost
@@ -109,70 +128,48 @@ function hasTiers(model: PickerModel): boolean {
   return knownCost(model) && (model.cost?.tiers?.length ?? 0) > 0
 }
 
-function modelName(model: PickerModel): string {
-  return model.name?.trim() || model.id
-}
-
-/** Decimal-point alignment so "$0.125" and "$12.00" line up on the point,
- * with the long-context "*" in trailing space instead of shifting digits. */
+/** Align complete prices with their headings; the tier marker sits outside the price. */
 class DecimalColumn implements Column {
-  private readonly intWidth: number
-  private readonly fracWidth: number
+  private readonly priceWidth: number
   private readonly marker: boolean
   private readonly title: string
   private readonly values: ReadonlyArray<{ text: string; tier: boolean }>
   constructor(
     title: string,
     values: ReadonlyArray<{ text: string; tier: boolean }>,
+    fixedPrecision = false,
   ) {
     this.title = title
     this.values = values
-    const parts = values.map(({ text }) => split(text))
-    this.fracWidth = Math.max(0, ...parts.map(([, frac]) => frac.length))
-    this.intWidth = Math.max(
-      1,
-      title.length - this.fracWidth,
-      ...parts.map(([int]) => int.length),
+    // Reserve room for $99 and, in the footer, four fractional digits.
+    this.priceWidth = Math.max(
+      fixedPrecision ? 8 : 6,
+      title.length,
+      ...values.map(({ text }) => text.length),
     )
     this.marker = values.some(({ tier }) => tier)
   }
 
   get width(): number {
-    return this.intWidth + this.fracWidth + (this.marker ? 1 : 0)
+    return this.priceWidth + (this.marker ? 1 : 0)
   }
 
   header(): string {
-    return this.title
-      .padStart(this.intWidth + this.fracWidth)
-      .padEnd(this.width)
+    return this.title.padStart(this.priceWidth).padEnd(this.width)
   }
 
   cell(_model: PickerModel, index: number): Array<Segment> {
     const value = this.values.at(index)
     if (!value) return [[" ".repeat(this.width), "dim"]]
-    if (value.text === "—")
-      return [
-        [
-          "—".padStart(this.intWidth + this.fracWidth).padEnd(this.width),
-          "dim",
-        ],
-      ]
-    // Digits align on the decimal point; the tier marker hugs the last digit and
-    // only occupies trailing padding, so it never pushes the number sideways.
-    const [int, frac] = split(value.text)
-    const number = int.padStart(this.intWidth) + frac
-    const marker = value.tier ? "*" : ""
+    const marker = value.tier ? "*" : " "
     return [
-      [number, "text"],
-      [marker, "warning"],
-      [" ".repeat(this.width - number.length - marker.length), "dim"],
+      [
+        value.text.padStart(this.priceWidth),
+        value.text === "—" ? "dim" : "text",
+      ],
+      ...(this.marker ? [[marker, "warning"] satisfies Segment] : []),
     ]
   }
-}
-
-function split(text: string): [string, string] {
-  const dot = text.indexOf(".")
-  return dot === -1 ? [text, ""] : [text.slice(0, dot), text.slice(dot)]
 }
 
 interface Column {
@@ -267,34 +264,25 @@ export function nameWidth(
   style: Pick<Style, "measure">,
   isDefault: (model: PickerModel) => boolean = () => false,
 ): number {
-  const widths = models.map((model) => style.measure(modelName(model)))
-  // The default model's dim tag fits too, so it is never truncated away.
-  const tagged = models
-    .filter((model) => isDefault(model))
-    .map((model) => style.measure(modelName(model) + DEFAULT_TAG))
-  return Math.min(
-    MAX_NAME_WIDTH,
-    Math.max("Model".length, ...widths, ...tagged),
+  const widths = models.map((model) =>
+    style.measure(
+      modelName(model)
+        + routeTag(model)
+        + (isDefault(model) ? DEFAULT_TAG : ""),
+    ),
   )
+  return Math.min(44, Math.max("Model".length, ...widths))
 }
 
 /** Natural column widths: the model column ends just after the longest name, so
  * prices sit next to names on wide terminals instead of at the far edge. */
 function layoutFor(view: PickerView, width: number, style: Style): Layout {
   const models = view.models
-  const providerWidth = Math.max(
-    "Provider".length,
-    ...models.map((model) => style.measure(model.provider)),
-  )
   const rates = rateColumns(models, {
     input: "Input",
     output: "Output",
     cacheRead: "Cache rd",
     cacheWrite: "Cache wr",
-  })
-  const provider = new TextColumn("Provider", {
-    width: providerWidth,
-    value: (model) => [model.provider, "dim"],
   })
   const context = new TextColumn("Context", {
     width: 7,
@@ -305,7 +293,6 @@ function layoutFor(view: PickerView, width: number, style: Style): Layout {
   const layout: Layout = {
     name: natural,
     columns: [
-      provider,
       context,
       rates.input,
       rates.output,
@@ -314,7 +301,7 @@ function layoutFor(view: PickerView, width: number, style: Style): Layout {
     ],
   }
   // Drop the least important columns first, then shrink names, then prices.
-  for (const drop of [rates.cacheWrite, rates.cacheRead, provider, context]) {
+  for (const drop of [rates.cacheWrite, rates.cacheRead, context]) {
     if (rowWidth(layout) <= width) return layout
     layout.columns = layout.columns.filter((column) => column !== drop)
   }
@@ -407,7 +394,9 @@ function nameCell(
 ): [label: string, tag: string] {
   const { view, paint } = context
   const name = modelName(model)
-  const tag = view.isDefault(model) ? DEFAULT_TAG : ""
+  const route = routeTag(model)
+  const fullTag = route + (view.isDefault(model) ? DEFAULT_TAG : "")
+  const tag = width - fullTag.length >= MIN_NAME_WIDTH / 2 ? fullTag : route
   if (!tag || width - tag.length < MIN_NAME_WIDTH / 2)
     return [paint.clip(name, width), ""]
   const label = paint.clip(
@@ -423,7 +412,8 @@ function modelRow(
   context: { view: PickerView; layout: Layout; paint: Painter },
 ): string {
   const { view, layout, paint } = context
-  const selected = index === view.selectedIndex
+  const selected =
+    view.inactiveIndex === undefined && index === view.selectedIndex
   const [label, tag] = nameCell(model, layout.name, { view, paint })
   const segments: Array<Segment> = [
     [view.isCurrent(model) ? "✓" : " ", "success"],
@@ -444,81 +434,127 @@ function tableRows(
 ): Array<string> {
   const layout = layoutFor(view, paint.width, style)
   const rows = [headerRow(layout, paint), paint.rule(rowWidth(layout))]
-  if (view.models.length === 0)
-    return [
-      ...rows,
-      paint.line([[" ".repeat(GUTTER) + "No matching models", "muted"]]),
-    ]
+  const inactive = matchingInactive(view)
+  const chatCount = view.models.length
+  // The heading scrolls as a list row, rather than adding a line whenever
+  // the window crosses into the disabled section.
+  const total = chatCount + (inactive.length > 0 ? 1 + inactive.length : 0)
+  const focus =
+    view.inactiveIndex === undefined ?
+      view.selectedIndex
+    : chatCount + 1 + view.inactiveIndex
   const start = Math.max(
     0,
-    Math.min(
-      view.selectedIndex - Math.floor(MAX_VISIBLE / 2),
-      view.models.length - MAX_VISIBLE,
-    ),
+    Math.min(focus - Math.floor(MAX_VISIBLE / 2), total - MAX_VISIBLE),
   )
-  const end = Math.min(start + MAX_VISIBLE, view.models.length)
-  for (const [offset, model] of view.models.slice(start, end).entries())
-    rows.push(modelRow(model, start + offset, { view, layout, paint }))
-  if (start > 0 || end < view.models.length)
+  const end = Math.min(start + MAX_VISIBLE, total)
+  for (let index = start; index < end; index++) {
+    const model = view.models.at(index)
+    if (model) {
+      rows.push(modelRow(model, index, { view, layout, paint }))
+      continue
+    }
+    if (index === chatCount) {
+      rows.push(
+        paint.text("  Maximal non-chat models (not selectable)", "muted"),
+      )
+      continue
+    }
+    const item = inactive.at(index - chatCount - 1)
+    if (!item) continue
+    const marker =
+      index === focus && view.inactiveIndex !== undefined ? "› " : "  "
+    rows.push(paint.text(`${marker}${item.name} · ${item.type}`, "dim"))
+  }
+  if (total === 0) rows.push(paint.text("  No matching models", "muted"))
+  const fixed = Boolean(view.inactiveModels?.length)
+  if (fixed) padRows(rows, MAX_VISIBLE + 2)
+  if (start > 0 || end < total) {
+    const first = start + 1 - Number(start > chatCount)
+    const last = end - Number(end > chatCount)
     rows.push(
-      paint.text(`  ${start + 1}–${end} of ${view.models.length}`, "dim"),
+      paint.text(`  ${first}–${last} of ${chatCount + inactive.length}`, "dim"),
     )
+  } else if (fixed) rows.push("")
   return rows
 }
 
-function limitsOf(model: PickerModel): string {
-  return [
-    model.contextWindow && `${formatTokens(model.contextWindow)} context`,
-    model.maxTokens && `${formatTokens(model.maxTokens)} max output`,
-    model.reasoning && "reasoning",
-    model.input?.includes("image") && "images",
+type DetailModel = PickerModel
+  & Partial<Pick<InactiveModel, "type" | "maxInputs">>
+
+function statsLine(model: DetailModel, paint: Painter): string {
+  const compact = paint.width < 48
+  const metric = (label: string, value: string) =>
+    `${paint.text(label + " ", "muted")}${paint.bold(value, "text")}`
+  const limits = [
+    model.contextWindow
+      && metric(compact ? "Ctx" : "Context", formatTokens(model.contextWindow)),
+    model.maxTokens
+      && metric(compact ? "Out" : "Output", formatTokens(model.maxTokens)),
+    model.maxInputs && metric("Max inputs", String(model.maxInputs)),
   ]
-    .filter((item): item is string => typeof item === "string")
-    .join(" · ")
+    .filter(Boolean)
+    .join("   ")
+  const features = [
+    model.reasoning && "Reasoning",
+    model.input?.includes("image") && "Images",
+  ]
+    .filter(Boolean)
+    .join(", ")
+  if (model.type) {
+    const kind = paint.text(inactiveTypeName(model.type), "text")
+    const status = paint.text(" (Not selectable)", "muted")
+    const metrics = limits ? paint.text(" · ", "muted") + limits : ""
+    return paint.raw(`  ${kind}${metrics}${status}`)
+  }
+  const groups = [
+    limits,
+    features && paint.text(`(${features})`, "muted"),
+  ].filter(Boolean)
+  return groups.length > 0 ? paint.raw(`  ${groups.join("  ")}`) : ""
 }
 
 function pricingRows(model: PickerModel, paint: Painter): Array<string> {
   const cost = model.cost
   if (!cost || !knownCost(model))
-    return [
-      paint.text("  Pricing unknown for this model (not free)", "warning"),
-    ]
+    return [paint.text("  Pricing unknown", "muted")]
   const first = cost.tiers?.[0]?.inputTokensAbove
   const bands: Array<{ label: string; rates: Partial<Rates> }> = [
     {
-      label: first ? `Up to ${formatTokens(first)} input` : "All input",
+      label: first ? `≤${formatTokens(first)} input` : "All input",
       rates: cost,
     },
     ...(cost.tiers ?? []).map((tier) => ({
-      label: `Above ${formatTokens(tier.inputTokensAbove)} input`,
+      label: `>${formatTokens(tier.inputTokensAbove)} input`,
       rates: tier,
     })),
   ]
-  const title = "USD / 1M tokens"
-  const labelWidth = Math.max(
-    title.length,
-    ...bands.map((band) => band.label.length),
-  )
-  const all = RATE_KEYS.map(
-    (key) =>
-      new DecimalColumn(
-        {
-          input: "Input",
-          output: "Output",
-          cacheRead: "Cache read",
-          cacheWrite: "Cache write",
-        }[key],
-        bands.map((band) => ({
-          text: formatUsd(band.rates[key]),
-          tier: false,
-        })),
-      ),
-  )
+  let title = "USD / 1M tokens"
+  let labels = bands.map((band) => band.label)
+  const labelWidth = () =>
+    Math.max(title.length, ...labels.map((label) => label.length))
+  const columns = (titles: ReadonlyArray<string>) =>
+    RATE_KEYS.map(
+      (key, index) =>
+        new DecimalColumn(
+          titles[index] ?? key,
+          bands.map((band) => ({
+            text: formatUsd(band.rates[key]),
+            tier: false,
+          })),
+          true, // Right-align the complete rate, including sub-cent digits.
+        ),
+    )
   const widthOf = (columns: ReadonlyArray<DecimalColumn>) =>
     2
-    + labelWidth
+    + labelWidth()
     + columns.reduce((sum, column) => sum + GAP.length + column.width, 0)
-  let shown = all
+  let shown = columns(["Input", "Output", "Cache read", "Cache write"])
+  if (widthOf(shown) > paint.width) {
+    title = "USD/1M tok"
+    labels = labels.map((label) => label.replace(/ input$/u, ""))
+    shown = columns(["In", "Out", "C.rd", "C.wr"])
+  }
   while (shown.length > 2 && widthOf(shown) > paint.width)
     shown = shown.slice(0, -1)
   if (widthOf(shown) > paint.width)
@@ -530,12 +566,12 @@ function pricingRows(model: PickerModel, paint: Painter): Array<string> {
     ]
   return [
     paint.line([
-      [`  ${title.padEnd(labelWidth)}`, "dim"],
+      [`  ${title.padEnd(labelWidth())}`, "dim"],
       ...shown.map((column): Segment => [GAP + column.header(), "dim"]),
     ]),
-    ...bands.map((band, index) =>
+    ...labels.map((label, index) =>
       paint.line([
-        [`  ${band.label.padEnd(labelWidth)}`, "muted"],
+        [`  ${label.padEnd(labelWidth())}`, "muted"],
         ...shown.flatMap(
           (column): Array<Segment> => [
             [GAP, "dim"],
@@ -548,57 +584,85 @@ function pricingRows(model: PickerModel, paint: Painter): Array<string> {
 }
 
 function detailRows(
-  model: PickerModel,
-  view: PickerView,
+  model: DetailModel,
   paint: Painter,
+  rightEdge: number,
 ): Array<string> {
-  const limits = limitsOf(model)
-  const status = [
-    view.isCurrent(model) && "current",
-    view.isDefault(model) && "default for new sessions",
-  ].filter((item): item is string => typeof item === "string")
-  return [
-    paint.raw(
-      `  ${paint.bold(modelName(model), "text")}${paint.text(`   ${model.provider}/${model.id}`, "dim")}${status.length > 0 ? paint.text(`   ${status.join(" · ")}`, "muted") : ""}`,
-    ),
-    ...(limits ? [paint.text(`  ${limits}`, "muted")] : []),
-    ...pricingRows(model, paint),
-  ]
+  const name = `  ${paint.bold(modelName(model), "text")}`
+  const route = routeName(model)
+  const routeWidth = paint.measure(route)
+  const gap = rightEdge - paint.measure(name) - routeWidth
+  const summary = statsLine(model, paint)
+  const heading =
+    gap >= 2 ?
+      [`${name}${paint.text(" ".repeat(gap) + route, "dim")}`, summary, ""]
+    : [
+        paint.raw(name),
+        paint.text(
+          " ".repeat(Math.max(0, rightEdge - routeWidth))
+            + paint.clip(route, rightEdge),
+          "dim",
+        ),
+        summary,
+      ]
+  return [...heading, ...pricingRows(model, paint)]
 }
 
-/** Below the table: the error if refresh failed, else the selected model's details. */
+function padRows(rows: Array<string>, height: number): void {
+  while (rows.length < height) rows.push("")
+}
+
 function middleRows(
   view: PickerView,
   rule: string,
   paint: Painter,
 ): Array<string> {
+  const disabledIndex =
+    view.inactiveIndex ?? (view.models.length > 0 ? undefined : 0)
+  const inactive =
+    disabledIndex === undefined ? undefined : (
+      matchingInactive(view).at(disabledIndex)
+    )
+  const selected =
+    inactive ?
+      { ...inactive, provider: "maximal" }
+    : view.models.at(view.selectedIndex)
+  let details: Array<string> = []
   if (view.errorMessage)
-    return [
-      "",
-      ...view.errorMessage
-        .split("\n")
-        .map((message) => paint.text(`  ${message}`, "error")),
-    ]
-  const selected = view.models.at(view.selectedIndex)
-  if (!selected) return []
-  // Reserve the tallest details any listed model needs (e.g. an extra
-  // long-context tier row), so moving the selection never resizes the dialog
-  // and the table above it doesn't jump.
-  const reserve = Math.max(
-    ...view.models.map((model) => detailRows(model, view, paint).length),
-  )
-  const details = detailRows(selected, view, paint)
-  return [
-    rule,
-    ...details,
-    ...Array.from({ length: reserve - details.length }, () => ""),
-  ]
+    details = view.errorMessage
+      .split("\n")
+      .map((message) => paint.text(`  ${message}`, "error"))
+  else if (selected)
+    details = detailRows(selected, paint, paint.measure(rule) - 1)
+  if (details.length === 0 && !view.inactiveModels?.length) return []
+  // Budget against the unfiltered catalog; changing focus or typing a search
+  // must not move the list in terminals that anchor the picker to the bottom.
+  const reserve =
+    5
+    + (view.detailTierCount
+      ?? maxPricingTiers([...view.models, ...(view.inactiveModels ?? [])]))
+  padRows(details, reserve)
+  return [rule, ...details.slice(0, reserve)]
 }
 
-const LEGEND = [
-  "  ✓ current  * long-context rates apply",
-  "  — unknown, not free  ·  Copilot catalog estimates, not charges",
-]
+function maxPricingTiers(
+  models: ReadonlyArray<Pick<PickerModel, "cost">>,
+): number {
+  return models.reduce(
+    (max, model) => Math.max(max, model.cost?.tiers?.length ?? 0),
+    0,
+  )
+}
+
+function matchingInactive(view: PickerView): ReadonlyArray<InactiveModel> {
+  const terms = view.query?.toLowerCase().trim().split(/\s+/u) ?? []
+  return (
+    view.inactiveModels?.filter(({ id, name, type }) => {
+      const text = `${id} ${name} ${type} maximal`.toLowerCase()
+      return terms.every((term) => text.includes(term))
+    }) ?? []
+  )
+}
 
 /** Pure renderer: the whole list area for one snapshot of native picker state. */
 export function renderPicker(
@@ -610,27 +674,23 @@ export function renderPicker(
   const paint = new Painter(style, width)
   const table = tableRows(view, paint, style)
   const details = middleRows(view, table[1] ?? "", paint)
-  const oneLine = LEGEND.join("  ·")
-  const legend = (paint.measure(oneLine) <= width ? [oneLine] : LEGEND).map(
-    (text) => paint.text(text, "dim"),
-  )
+  const status =
+    view.refreshMessage
+    && paint.text(
+      `  ${view.refreshMessage}`,
+      view.refreshSucceeded ? "success" : "muted",
+    )
   const refresh =
-    view.refreshMessage ?
-      [
-        paint.text(
-          `  ${view.refreshMessage}`,
-          view.refreshSucceeded ? "success" : "muted",
-        ),
-      ]
+    status || view.refreshSucceeded || view.inactiveModels?.length ?
+      [status || ""]
     : []
-  return [...table, ...details, "", ...legend, ...refresh]
+  return [...table, ...details, ...refresh]
 }
 
-function component(render: Component["render"]): Component {
-  return { render, invalidate() {} }
-}
-
-function viewOf(selector: Selector): PickerView | undefined {
+function viewOf(
+  selector: Selector,
+  inactiveModels: ReadonlyArray<InactiveModel>,
+): PickerView | undefined {
   const {
     filteredModels,
     errorMessage,
@@ -648,8 +708,17 @@ function viewOf(selector: Selector): PickerView | undefined {
   )
     return undefined
   const current = selector.currentModel
+  const query = selector.searchInput?.getValue?.()
   return {
     models: filteredModels.map((item) => item.model),
+    inactiveModels,
+    detailTierCount: Math.max(
+      maxPricingTiers(
+        (selector.allModels ?? filteredModels).map(({ model }) => model),
+      ),
+      maxPricingTiers(inactiveModels),
+    ),
+    query: typeof query === "string" ? query : undefined,
     selectedIndex: selector.selectedIndex,
     isCurrent: (model) =>
       model.provider === current?.provider && model.id === current.id,
@@ -660,10 +729,49 @@ function viewOf(selector: Selector): PickerView | undefined {
   }
 }
 
+type PickerAction =
+  | "tui.select.up"
+  | "tui.select.down"
+  | "tui.select.pageUp"
+  | "tui.select.pageDown"
+  | "tui.select.confirm"
+  | "app.models.save"
+  | "tui.input.tab"
+
+type KeyMatches = (data: string, action: PickerAction) => boolean
+
+interface InactiveFocus {
+  index: number
+  items: Selector["filteredModels"]
+  query?: string
+}
+
+function navigateIndex(
+  matches: (action: PickerAction) => boolean,
+  index: number,
+  total: number,
+) {
+  if (matches("tui.select.up")) return index <= 0 ? total - 1 : index - 1
+  if (matches("tui.select.down")) return index >= total - 1 ? 0 : index + 1
+  if (matches("tui.select.pageUp")) return Math.max(0, index - MAX_VISIBLE)
+  if (matches("tui.select.pageDown"))
+    return Math.min(total - 1, index + MAX_VISIBLE)
+  return undefined
+}
+
 /** Returns an ownership-checked undo for /reload and session shutdown. */
 export function installPickerRenderer(
   prototype: object,
   style: Style,
+  {
+    inactiveModels = [],
+    keyMatches,
+    prepare,
+  }: {
+    inactiveModels?: ReadonlyArray<InactiveModel>
+    keyMatches?: KeyMatches
+    prepare?: (selector: object) => void
+  } = {},
 ): () => void {
   // The host exports this class, but updateList's data layout is not public API.
   // Any shape change keeps the native list instead of guessing.
@@ -676,19 +784,108 @@ export function installPickerRenderer(
     )
   }
   const original = prototype.updateList
+  const focus = new WeakMap<Selector, InactiveFocus>()
+  const pickerView = (selector: Selector) => {
+    const view = viewOf(selector, inactiveModels)
+    const saved = focus.get(selector)
+    if (
+      view
+      && saved?.items === selector.filteredModels
+      && saved.query === view.query
+    ) {
+      view.inactiveIndex = saved.index
+    } else {
+      focus.delete(selector)
+    }
+    return view
+  }
   const replacement = function (this: Selector) {
     original.call(this)
-    const view = viewOf(this)
+    const view = pickerView(this)
     const children = this.listContainer?.children
     if (!view || !children) return
-    children.splice(
-      0,
-      children.length,
-      component((width) => renderPicker(view, width, style)),
-    )
+    prepare?.(this)
+    children.splice(0, children.length, {
+      render: (width) => renderPicker(view, width, style),
+      invalidate() {},
+    })
   }
   prototype.updateList = replacement
+  const undoInput =
+    keyMatches && inactiveModels.length > 0 ?
+      installInactiveNavigation(prototype, {
+        keyMatches,
+        pickerView,
+        focus,
+        render: replacement,
+      })
+    : undefined
   return () => {
+    undoInput?.()
     if (prototype.updateList === replacement) prototype.updateList = original
+  }
+}
+
+function installInactiveNavigation(
+  prototype: object,
+  {
+    keyMatches,
+    pickerView,
+    focus,
+    render,
+  }: {
+    keyMatches: KeyMatches
+    pickerView: (selector: Selector) => PickerView | undefined
+    focus: WeakMap<Selector, InactiveFocus>
+    render: (this: Selector) => void
+  },
+): (() => void) | undefined {
+  if (
+    !("handleInput" in prototype)
+    || typeof prototype.handleInput !== "function"
+  )
+    return
+  const nativeInput = prototype.handleInput
+  const handleInput = function (this: Selector, data: string) {
+    const view = pickerView(this)
+    const matches = (action: PickerAction) => keyMatches(data, action)
+    const disabledCount = view ? matchingInactive(view).length : 0
+    if (!view || !disabledCount || matches("tui.input.tab")) {
+      nativeInput.call(this, data)
+      return
+    }
+    const chatCount = view.models.length
+    const inactiveIndex = view.inactiveIndex
+    const chatIndex = chatCount ? view.selectedIndex : -1
+    const index =
+      inactiveIndex === undefined ? chatIndex : chatCount + inactiveIndex
+    const next = navigateIndex(matches, index, chatCount + disabledCount)
+    if (next === undefined) {
+      // Do not let Enter or save-default select the last chat row while focus
+      // is on a disabled row. All other input (including search) stays native.
+      if (
+        inactiveIndex !== undefined
+        && (matches("tui.select.confirm") || matches("app.models.save"))
+      )
+        return
+      nativeInput.call(this, data)
+      return
+    }
+    if (next < chatCount) {
+      focus.delete(this)
+      this.selectedIndex = next
+    } else {
+      focus.set(this, {
+        index: next - chatCount,
+        items: this.filteredModels,
+        query: view.query,
+      })
+    }
+    render.call(this)
+  }
+  prototype.handleInput = handleInput
+  return () => {
+    if (prototype.handleInput === handleInput)
+      prototype.handleInput = nativeInput
   }
 }
