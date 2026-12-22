@@ -36,8 +36,7 @@
     "packages/plugin-systemone",
     "packages/plugin-images",
     "packages/figjam-plugin",
-    "packages/figjam-bridge",
-    "packages/figjam-layout"
+    "packages/figjam-bridge"
   ],
   "scripts": {
     "app:build": "MAXIMAL_FORCE_SIDECAR=1 bun run app:sidecar && bun run scripts/predmg-cleanup.ts && cd shell && bun run tauri build --bundles app,dmg",

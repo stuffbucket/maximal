@@ -57,10 +57,10 @@ describe("packageSources", () => {
   })
 
   test("skips what a package doesn't have, so it never reads as always changed", () => {
-    const root = packagesDir({ "figjam-layout": ["src"] })
+    const root = packagesDir({ "figjam-bridge": ["src"] })
     expect(
       packageSources(root).map((file) => path.relative(root, file)),
-    ).toEqual(["figjam-layout/src"])
+    ).toEqual(["figjam-bridge/src"])
   })
 
   test("a missing packages folder watches nothing", () => {

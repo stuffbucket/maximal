@@ -1,8 +1,7 @@
 /**
  * Environment variables the FigJam packages read, each under its `MAXIMAL_`
- * name with the old name as a deprecated fallback. The bridge, its CLI, the
- * layout tools and the plugin all read through `envVar`, so the fallback rule
- * lives here once.
+ * name with the old name as a deprecated fallback. The bridge, its CLI and the
+ * plugin all read through `envVar`, so the fallback rule lives here once.
  *
  * Warnings go to stderr only: agents parse the `figjam` CLI's stdout. They name
  * variables, never values (one of them is a token).
