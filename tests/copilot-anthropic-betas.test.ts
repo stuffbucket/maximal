@@ -25,6 +25,7 @@ const okBody = {
 }
 
 let sentBeta: Array<string | null> = []
+let sentVersion: Array<string | null> = []
 
 beforeEach(() => {
   state.accountType = "individual"
@@ -32,11 +33,14 @@ beforeEach(() => {
   state.copilotToken = "copilot_test"
   state.vsCodeVersion = "1.0.0"
   sentBeta = []
+  sentVersion = []
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
     _url: string | URL | Request,
     init?: RequestInit,
   ) => {
-    sentBeta.push(new Headers(init?.headers).get("anthropic-beta"))
+    const headers = new Headers(init?.headers)
+    sentBeta.push(headers.get("anthropic-beta"))
+    sentVersion.push(headers.get("anthropic-version"))
     return Promise.resolve(
       new Response(JSON.stringify(okBody), {
         status: 200,
@@ -101,5 +105,18 @@ describe("anthropic-beta forwarding to Copilot", () => {
 
   test("adds no beta the client didn't send", async () => {
     expect(await forwarded("claude-code-20250219,effort-2025-11-24")).toBeNull()
+  })
+
+  test("matches an honored family with any date suffix", async () => {
+    expect(
+      await forwarded(
+        "per-turn-control-2027-03-01,per-turn-control,context-management-x",
+      ),
+    ).toBe("per-turn-control-2027-03-01")
+  })
+
+  test("sends anthropic-version", async () => {
+    await forwarded("interleaved-thinking-2025-05-14")
+    expect(sentVersion).toEqual(["2023-06-01"])
   })
 })

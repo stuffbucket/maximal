@@ -263,7 +263,7 @@ The opencode OAuth app skips the interaction headers.
 
 | Endpoint | Additional overrides |
 |---|---|
-| `/v1/messages` | `anthropic-beta` (optional); when `metadata.user_id` carries both a safety identifier and a session id, `prepareMessageProxyHeaders()` sets `x-interaction-type`/`openai-intent: messages-proxy`, a `vscode_claude_code/...` user-agent, a fresh `x-request-id`/`x-agent-task-id`, and drops `copilot-integration-id` (skipped for `claude-opus-4.8*` models) |
+| `/v1/messages` | `anthropic-version: 2023-06-01`; `anthropic-beta` (optional, honored families only); when `metadata.user_id` carries both a safety identifier and a session id, `prepareMessageProxyHeaders()` sets `x-interaction-type`/`openai-intent: messages-proxy`, a `vscode_claude_code/...` user-agent, a fresh `x-request-id`/`x-agent-task-id`, and drops `copilot-integration-id` (skipped for `claude-opus-4.8*` models) |
 | `/chat/completions` | — |
 | `/responses` | — |
 | `/models` | `copilotModelsHeaders()`: `x-interaction-type: model-access`, `openai-intent: model-access`; `x-interaction-id` and `content-type` removed |
