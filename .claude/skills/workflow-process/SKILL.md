@@ -57,7 +57,6 @@ Read `docs/release-runbook.md`, `.github/workflows/release-please.yml`, and `.gi
 Read `docs/release-runbook.md` → **mxml.sh pages**. This repository owns the deploy, the domain, `/updates/*`, `/apt/*` and the `/maximal/` redirect. stuffbucket/maximal-site owns the pages, chosen by its tag matching the stable version in `site/public/updates/manifest.json`.
 
 - Publish a content change without a release: `gh workflow run deploy-pages.yml --ref main` after the content is tagged in maximal-site.
-- Roll back the pages: `gh workflow run deploy-pages.yml --ref main -f content-ref=<earlier maximal-site tag>`.
 
 ## Recovery rules
 
