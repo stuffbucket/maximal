@@ -7,7 +7,7 @@
 version: 2
 updates:
   - package-ecosystem: bun
-    directories: ["/", "/shell", "/site"]
+    directories: ["/", "/shell"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 0

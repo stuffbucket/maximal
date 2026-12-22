@@ -83,15 +83,13 @@ export interface UpdateManifest {
 
 const REPO_URL = "https://github.com/stuffbucket/maximal";
 
-/** A minimal asset shape — a subset of `site/src/lib/version.ts`'s ReleaseAsset
- *  — so this pure builder has no dependency on the build-time GitHub lookup. */
+/** A release asset: the subset of a GitHub release asset this builder reads. */
 export interface ManifestAsset {
   name: string;
   url: string;
 }
 
-/** Input describing one channel's resolved release, as the build already knows
- *  it (from resolveLatestRelease / resolveLatestPrerelease). */
+/** Input describing one channel's resolved release. */
 export interface ChannelReleaseInput {
   /** The release tag, e.g. "v0.4.39". */
   tag: string;
@@ -99,9 +97,8 @@ export interface ChannelReleaseInput {
   assets: ManifestAsset[];
 }
 
-/** Match a release's assets to the well-known download slots. Mirrors the
- *  build-time selection in `site/src/lib/downloads.ts` so the site and the
- *  manifest advertise the same artifacts. An unmatched slot is omitted. */
+/** Match a release's assets to the well-known download slots. An unmatched
+ *  slot is omitted. */
 export function resolveDownloads(
   assets: ManifestAsset[],
 ): Partial<Record<DownloadSlot, ManifestDownload>> {

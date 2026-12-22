@@ -1,27 +1,20 @@
 #!/usr/bin/env bun
 /**
- * Write the schema-2 update manifest at RELEASE PUBLISH time — WITHOUT an
- * Astro rebuild (issue #220, phase 1 of the #218 umbrella; design in
+ * Write the schema-2 update manifest at RELEASE PUBLISH time (design in
  * docs/decisions/site-runtime-version-manifest.md).
  *
- * The manifest lives at the fixed, CDN-cached, no-auth Pages path
- *   https://stuffbucket.github.io/maximal/updates/manifest.json
- * whose source-of-truth file is `site/public/updates/manifest.json` (Astro
- * serves site/public/** verbatim). Two consumers read it at runtime:
+ * The manifest is served at https://mxml.sh/updates/manifest.json from the
+ * committed file `site/public/updates/manifest.json`, which deploy-pages.yml
+ * copies into every deploy. Two consumers read it at runtime:
  *   - the desktop updater (src/lib/update/update-check.ts), which reads ONLY
  *     `channels.<c>.version`; and
- *   - the marketing site, which reads `channels.stable.downloads`.
+ *   - mxml.sh's pages, which read `channels.stable.downloads`.
  *
- * WHY a dedicated release step (not just the build-time route):
- *   The build-time generator (site/src/pages/updates/manifest.json.ts) resolves
- *   `releases/latest` during SSG, which lags a fresh publish (the propagation
- *   race #187 band-aids). This step is fed the RELEASE'S OWN tag + assets, so
- *   the manifest names its own tag and is fresh-on-publish regardless of when
- *   the site next rebuilds. Both paths run (belt-and-suspenders) until phase 3.
+ * This step is fed the RELEASE'S OWN tag + assets, so the manifest names its
+ * own tag and is fresh on publish.
  *
- * SINGLE SOURCE OF TRUTH: the per-channel JSON shape is produced by
- * `buildChannel` from site/src/lib/updates-manifest.ts — the SAME pure builder
- * the Astro route uses. This script only handles I/O + a READ-MODIFY-WRITE
+ * The per-channel JSON shape is produced by `buildChannel` from
+ * ./updates-manifest.ts. This script only handles I/O + a READ-MODIFY-WRITE
  * merge so a `beta` publish updates only `channels.beta` and never clobbers
  * `channels.stable` (and vice-versa). The channel of a tag is classified the
  * same way release.yml's "Detect pre-release" step does.
@@ -47,7 +40,7 @@
  *     --repo stuffbucket/maximal --out site/public/updates/manifest.json
  *
  * The release workflow calls this after `publish`, then commits the updated
- * file. This script performs NO git operations and runs NO Astro build.
+ * file. This script performs NO git operations.
  */
 
 import { spawnSync } from "node:child_process"
@@ -64,7 +57,7 @@ import {
   type ManifestAsset,
   type ManifestChannel,
   type UpdateManifest,
-} from "../site/src/lib/updates-manifest"
+} from "./updates-manifest"
 
 const DEFAULT_OUT = "site/public/updates/manifest.json"
 const DEFAULT_REPO = "stuffbucket/maximal"
@@ -157,8 +150,7 @@ export function mergeChannel(
   return { schema: MANIFEST_SCHEMA_VERSION, generated, channels }
 }
 
-/** Serialize identically to the Astro route (2-space indent + trailing NL) so
- *  the two writers produce byte-identical documents for identical inputs. */
+/** Serialize as the committed files are written: 2-space indent + trailing NL. */
 export function serializeManifest(
   manifest: UpdateManifest | DesktopUpdateManifest,
 ): string {

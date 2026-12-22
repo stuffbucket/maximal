@@ -6,7 +6,7 @@
     <!-- Legacy-path redirect. Shipped app builds (<= v0.4.40) point their
          "Download / Update" link at https://mxml.sh/maximal/ — the old
          Caddy-proxy subpath, retired when the site moved to a root-served
-         GitHub Pages custom domain (see astro.config.mjs / update-check.ts).
+         GitHub Pages custom domain (see update-check.ts).
          This static page keeps those links working: it lives at /maximal/, so
          GitHub Pages serves it for /maximal/ and 301s /maximal -> /maximal/
          first, and it forwards to the site root. Kept minimal + noindex. -->

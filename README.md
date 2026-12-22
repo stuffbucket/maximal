@@ -31,7 +31,9 @@ tests/                     bun-test suites.
 shell/                     Tauri desktop app (menu-bar shell + settings and
                            dashboard UIs) that runs the proxy as a sidecar.
 packages/storybook/        Component sandbox for the shell UI.
-site/                      Marketing and download site (mxml.sh).
+site/                      Files mxml.sh serves from this repo (update
+                           manifests, apt key, domain); pages live in
+                           stuffbucket/maximal-site.
 build/                     Packaging inputs (Homebrew formula, Windows
                            installer, Debian packages and apt repository,
                            app icon).
