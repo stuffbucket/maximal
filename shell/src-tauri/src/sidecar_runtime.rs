@@ -411,21 +411,9 @@ fn production_data_dir() -> tauri::Result<PathBuf> {
     }
 }
 
-/// An explicit app folder: `MAXIMAL_CONFIG_DIR`, else the deprecated
-/// `COPILOT_API_HOME` (with a warning). An empty value counts as unset.
-fn config_dir_from_env(
-    var: impl Fn(&str) -> Option<std::ffi::OsString>,
-) -> Option<std::ffi::OsString> {
-    let set = |name: &str| var(name).filter(|value| !value.is_empty());
-    set("MAXIMAL_CONFIG_DIR").or_else(|| {
-        let legacy = set("COPILOT_API_HOME")?;
-        eprintln!("[shell] COPILOT_API_HOME is deprecated; set MAXIMAL_CONFIG_DIR instead");
-        Some(legacy)
-    })
-}
-
+/// An explicit `MAXIMAL_CONFIG_DIR` wins; an empty value counts as unset.
 pub(super) fn profile_data_override(profile: AppProfile) -> tauri::Result<Option<PathBuf>> {
-    if let Some(home) = config_dir_from_env(|name| std::env::var_os(name)) {
+    if let Some(home) = std::env::var_os("MAXIMAL_CONFIG_DIR").filter(|v| !v.is_empty()) {
         return absolute_env_path(home).map(Some);
     }
     match profile {
@@ -2338,33 +2326,6 @@ mod tests {
                 ("MAXIMAL_CONFIG_DIR", OsStr::new("/data/maximal")),
             ]
         );
-    }
-
-    #[test]
-    fn config_dir_prefers_the_new_name_and_falls_back_to_the_old_one() {
-        use super::config_dir_from_env;
-        use std::ffi::OsString;
-
-        fn env(
-            pairs: &'static [(&'static str, &'static str)],
-        ) -> impl Fn(&str) -> Option<OsString> {
-            move |name| {
-                pairs
-                    .iter()
-                    .find(|(key, _)| *key == name)
-                    .map(|(_, value)| OsString::from(value))
-            }
-        }
-        let both = &[("MAXIMAL_CONFIG_DIR", "/new"), ("COPILOT_API_HOME", "/old")];
-        assert_eq!(config_dir_from_env(env(both)), Some("/new".into()));
-        let new_empty = &[("MAXIMAL_CONFIG_DIR", ""), ("COPILOT_API_HOME", "/old")];
-        assert_eq!(config_dir_from_env(env(new_empty)), Some("/old".into()));
-        assert_eq!(
-            config_dir_from_env(env(&[("COPILOT_API_HOME", "/old")])),
-            Some("/old".into())
-        );
-        assert_eq!(config_dir_from_env(env(&[("COPILOT_API_HOME", "")])), None);
-        assert_eq!(config_dir_from_env(env(&[])), None);
     }
 
     #[test]

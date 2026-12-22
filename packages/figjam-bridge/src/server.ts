@@ -75,7 +75,6 @@ import {
   loadPairingToken,
   pairingTokenPath,
 } from "./chats-store"
-import { envVar } from "./env"
 
 const BRIDGE_VERSION = "0.7.0"
 const TIMEOUT_MS = 120_000
@@ -2110,19 +2109,14 @@ export async function startBridge(
   running = true
   let server: Server<SocketData>
   const preferredPort = Number(
-    opts.port
-      ?? envVar("MAXIMAL_FIGJAM_BRIDGE_PORT", "FIGJAM_BRIDGE_PORT")
-      ?? 4150,
+    opts.port ?? process.env.MAXIMAL_FIGJAM_BRIDGE_PORT ?? 4150,
   )
   let chatsOpen = false
   PREFERRED_PORT = preferredPort
   try {
-    VERBOSE =
-      opts.verbose
-      ?? envVar("MAXIMAL_FIGJAM_BRIDGE_DEBUG", "FIGJAM_BRIDGE_DEBUG") === "1"
+    VERBOSE = opts.verbose ?? process.env.MAXIMAL_FIGJAM_BRIDGE_DEBUG === "1"
     PAIR_TTL_S =
-      opts.pairTtlS
-      ?? Number(envVar("MAXIMAL_FIGJAM_PAIR_TTL_S", "FIGJAM_PAIR_TTL_S") ?? 300)
+      opts.pairTtlS ?? Number(process.env.MAXIMAL_FIGJAM_PAIR_TTL_S ?? 300)
     RELAY_KEY = Buffer.from(relayKey)
     DATA_DIR = opts.dataDir ?? defaultDataDir()
     EXPORT_DIR = path.join(DATA_DIR, "figjam", "exports")

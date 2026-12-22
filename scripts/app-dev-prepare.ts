@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { DEPRECATED_ENV_NAMES, readMaximalEnv } from "~/lib/platform/maximal-env"
+import { readMaximalEnv } from "~/lib/platform/maximal-env"
 
 const WORKTREE_ID_FILE = "maximal-worktree-id"
 const WORKTREE_ID_PATTERN = /^[a-f0-9]{12}$/
@@ -322,12 +322,6 @@ export function devConfig(identifier: string): {
   return { identifier, productName: "Maximal Dev" }
 }
 
-function withConfigDir(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
-  const next: NodeJS.ProcessEnv = { ...env, MAXIMAL_CONFIG_DIR: home }
-  Reflect.deleteProperty(next, DEPRECATED_ENV_NAMES.MAXIMAL_CONFIG_DIR)
-  return next
-}
-
 export function prepareAppDev(
   env: NodeJS.ProcessEnv,
   repoRoot: string,
@@ -347,8 +341,7 @@ export function prepareAppDev(
     home,
     configPath,
     // Do not manufacture a default MAXIMAL_CONFIG_DIR. Tauri and the shell own
-    // that location; an explicit relative override is made launch-independent
-    // and passed on under the new name only.
-    env: explicitHome ? withConfigDir(env, home) : { ...env },
+    // that location; an explicit relative override is made launch-independent.
+    env: explicitHome ? { ...env, MAXIMAL_CONFIG_DIR: home } : { ...env },
   }
 }

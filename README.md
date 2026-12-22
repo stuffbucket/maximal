@@ -181,23 +181,19 @@ set MAXIMAL_HOST=0.0.0.0 instead.`
 
 ### Environment variables
 
-Every variable Maximal owns starts with `MAXIMAL_`. A deprecated name is read
-only when its replacement is unset or empty, and Maximal logs one warning per
-process naming the replacement; when both are set and differ, the new name wins
-and Maximal warns. Maximal passes the new names, never the deprecated ones, to
-the processes it starts.
+Every variable Maximal owns starts with `MAXIMAL_`.
 
-| Variable | Meaning | Deprecated name |
-|---|---|---|
-| `MAXIMAL_CONFIG_DIR` | Maximal's app folder: `config.json`, GitHub accounts and tokens, `models/`, `logs/`, `secrets/`, the usage database. Same as `--config-dir`. | `COPILOT_API_HOME` (and `--api-home`) |
-| `MAXIMAL_GITHUB_ENTERPRISE_URL` | GitHub Enterprise Server host to sign in to and route through. Same as `--enterprise-url`. | `COPILOT_API_ENTERPRISE_URL` |
-| `MAXIMAL_GITHUB_OAUTH_APP` | Which OAuth app to sign in with (for example `opencode`); its tokens live in their own subfolder. Same as `--oauth-app`. | `COPILOT_API_OAUTH_APP` |
-| `MAXIMAL_HOST` | Address the proxy listens on. Default `127.0.0.1`. | none; `HOST` is ignored with a warning |
-| `MAXIMAL_UPDATE_POLICY` | `disabled` turns off update checks, whatever `checkUpdates` says. | — |
-| `MAXIMAL_MCP_API_KEY` | API key `maximal mcp stdio` sends to the proxy (see [`docs/commands.md`](docs/commands.md)). | — |
-| `MAXIMAL_PLUGIN_BUILTINS_DIR` | Where a packaged build looks first for its built-in plugins. | — |
-| `MAXIMAL_UI_DIST` | Development only: the built UI folder to serve instead of `shell/dist/ui`. | — |
-| `MAXIMAL_FIGJAM_*` | The FigJam bridge; see [`docs/dev/figjam.md`](docs/dev/figjam.md). | — |
+| Variable | Meaning |
+|---|---|
+| `MAXIMAL_CONFIG_DIR` | Maximal's app folder: `config.json`, GitHub accounts and tokens, `models/`, `logs/`, `secrets/`, the usage database. Same as `--config-dir`. |
+| `MAXIMAL_GITHUB_ENTERPRISE_URL` | GitHub Enterprise Server host to sign in to and route through. Same as `--enterprise-url`. |
+| `MAXIMAL_GITHUB_OAUTH_APP` | Which OAuth app to sign in with (for example `opencode`); its tokens live in their own subfolder. Same as `--oauth-app`. |
+| `MAXIMAL_HOST` | Address the proxy listens on. Default `127.0.0.1`. `HOST` is ignored with a warning. |
+| `MAXIMAL_UPDATE_POLICY` | `disabled` turns off update checks, whatever `checkUpdates` says. |
+| `MAXIMAL_MCP_API_KEY` | API key `maximal mcp stdio` sends to the proxy (see [`docs/commands.md`](docs/commands.md)). |
+| `MAXIMAL_PLUGIN_BUILTINS_DIR` | Where a packaged build looks first for its built-in plugins. |
+| `MAXIMAL_UI_DIST` | Development only: the built UI folder to serve instead of `shell/dist/ui`. |
+| `MAXIMAL_FIGJAM_*` | The FigJam bridge; see [`docs/dev/figjam.md`](docs/dev/figjam.md). |
 
 The desktop app sets `MAXIMAL_SHELL_KEY`, `MAXIMAL_INSTANCE_ID`,
 `MAXIMAL_INSTANCE_NONCE`, `MAXIMAL_SIDECAR_PARENT_PID` and

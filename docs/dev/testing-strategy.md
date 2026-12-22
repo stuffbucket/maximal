@@ -171,8 +171,7 @@ used across supported platforms:
   `APPDATA`, `LOCALAPPDATA`
 - XDG data: `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
   `XDG_STATE_HOME`
-- application state: `MAXIMAL_CONFIG_DIR`, `CLAUDE_CONFIG_DIR` (the preload
-  also removes the deprecated `COPILOT_API_*` names)
+- application state: `MAXIMAL_CONFIG_DIR`, `CLAUDE_CONFIG_DIR`
 - tool-manager state: `MISE_CONFIG_DIR`, `MISE_DATA_DIR`, `MISE_CACHE_DIR`,
   `MISE_STATE_DIR`
 - temporary files: `TMPDIR`, `TMP`, `TEMP`

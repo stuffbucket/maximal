@@ -16,10 +16,7 @@ type Env = Record<string, string | undefined>
 function baseEnv(): Env {
   const env: Env = {}
   for (const [k, v] of Object.entries(process.env))
-    if (
-      !/^(?:MAXIMAL_)?FIGJAM_|^MAXIMAL_CONFIG_DIR$|^COPILOT_API_HOME$/.test(k)
-    )
-      env[k] = v
+    if (!/^(?:MAXIMAL_)?FIGJAM_|^MAXIMAL_CONFIG_DIR$/.test(k)) env[k] = v
   env.MAXIMAL_CONFIG_DIR = home
   return env
 }
@@ -61,15 +58,6 @@ describe("bridge port", () => {
       )
     })
   }
-
-  test("still reads the deprecated FIGJAM_BRIDGE_PORT, and says so on stderr", () => {
-    const { code, stderr } = run(["status"], { FIGJAM_BRIDGE_PORT: "0x50" })
-    expect(code).toBe(2)
-    expect(stderr).toContain(JSON.stringify("0x50"))
-    expect(stderr).toContain(
-      "FIGJAM_BRIDGE_PORT is deprecated; set MAXIMAL_FIGJAM_BRIDGE_PORT instead.",
-    )
-  })
 
   test("refuses a --port that isn't a number", () => {
     const { code, stderr } = run(["--port", "1@evil.example", "status"])
@@ -131,21 +119,6 @@ describe("board, agent and port defaults", () => {
     expect(r.code, r.stderr).toBe(0)
     expect(r.stderr).toBe("")
     expect(r.sent).toMatchObject({ board: "env-board", agent: "env-agent" })
-  })
-
-  test("still come from the deprecated FIGJAM_* names, warning on stderr and keeping stdout JSON", async () => {
-    const r = await call(["get_node", "{}"], {
-      FIGJAM_BRIDGE_PORT: String(bridge.port),
-      FIGJAM_BOARD: "old-board",
-      FIGJAM_AGENT: "old-agent",
-    })
-    expect(r.code, r.stderr).toBe(0)
-    expect(JSON.parse(r.stdout)).toEqual({ ok: true, result: "done" })
-    expect(r.sent).toMatchObject({ board: "old-board", agent: "old-agent" })
-    for (const name of ["BRIDGE_PORT", "BOARD", "AGENT"])
-      expect(r.stderr).toContain(
-        `FIGJAM_${name} is deprecated; set MAXIMAL_FIGJAM_${name} instead.`,
-      )
   })
 
   test("--port, --board and --agent beat the environment", async () => {
