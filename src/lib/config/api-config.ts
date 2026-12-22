@@ -146,11 +146,12 @@ const OPENCODE_VERSION = "opencode/1.14.29"
 const OPENCODE_LLM_USER_AGENT =
   "opencode/1.14.29 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.13, opencode/1.14.29"
 
-const COPILOT_VERSION = "0.48.1"
+// The Copilot Chat bundled with VS Code 1.151.1 (extensions/copilot).
+const COPILOT_VERSION = "0.79.0"
 const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`
 const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`
 const CLAUDE_AGENT_USER_AGENT =
-  "vscode_claude_code/2.1.278 (external, sdk-ts, agent-sdk/0.2.278)"
+  "vscode_claude_code/2.1.304 (external, sdk-ts, agent-sdk/0.3.304)"
 
 const API_VERSION = "2026-08-01"
 

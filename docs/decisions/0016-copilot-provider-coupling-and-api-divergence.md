@@ -150,9 +150,11 @@ rot when Copilot moves them:
   `COPILOT_VERSION` (editor-plugin `copilot-chat/<v>` and user-agent
   `GitHubCopilotChat/<v>`); the Claude Code compatibility user-agent
   `CLAUDE_AGENT_USER_AGENT`; the opencode identity strings.
-- `src/services/copilot/create-messages.ts`: `anthropic-beta` date tokens —
-  `INTERLEAVED_THINKING_BETA`, `ADVANCED_TOOL_USE_BETA`,
-  `CONTEXT_MANAGEMENT_BETA`, and the beta allowlist.
+- `src/lib/platform/utils.ts`: the default `editorVersion`
+  (`editor-version: vscode/<v>`).
+- `src/services/copilot/create-messages.ts`: `INTERLEAVED_THINKING_BETA`
+  (added for budgeted thinking) and the beta families Copilot honors
+  (`allowedAnthropicBetaFamilies`, matched with any date suffix).
 - `src/routes/messages/responses-translation.ts`: `temperature: 1` and the
   `max_output_tokens` floor of `12800` in
   `translateAnthropicMessagesToResponsesPayload()`.

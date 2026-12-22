@@ -10,6 +10,7 @@ import {
   copilotBaseUrl,
   prepareMessageProxyHeaders,
 } from "~/lib/config/api-config"
+import { ANTHROPIC_API_VERSION } from "~/lib/models/anthropic-types"
 import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
 import { state } from "~/lib/runtime-state/state"
@@ -33,21 +34,26 @@ export type MessagesStream = ReturnType<typeof events>
 export type CreateMessagesReturn = AnthropicResponse | MessagesStream
 
 const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14"
-const ADVANCED_TOOL_USE_BETA = "advanced-tool-use-2025-11-20"
-// The client's betas that Copilot honors; the rest are dropped. Without
+// The client's beta families that Copilot honors, matched with any date
+// suffix so a re-dated beta still gets through; the rest are dropped. Without
 // `per-turn-control` Copilot 400s a per-turn `role: "system"` message carrying
 // `output_config` (Claude Code sends one each turn), and without
 // `thinking-display-updates` it 400s `thinking.display: "updates"`. Only betas
 // the client sent are forwarded; none are added.
-const allowedAnthropicBetas = new Set([
-  INTERLEAVED_THINKING_BETA,
-  "context-management-2025-06-27",
-  ADVANCED_TOOL_USE_BETA,
-  "per-turn-control-2026-07-01",
-  "thinking-display-updates-2026-08-18",
+const allowedAnthropicBetaFamilies = new Set([
+  "interleaved-thinking",
+  "context-management",
+  "advanced-tool-use",
+  "per-turn-control",
+  "thinking-display-updates",
 ])
 
-const CONTEXT_MANAGEMENT_BETA = "context-management-2025-06-27"
+/** `context-management-2025-06-27` → `context-management`; `null` without a
+ *  date suffix. */
+const betaFamily = (beta: string): string | null => {
+  const match = /^(.+)-\d{4}-\d{2}-\d{2}$/u.exec(beta)
+  return match ? match[1] : null
+}
 
 const withoutContextManagementBeta = (
   header: string | undefined,
@@ -56,7 +62,9 @@ const withoutContextManagementBeta = (
   const retained = header
     .split(",")
     .map((item) => item.trim())
-    .filter((item) => item.length > 0 && item !== CONTEXT_MANAGEMENT_BETA)
+    .filter(
+      (item) => item.length > 0 && betaFamily(item) !== "context-management",
+    )
   return retained.length > 0 ? retained.join(",") : undefined
 }
 
@@ -86,7 +94,9 @@ const buildAnthropicBetaHeader = (
       .split(",")
       .map((item) => item.trim())
       .filter((item) => item.length > 0)
-      .filter((item) => allowedAnthropicBetas.has(item))
+      .filter((item) =>
+        allowedAnthropicBetaFamilies.has(betaFamily(item) ?? ""),
+      )
 
     if (filteredBeta.length > 0) {
       return filteredBeta.join(",")
@@ -262,6 +272,8 @@ export const createMessages = async (
   if (anthropicBeta) {
     headers["anthropic-beta"] = anthropicBeta
   }
+  // VS Code's Claude agent and the Copilot CLI both send it.
+  headers["anthropic-version"] = ANTHROPIC_API_VERSION
 
   consola.log(`<-- model: ${requestPayload.model}`)
 
