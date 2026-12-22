@@ -79,7 +79,6 @@
     "plugins:typecheck": "bun run --filter './packages/plugin-*' --filter './packages/connector-kit' typecheck",
     "prepare": "bun run ensure:ui-embed && simple-git-hooks && cd shell && bun install",
     "release:manual": "bumpp",
-    "render-formula": "bun scripts/sync-homebrew-formula.ts",
     "sbom": "bun scripts/sbom.ts",
     "scan:secrets": "trufflehog filesystem . --no-verification --fail --no-update --exclude-paths .trufflehog-exclude",
     "shell:test": "bun scripts/shell-test.ts",

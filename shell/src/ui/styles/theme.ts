@@ -125,9 +125,8 @@ export const layout = {
  * `series1`…`series6` color the Dashboard's live-session traces, with the
  * session table as their legend. `series1` is the accent; the rest share one
  * OKLCH lightness and chroma per theme (the accent's lightness), stepping
- * around the hues the status colors don't use. Each must clear 3:1 against
- * `surfaceCard` and keep clear of the status hues:
- * `bun scripts/check-series-contrast.ts` checks both.
+ * around the hues the status colors don't use. The contrast audit holds each
+ * to 3:1; keep new ones clear of the status hues.
  */
 export const themes = {
   dark: {
