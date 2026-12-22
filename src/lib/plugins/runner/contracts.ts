@@ -23,7 +23,7 @@ export type RunnerLifecycleState =
   | "stopping"
   | "stopped"
 
-/** Phase 4 owns the sealed token; Phase 2 supplies only the authority epoch. */
+/** The loader's sealed token plus the parent's authority epoch. */
 export interface GenerationSelection {
   readonly token: PluginGenerationSelectionToken
   readonly controlEpoch: number
@@ -58,11 +58,11 @@ export interface PreparedRunnerSnapshot {
 
 export interface VerifiedRunnerGeneration {
   readonly prepared: PreparedPluginGeneration
-  /** Canonical module objects imported by the Phase 4 reverifier. */
+  /** Canonical module objects imported by the reverifier. */
   readonly modules: ReadonlyArray<unknown>
 }
 
-/** Exact Phase 4 child-side verification seam; no parallel token format. */
+/** Child-side verification seam; no parallel token format. */
 export interface GenerationVerifier {
   reverifyImmediatelyBeforeLoad(
     selection: GenerationSelection,
@@ -74,13 +74,13 @@ export interface GenerationVerifier {
 export interface RunnerInventoryRoot {
   prepare(): Promise<PreparedRunnerSnapshot>
   activate(): Promise<void>
-  /** Temporary narrow command seam; Phase 3 transport supplies the full RPC. */
+  /** Narrow command seam; the transport supplies the full RPC. */
   dispatch?(method: string, params: JsonValue): Promise<JsonValue>
   drain(deadlineMs: number): Promise<void>
   dispose(): Promise<void>
 }
 
-/** Phase 2 brokers can supply host/settings/provider services to compose later. */
+/** Builds the inventory root from a verified generation. */
 export interface RunnerInventoryComposer {
   compose(
     generation: VerifiedRunnerGeneration,
@@ -198,7 +198,7 @@ export interface RunnerContainmentHooks {
 export interface RunnerStateAuthority {
   currentControlEpoch(): number
   validatePrepared(snapshot: PreparedRunnerSnapshot): Promise<void> | void
-  /** Initial one-runner install only. Phase 5 replaces this with atomic cutover. */
+  /** Installs the prepared snapshot this supervisor's runner reported. */
   installInitial(snapshot: PreparedRunnerSnapshot): Promise<void> | void
   /**
    * Awaited when a runner reports ACTIVE, before the supervisor itself becomes

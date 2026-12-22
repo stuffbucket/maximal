@@ -1,4 +1,4 @@
-/* eslint-disable complexity, max-lines, max-lines-per-function, max-params -- moved from the spike as one file; it splits into modules when it becomes the plugin-figjam connector. */
+/* eslint-disable complexity, max-lines, max-lines-per-function, max-params -- the whole bridge is one file sharing module-level state. */
 /**
  * The FigJam bridge as a library: `startBridge()` starts it, and returns a
  * handle to stop, observe and pair it. bridge.ts is the CLI entry.

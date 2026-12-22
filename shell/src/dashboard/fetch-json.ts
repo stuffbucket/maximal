@@ -22,7 +22,7 @@ export async function fetchJson<T>(
 ): Promise<T> {
   // No client-side credentials: the proxy exempts the dashboard
   // endpoints from API-key auth when the request comes from
-  // loopback. See createAuthMiddleware in src/lib/request-auth.ts.
+  // loopback. See createAuthMiddleware in src/lib/auth/request-auth.ts.
   const response = await fetch(url, init);
 
   if (!response.ok) {

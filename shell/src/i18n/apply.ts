@@ -1,6 +1,6 @@
 /**
  * Shared DOM binder for the i18n runtime — used by BOTH webview surfaces
- * (Settings via shell/src/main.ts, Dashboard via shell/ui/dashboard/main.ts).
+ * (Settings via shell/src/main.ts, Dashboard via shell/src/dashboard/main.ts).
  *
  * This is the surface-agnostic half of the i18n layer: it walks a DOM subtree
  * and fills `[data-i18n]` text + `[data-i18n-<attr>]` attributes from the

@@ -441,7 +441,7 @@ describe("detectClaudeInstalls — Windows (platform injected)", () => {
     expect(installs[0].path).toBe(exe) // .exe wins
   })
 
-  test("finds the native installer claude.exe under ~/.local/bin (Phase 2)", async () => {
+  test("finds the native installer claude.exe under ~/.local/bin", async () => {
     const home = path.join(root, "winhome")
     const file = makeWinClaude(path.join(home, ".local", "bin"), "claude.exe")
     const resolved = fs.realpathSync(file)

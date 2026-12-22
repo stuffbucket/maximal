@@ -10,7 +10,7 @@
  * Tests redirect PATHS.APP_DIR at a per-test tmp dir by monkey-patching
  * the `APP_DIR` property on the imported PATHS object — the module reads
  * it at function-call time, not at import time, so this works without
- * mock.module (ADR-0011: prefer DI over module mocks).
+ * mock.module (docs/architecture.md → Testing gotchas).
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"

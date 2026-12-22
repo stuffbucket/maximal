@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/* eslint-disable complexity, max-lines-per-function -- moved from the spike as one command switch; it splits into modules when the bridge becomes the plugin-figjam connector. */
+/* eslint-disable complexity, max-lines-per-function -- one command switch. */
 /**
  * Tiny CLI for the FigJam bridge (src/bridge.ts). Prints JSON; exits 1 when the
  * tool fails.

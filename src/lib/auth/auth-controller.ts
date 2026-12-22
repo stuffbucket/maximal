@@ -2,20 +2,19 @@
  * In-memory state machine for the GitHub device-code auth flow,
  * driven on-demand by the Settings UI via /settings/api/auth/github/*.
  *
- * Distinct from `src/lib/token.ts`'s `setupGitHubToken`, which is the
- * legacy boot-time path: it opens the browser, copies to clipboard,
+ * Distinct from `src/lib/auth/token.ts`'s `setupGitHubToken`, which is the
+ * CLI path (`maximal auth`, `maximal setup`): it opens the browser, copies to clipboard,
  * and blocks the calling promise until the poll completes. The
  * controller below does none of those — it returns immediately,
  * exposes the user_code/verification_uri to the client, and runs a
  * non-blocking poller in the background. The shell renders whatever
  * UI it likes with that data; nothing here decides for it.
  *
- * State model (boundary D3): the controller holds ONE `AuthState`
+ * State model: the controller holds ONE `AuthState`
  * discriminated union — the set of representable states equals the set
  * of valid states. `getAuthStatus()` is an exhaustive switch over it,
- * not a reconstruction from independent nullables. Phase 3 will add a
- * single `transition(state, event)` reducer + effect-runner on top of
- * this; for now the writers below set the union directly.
+ * not a reconstruction from independent nullables. The writers below set
+ * the union directly.
  *
  *   signed-out
  *       │ startDeviceFlow()
@@ -159,7 +158,7 @@ function captureResumeTarget(existing: ActiveFlow | null): ResumeTarget {
 }
 
 /**
- * The auth lifecycle as a closed set of states (boundary D3). Each
+ * The auth lifecycle as a closed set of states. Each
  * variant carries exactly the data valid in that state, so impossible
  * combinations (e.g. a user_code while authenticated, or polling with
  * no flow) are unrepresentable. `device-issued` vs `polling` is the
@@ -197,10 +196,9 @@ export function getAuthStateKind(): AuthStateKind {
 /**
  * The single writer for `authState`. Assigns the new union value, then
  * publishes the projected wire status on the settings event bus so the
- * SSE route (ADR-0007) can push it to the shell the instant it changes —
+ * SSE route can push it to the shell the instant it changes —
  * no poll latency. Every transition routes through here so a new state
- * can't be added that silently fails to notify the UI; that omission was
- * the polling era's core fragility. Publishing is synchronous and
+ * can't be added that silently fails to notify the UI. Publishing is synchronous and
  * best-effort: a bus with no subscriber (cold boot, CLI-only) is a no-op.
  *
  * Test reset (`__resetAuthControllerForTests`) assigns directly, on
@@ -513,7 +511,7 @@ async function runPoller(flow: ActiveFlow): Promise<void> {
     // the device flow fresh. UX cost: one repeat of the code-copy step on a
     // transient github.com blip — recoverable in seconds. The alternative
     // (a `verifying` state with bounded retries) is the natural extension if
-    // this turns out to fire too often in practice; see ADR-0006 carve-out.
+    // this turns out to fire too often in practice.
     let login: string
     let avatarUrl: string | undefined
     try {
@@ -765,7 +763,7 @@ export function noteAuthSuccess(): void {
  *   - surface the upstream message + remediation URL via the error state.
  *
  * Genuine, non-transient rejections are handled by zero-click auto-recovery
- * (Phase 2 — try another known-good account live) and, failing that, the UI;
+ * (try another known-good account live) and, failing that, the UI;
  * none of those paths delete the credential either. Only an explicit user
  * "forget account" removes a record.
  */

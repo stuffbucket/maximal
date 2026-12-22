@@ -238,7 +238,7 @@ export const DialogPermissionSaveFails = dialog(
     overrides: {
       "/settings/api/plugins/workiq/tool-permissions": {
         status: 500,
-        body: { error: { message: "EACCES: permission denied, open '/Users/you/.local/share/copilot-api/plugins/workiq/settings.json'" } },
+        body: { error: { message: "EACCES: permission denied, open '/Users/you/.local/share/maximal/plugins/workiq/settings.json'" } },
       },
     },
   },

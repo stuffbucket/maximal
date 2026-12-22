@@ -1,5 +1,5 @@
 /**
- * Typed value space for the auth/account domain (boundary D1).
+ * Typed value space for the auth/account domain.
  *
  * These types close the value space so invalid auth/account values are
  * unrepresentable rather than caught at runtime:

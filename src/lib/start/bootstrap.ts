@@ -6,12 +6,12 @@
  * device-code flow — that's the Settings UI's job. Errors during
  * Copilot bootstrap are caught: a stale or revoked token shouldn't
  * keep the HTTP server from binding, since the user needs the UI up
- * to re-authenticate. Per ADR-0006: unverifiable sign-in is an
+ * to re-authenticate. An unverifiable sign-in is an
  * error state, never an authenticated-as-unknown one.
  *
  * `bootSecrets` loads file-based provider secrets into process.env
  * once at boot. Env wins; this only populates unset values from
- * `~/.local/share/copilot-api/secrets/<provider>`. Iterates
+ * `<app dir>/secrets/<provider>` (`PATHS.APP_DIR`). Iterates
  * SECRET_DEFS so adding a provider is a one-line change in
  * secrets.ts.
  */

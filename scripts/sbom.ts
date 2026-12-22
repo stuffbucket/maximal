@@ -10,7 +10,7 @@
  *   bun scripts/sbom.ts --output PATH
  *   bun scripts/sbom.ts --no-fail-on-license
  *
- * License allowlist matches the conservative set from the parent PRD.
+ * The license allowlist is conservative on purpose.
  * Loosen only with a documented justification in the commit message.
  */
 

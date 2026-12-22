@@ -115,7 +115,7 @@ export const layout = {
  * `data-theme="dark" | "light"` attribute on <html> pin either one.
  *
  * Each value is chosen against all three surfaces of its own theme
- * (bun scripts/contrast-audit.ts in packages/storybook checks them):
+ * (packages/storybook/scripts/contrast-audit.ts checks them):
  *   text-*, link*, status-*   ≥ 4.5:1 — usable as text, so also as icons
  *   accent, border-strong     ≥ 3:1   — controls, focus ring, input borders
  *   accent behind white text  ≥ 4.5:1 — primary button labels

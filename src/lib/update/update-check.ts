@@ -36,8 +36,8 @@ import {
 const log = createTeeLogger("update")
 
 /** The update manifest — a small JSON document the project site publishes on
- *  every release. mxml.sh is now a GitHub Pages CUSTOM DOMAIN (Fastly-backed,
- *  GitHub's own CDN) — not the old Caddy proxy — so we fetch it straight from
+ *  every release. mxml.sh is a GitHub Pages CUSTOM DOMAIN (Fastly-backed,
+ *  GitHub's own CDN), so we fetch it straight from
  *  there: a static, CDN-cached object with NO auth and NO per-IP rate limit, so
  *  it scales to every client with the fewest hops and smallest trust surface.
  *  (The REST API caps anonymous callers at 60/h/IP — a real failure mode behind
@@ -83,7 +83,7 @@ export function resolveManifestUrl(
 const UPDATE_CHANNEL = BUILD_CHANNEL
 
 /** Where to send the user to update — install-channel neutral. mxml.sh serves
- *  at the root (apex) now; the older /maximal Caddy path is retired. */
+ *  at the root (apex). */
 export const DOWNLOAD_URL = "https://mxml.sh/"
 
 /** Cache the resolved status this long. Generous on purpose: a new release is

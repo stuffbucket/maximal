@@ -156,7 +156,7 @@ export interface GenerationSelectionArtifactIdentity {
 }
 
 /**
- * Parent-issued, content-addressed selection. Phase 3 must pass this whole token
+ * Parent-issued, content-addressed selection. The parent passes this whole token
  * to the child; the child must call `reverifyGenerationSelectionForRunner`
  * immediately before using any module.
  */
@@ -1089,7 +1089,7 @@ export type GenerationModuleImporter = (artifact: string) => Promise<unknown>
 /**
  * Required child-side half of verify→spawn closure. Hashes are checked again,
  * then each imported module's declarations are compared with build-time static
- * metadata. Phase 3 remains responsible for consuming this API before import.
+ * metadata.
  */
 export async function reverifyGenerationSelectionForRunner(options: {
   readonly token: PluginGenerationSelectionToken

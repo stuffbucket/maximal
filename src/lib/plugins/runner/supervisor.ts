@@ -229,7 +229,7 @@ function crashPhase(current: CurrentRunner): RunnerCrashDiagnostic["phase"] {
   return "startup"
 }
 
-/** Validate every Phase 5 readiness fence without performing a cutover. */
+/** Validate every readiness fence without performing a cutover. */
 export function validatePreparedRunnerSnapshot(
   snapshot: PreparedRunnerSnapshot,
   selection: GenerationSelection,

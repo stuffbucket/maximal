@@ -13,8 +13,7 @@
  *   2. The persisted account registry never contains a row with
  *      login === "unknown" or login === "". A "we have a token but
  *      don't know who it belongs to" state is an error, not an
- *      account. This is the property that would have caught the
- *      ADR-0006 carve-out immediately.
+ *      account.
  *
  *   3. After signOut(), all in-memory token state is cleared and
  *      getAuthStatus() reports a state that doesn't carry account_login.
@@ -249,8 +248,8 @@ describe("Account registry invariant (no unverified identities)", () => {
     await startDeviceFlow()
     await flushMicrotasks()
 
-    // The would-have-been-buggy ADR-0006 carve-out persisted with
-    // login="unknown" here. The correct behavior is zero persistence.
+    // Nothing is persisted for a login we can't verify, not even as
+    // login="unknown".
     expect(harness.addAccountCalls.length).toBe(0)
   })
 

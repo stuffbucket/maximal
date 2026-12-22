@@ -5,7 +5,7 @@
  * release binaries (see release.yml). When unset — running source
  * via `bun src/main.ts`, or after a stock `bun build` without the
  * defines — we fall back to package.json's version and leave the
- * git SHA undefined (the live `.git` walk in src/lib/version.ts
+ * git SHA undefined (the live `.git` walk in src/lib/update/version.ts
  * picks it up in dev).
  *
  * Why globals + --define instead of build-time codegen: identical

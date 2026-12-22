@@ -2,10 +2,9 @@
  * Shared runtime type-guards for the streaming vs non-streaming split
  * that every completions flow makes on `payload.stream`.
  *
- * These were previously copy-pasted across the messages, chat-completions
- * and responses handlers. Keeping one definition removes the silent-drift
- * risk the audit flagged (B10) — a change to how we detect a non-streaming
- * body now lands in exactly one place.
+ * The messages, chat-completions and responses handlers share this one
+ * definition, so a change to how we detect a non-streaming body lands in
+ * exactly one place.
  */
 
 import {

@@ -1,5 +1,5 @@
 /**
- * Producer-side contract for the settings event bus (ADR-0007): the auth
+ * Producer-side contract for the settings event bus: the auth
  * controller must publish `auth.changed` whenever the auth status changes,
  * so the SSE route can push it to the shell with no poll latency.
  *
@@ -43,7 +43,7 @@ afterEach(() => {
   clearLastUpstreamRejection()
 })
 
-describe("auth.changed emission (ADR-0007 producer side)", () => {
+describe("auth.changed emission (producer side)", () => {
   test("markSignedIn publishes the authenticated status", () => {
     const { events, stop } = capture()
     try {
@@ -87,7 +87,7 @@ describe("auth.changed emission (ADR-0007 producer side)", () => {
   })
 })
 
-describe("upstream-rejection changes emit auth.changed (ADR-0007)", () => {
+describe("upstream-rejection changes emit auth.changed", () => {
   const rejection = {
     message: "Rate limit exceeded",
     remediationUrl: null,

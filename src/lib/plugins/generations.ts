@@ -81,7 +81,7 @@ export function packagedBuiltInGenerationRoots(
 
 /**
  * Parent selection only: verifies packaged bytes and returns the sealed token
- * Phase 3 must pass to the runner. This never imports or executes plugin code.
+ * the runner needs. This never imports or executes plugin code.
  */
 export async function selectPackagedBuiltInGeneration(
   root: string,
