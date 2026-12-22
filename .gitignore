@@ -1,7 +1,5 @@
 node_modules/
 dist/
-# Astro per-project cache (regenerated on build)
-.astro/
 # build/ holds two flavors: compiled output (bun-build artifacts —
 # ignore) and source-controlled packaging sources under build/macos/
 # (app icon), build/homebrew/, build/linux/ and build/windows/. The pattern below

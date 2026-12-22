@@ -1,14 +1,11 @@
 /**
- * Schema-2 update manifest builder (site/src/lib/updates-manifest.ts).
+ * Schema-2 update manifest builder (scripts/updates-manifest.ts).
  *
  * Guards the two invariants that make the schema bump safe:
  *   1. It is byte-compatible with the desktop client — `channels.stable.version`
  *      is a bare "x.y.z" the client's parseManifestVersion still reads.
  *   2. `downloads` is keyed by role and only carries slots that actually
  *      resolved, so a reader treats an absent slot as "coming soon".
- *
- * Lives under tests/ (root bun test root) but imports the site module by
- * relative path — the site has no test runner of its own.
  */
 
 import { describe, expect, test } from "bun:test"
@@ -23,7 +20,7 @@ import {
   MANIFEST_SCHEMA_VERSION,
   resolveDownloads,
   type ManifestAsset,
-} from "../site/src/lib/updates-manifest"
+} from "../scripts/updates-manifest"
 
 // The parseManifestVersion regex the shipped desktop client uses, inlined so
 // this test proves schema-2 output stays readable without importing src/.
