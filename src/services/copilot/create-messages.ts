@@ -34,10 +34,17 @@ export type CreateMessagesReturn = AnthropicResponse | MessagesStream
 
 const INTERLEAVED_THINKING_BETA = "interleaved-thinking-2025-05-14"
 const ADVANCED_TOOL_USE_BETA = "advanced-tool-use-2025-11-20"
+// The client's betas that Copilot honors; the rest are dropped. Without
+// `per-turn-control` Copilot 400s a per-turn `role: "system"` message carrying
+// `output_config` (Claude Code sends one each turn), and without
+// `thinking-display-updates` it 400s `thinking.display: "updates"`. Only betas
+// the client sent are forwarded; none are added.
 const allowedAnthropicBetas = new Set([
   INTERLEAVED_THINKING_BETA,
   "context-management-2025-06-27",
   ADVANCED_TOOL_USE_BETA,
+  "per-turn-control-2026-07-01",
+  "thinking-display-updates-2026-08-18",
 ])
 
 const CONTEXT_MANAGEMENT_BETA = "context-management-2025-06-27"

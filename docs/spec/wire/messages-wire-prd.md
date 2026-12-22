@@ -39,8 +39,12 @@ Body is an `AnthropicMessagesPayload` (`src/lib/models/anthropic-types.ts`):
 Headers read:
 
 - `x-api-key` (via auth middleware).
-- `anthropic-beta` — forwarded upstream, used as a warmup signal, and
-  `context-1m-2025-08-07` selects a long-context model variant.
+- `anthropic-beta` — used as a warmup signal, and `context-1m-2025-08-07`
+  selects a long-context model variant. Copilot's native `/v1/messages`
+  receives only the values Copilot honors (`allowedAnthropicBetas` in
+  `src/services/copilot/create-messages.ts`): `interleaved-thinking`,
+  `context-management`, `advanced-tool-use`, `per-turn-control` and
+  `thinking-display-updates`, each only when the client sent it.
 - `anthropic-version` — used only when forwarding `count_tokens` to real
   Anthropic.
 - Optional Claude Code hint headers: `x-claude-code-request-class` and
