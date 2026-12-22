@@ -20,9 +20,9 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon", "macos-private-api", "image-png"] }
 tauri-plugin-opener = "2"
 # `tauri-plugin-shell` provides the sidecar spawn API that uses the
-# arch-suffixed binaries declared in bundle.externalBin. Keep the exact pin so
-# Cargo cannot resolve around the clone-owned path patch below.
-tauri-plugin-shell = "=2.6.0"
+# arch-suffixed binaries declared in bundle.externalBin. 2.6 added
+# `set_process_group`.
+tauri-plugin-shell = "2.6"
 # Native OS confirm/message dialogs. macOS uses the native Quit-Maximal?
 # prompt; Windows uses the app-styled webview prompt once the sidecar is ready
 # and falls back to native during early startup.
@@ -84,30 +84,23 @@ getrandom = "0.3"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-# Publishes static taskbar Jump List actions through the Windows Shell COM API.
-# Keep this aligned with the windows crate already resolved by Tauri's graph.
+# Taskbar Jump List actions through the Windows Shell COM API, and the Job
+# Object that contains the sidecar. Keep this aligned with the windows crate already resolved by Tauri's graph.
 windows = { version = "0.62", features = [
   "Win32_Foundation",
+  "Win32_Security",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_JobObjects",
   "Win32_System_RemoteDesktop",
   "Win32_System_SystemInformation",
+  "Win32_System_Threading",
   "Win32_System_Variant",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
-] }
-
-[target.'cfg(windows)'.dev-dependencies]
-# Compiles the clone-owned shell plugin's exact Job Object module into the
-# Windows integration test so kill-on-close is exercised without another build.
-windows-sys = { version = "0.60", features = [
-  "Win32_Foundation",
-  "Win32_System_Diagnostics_ToolHelp",
-  "Win32_System_JobObjects",
-  "Win32_System_Threading",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -129,7 +122,3 @@ objc2-foundation = { version = "0.3", features = ["NSData"] }
 # https://github.com/stuffbucket/maximal/issues/530.
 [patch.crates-io]
 glib = { path = "patches/glib-0.18.5" }
-# Tauri shell 2.6.0 with its race-free suspended spawn retained and Windows
-# Job Objects configured to terminate the sidecar tree when the shell's last
-# job handle closes, including forced shell termination and updater exit(0).
-tauri-plugin-shell = { path = "patches/tauri-plugin-shell-2.6.0" }

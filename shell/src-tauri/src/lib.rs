@@ -73,6 +73,8 @@ mod objc_boundary;
 mod presence;
 mod sidecar_runtime;
 #[cfg(target_os = "windows")]
+mod windows_job;
+#[cfg(target_os = "windows")]
 mod windows_jump_list;
 
 use objc_boundary::guard_objc_boundary;

@@ -46,6 +46,7 @@ import { emitSidecarReady, initBootLogger, printReadyBanner } from "./boot-io"
 import { emitBootStatus } from "./boot-status"
 import { bootSecrets, bootstrapUpstream } from "./bootstrap"
 import { runClaudeCodeFlow } from "./claude-code-flow"
+import { awaitContainment } from "./containment"
 import { listenHostname } from "./listen-host"
 import { preflightPort } from "./port"
 import { setListeningPort } from "./proxy-port"
@@ -92,6 +93,9 @@ export function noticeUnreadableConfig(): void {
 }
 
 export async function runServer(options: RunServerOptions): Promise<void> {
+  // First, before anything below can start a process.
+  awaitContainment()
+
   // The profile's FigJam relay key, kept across restarts so an open Figma
   // panel reconnects on its own. Set before plugin generations spawn so every
   // generation (each inventory or settings reload) inherits the same key, and

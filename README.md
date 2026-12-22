@@ -198,8 +198,8 @@ the processes it starts.
 | `MAXIMAL_FIGJAM_*` | The FigJam bridge; see [`docs/dev/figjam.md`](docs/dev/figjam.md). | — |
 
 The desktop app sets `MAXIMAL_SHELL_KEY`, `MAXIMAL_INSTANCE_ID`,
-`MAXIMAL_INSTANCE_NONCE` and `MAXIMAL_SIDECAR_PARENT_PID` on the proxy it
-starts, and the proxy sets `MAXIMAL_PLUGIN_RUNNER_*` on its plugin runner. Don't
+`MAXIMAL_INSTANCE_NONCE`, `MAXIMAL_SIDECAR_PARENT_PID` and
+`MAXIMAL_SIDECAR_AWAIT_CONTAINMENT` on the proxy it starts, and the proxy sets `MAXIMAL_PLUGIN_RUNNER_*` on its plugin runner. Don't
 set these yourself.
 
 `MAXIMAL_CONFIG_DIR` moves only Maximal's own files. It does not isolate the

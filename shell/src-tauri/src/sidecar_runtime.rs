@@ -15,8 +15,11 @@ use tauri::{
     ipc::{CapabilityBuilder, Channel},
     AppHandle, Manager, State,
 };
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
+
+#[cfg(target_os = "windows")]
+use crate::windows_job::KillOnCloseJob;
 
 const PRODUCTION_IDENTIFIER: &str = "co.stuffbucket.maximal";
 const PRODUCTION_PORT: u16 = 4141;
@@ -666,7 +669,63 @@ impl StdoutLines {
     }
 }
 
-/// Owns the sidecar's CommandChild for the lifetime of the app.
+/// A child whose whole process tree `kill()` ends. On Windows the tree also
+/// ends when this is dropped or the shell exits, however it exits.
+struct ContainedChild {
+    child: CommandChild,
+    #[cfg(target_os = "windows")]
+    _job: KillOnCloseJob,
+}
+
+impl ContainedChild {
+    fn spawn(
+        command: Command,
+    ) -> tauri::Result<(tauri::async_runtime::Receiver<CommandEvent>, Self)> {
+        // A POSIX process group, or a Job Object that only `kill()` ends.
+        let command = command.set_process_group(true);
+        #[cfg(target_os = "windows")]
+        let command = command.env("MAXIMAL_SIDECAR_AWAIT_CONTAINMENT", "1");
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+        let (events, mut child) = command
+            .spawn()
+            .map_err(|e| tauri::Error::Anyhow(e.into()))?;
+
+        // The sidecar starts no process until it reads a byte from stdin
+        // (src/lib/start/containment.ts), so nothing it starts escapes the job.
+        #[cfg(target_os = "windows")]
+        let _job = match KillOnCloseJob::assign(child.pid())
+            .map_err(|e| tauri::Error::Anyhow(e.into()))
+            .and_then(|job| match child.write(b"\n") {
+                Ok(()) => Ok(job),
+                Err(e) => Err(tauri::Error::Anyhow(e.into())),
+            }) {
+            Ok(job) => job,
+            Err(err) => {
+                let _ = child.kill();
+                return Err(err);
+            }
+        };
+
+        Ok((
+            events,
+            Self {
+                child,
+                #[cfg(target_os = "windows")]
+                _job,
+            },
+        ))
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.pid()
+    }
+
+    fn kill(self) {
+        let _ = self.child.kill();
+    }
+}
+
+/// Owns the sidecar process for the lifetime of the app.
 ///
 /// Wrapped in `Mutex<Option<...>>` because Tauri's managed-state
 /// API requires `Send + Sync`, and the child handle is consumed
@@ -674,7 +733,7 @@ impl StdoutLines {
 /// kill calls become harmless no-ops.
 struct RunningSidecar {
     generation: u64,
-    child: CommandChild,
+    child: ContainedChild,
 }
 
 pub(super) struct Sidecar(Mutex<Option<RunningSidecar>>);
@@ -684,7 +743,7 @@ impl Sidecar {
         Self(Mutex::new(None))
     }
 
-    fn set(&self, generation: u64, child: CommandChild) {
+    fn set(&self, generation: u64, child: ContainedChild) {
         *self.0.lock().expect("sidecar mutex poisoned") =
             Some(RunningSidecar { generation, child });
     }
@@ -707,7 +766,7 @@ impl Sidecar {
         }
     }
 
-    fn take(&self) -> Option<CommandChild> {
+    fn take(&self) -> Option<ContainedChild> {
         self.0
             .lock()
             .expect("sidecar mutex poisoned")
@@ -727,7 +786,7 @@ impl Drop for Sidecar {
         // don't leak a zombie.
         if let Ok(mut guard) = self.0.lock() {
             if let Some(sidecar) = guard.take() {
-                let _ = sidecar.child.kill();
+                sidecar.child.kill();
             }
         }
     }
@@ -1335,10 +1394,6 @@ fn spawn_generation(app: &AppHandle, recovery: bool) -> tauri::Result<()> {
         .sidecar("maximal")
         .map_err(|e| tauri::Error::Anyhow(e.into()))?
         .args(args)
-        // Shell plugin 2.6+ contains ordinary descendants in a POSIX process
-        // group / Windows Job Object. Maximal's local plugin patch configures
-        // the Windows job as kill-on-close before this suspended child starts.
-        .set_process_group(true)
         .envs(sidecar_env(&data_dir))
         .env("MAXIMAL_APP_PROFILE", profile.as_env())
         .env("MAXIMAL_INSTANCE_ID", &identifier)
@@ -1363,7 +1418,7 @@ fn spawn_generation(app: &AppHandle, recovery: bool) -> tauri::Result<()> {
     // after they flip "Block unknown connections."
     cmd = cmd.env("MAXIMAL_SHELL_KEY", app.state::<ShellApiKey>().value());
 
-    let (mut rx, child) = cmd.spawn().map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    let (mut rx, child) = ContainedChild::spawn(cmd)?;
 
     app.state::<Sidecar>().set(spawn.generation, child);
 
@@ -1775,7 +1830,6 @@ fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
     let command = match (app.shell().sidecar("maximal"), app_data_dir(app)) {
         (Ok(c), Some(data_dir)) => c
             .args(["app", "claude-code", "--disable"])
-            .set_process_group(true)
             .envs(sidecar_env(&data_dir)),
         (Ok(_), None) => {
             eprintln!("[shell] could not build claude-code revert command: the app-data directory is not resolved");
@@ -1788,7 +1842,7 @@ fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
             return;
         }
     };
-    let (mut events, child) = match command.spawn() {
+    let (mut events, child) = match ContainedChild::spawn(command) {
         Ok(spawned) => spawned,
         Err(err) => {
             eprintln!("[shell] claude-code revert failed to start: {err}");
@@ -1826,7 +1880,7 @@ fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
             }
             Err(_) => {
                 eprintln!("[shell] claude-code revert exceeded 5s; terminating it");
-                let _ = child.kill();
+                child.kill();
                 false
             }
         };
@@ -1917,12 +1971,12 @@ pub(super) fn kill_sidecar(app: &AppHandle) -> bool {
         // sidecar ~3s after a restart (the proxy would vanish from its port and
         // the whole UI would "Load failed" — the account-switch/sign-in/
         // sign-out reboot bug). Holding the specific old child here SIGKILLs
-        // only it. Dropping a CommandChild does NOT kill its process, so
+        // only it. On Unix dropping the child does NOT kill its process, so
         // leaving the slot empty until spawn_sidecar fills it is safe.
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(3));
             // No-op if the SIGTERM above already made it exit.
-            let _ = child.kill();
+            child.kill();
         });
     }
 
@@ -1958,7 +2012,7 @@ pub(super) fn kill_sidecar(app: &AppHandle) -> bool {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(3));
             // No-op if the graceful close above already made it exit.
-            let _ = child.kill();
+            child.kill();
         });
     }
     true
