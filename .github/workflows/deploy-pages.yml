@@ -27,8 +27,9 @@ on:
   # release: `gh workflow run deploy-pages.yml --ref main`.
   workflow_dispatch:
     inputs:
+      # Rarely needed: fix bad content by re-tagging in maximal-site instead.
       content-ref:
-        description: Build this stuffbucket/maximal-site ref instead of the tag matching the stable version.
+        description: Build this maximal-site ref instead of the matching tag.
         type: string
         default: ""
 

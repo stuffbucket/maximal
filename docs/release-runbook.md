@@ -159,8 +159,6 @@ It finishes with `site/scripts/verify-dist.mjs`.
 - **No matching tag** fails `content` and skips `deploy`. Everything already
   live stays as it was, including `/updates` and `/apt`. Tag the content in
   maximal-site, then start a fresh run.
-- **Rollback:** build an earlier maximal-site tag with
-  `gh workflow run deploy-pages.yml --ref main -f content-ref=<tag>`.
 
 `build-mxml.yml` is pinned to a maximal-site commit in `deploy-pages.yml`, like
 any action. A change to that workflow takes effect here only when a PR moves
@@ -177,7 +175,7 @@ the pin; the content it builds still follows the tags.
 | `manifest` failed after publication | Rerun `manifest`, then merge its protected PR after checks pass. |
 | `homebrew-tap` failed | Rerun only `homebrew-tap`. |
 | Pages deployment failed | Start a fresh run with `gh workflow run deploy-pages.yml --ref main`. |
-| `content` failed: no maximal-site tag at or below the stable version | Tag the content in stuffbucket/maximal-site (e.g. `vX.Y.Z`), then start a fresh Pages run. If that can't wait, run it with `-f content-ref=<an existing maximal-site tag>`. |
+| `content` failed: no maximal-site tag at or below the stable version | Tag the content in stuffbucket/maximal-site (e.g. `vX.Y.Z`), then start a fresh Pages run. |
 | An apt step failed (the whole Pages deploy stops) | Read its annotation: a missing or wrong signing secret or variable, a channel listing Linux packages its release lacks, or an oversized package. Fix it, then start a fresh Pages run (see *apt repository*). |
 | A published asset is wrong | Cut a new patch release. |
 
