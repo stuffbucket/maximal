@@ -45,7 +45,8 @@ Headers read:
   `src/services/copilot/create-messages.ts`): `interleaved-thinking`,
   `context-management`, `advanced-tool-use`, `per-turn-control` and
   `thinking-display-updates`, with any date suffix, each only when the
-  client sent it. It also always receives `anthropic-version: 2023-06-01`.
+  client sent it. It also receives the client's `anthropic-version`, or
+  `2023-06-01` when the client sent none.
 - `anthropic-version` — used only when forwarding `count_tokens` to real
   Anthropic.
 - Optional Claude Code hint headers: `x-claude-code-request-class` and

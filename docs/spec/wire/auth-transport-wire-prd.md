@@ -19,7 +19,7 @@ Registered globally in `src/server.ts`, in order:
 
 | # | Middleware | Wire effect |
 |---|---|---|
-| 1 | `traceIdMiddleware` (`src/lib/http/trace.ts`) | Reads `x-trace-id` from the request, generates one if missing/invalid, and echoes `x-trace-id` on the response. Stored in request context for log correlation. |
+| 1 | `traceIdMiddleware` (`src/lib/http/trace.ts`) | Reads `x-trace-id` from the request, generates one if missing/invalid, and echoes `x-trace-id` on the response. Stored in request context for log correlation, with a copy of the client's headers: an upstream builder forwards one by name with `clientHeader(name)`, never the whole set. |
 | 2 | version stamp (inline) | Sets `x-maximal-version: <BUILD_VERSION>` on every response, including redirects and errors. |
 | 3 | `logger()` | Hono's default request logger (stdout). |
 | 4 | `cors()` | Hono's default CORS — **permissive**: all origins, all methods, standard headers. No origin allowlist on the wire. |
@@ -263,7 +263,7 @@ The opencode OAuth app skips the interaction headers.
 
 | Endpoint | Additional overrides |
 |---|---|
-| `/v1/messages` | `anthropic-version: 2023-06-01`; `anthropic-beta` (optional, honored families only); when `metadata.user_id` carries both a safety identifier and a session id, `prepareMessageProxyHeaders()` sets `x-interaction-type`/`openai-intent: messages-proxy`, a `vscode_claude_code/...` user-agent, a fresh `x-request-id`/`x-agent-task-id`, and drops `copilot-integration-id` (skipped for `claude-opus-4.8*` models) |
+| `/v1/messages` | `anthropic-version` (the client's, else `2023-06-01`); `anthropic-beta` (optional, honored families only); when `metadata.user_id` carries both a safety identifier and a session id, `prepareMessageProxyHeaders()` sets `x-interaction-type`/`openai-intent: messages-proxy`, a `vscode_claude_code/...` user-agent, a fresh `x-request-id`/`x-agent-task-id`, and drops `copilot-integration-id` (skipped for `claude-opus-4.8*` models) |
 | `/chat/completions` | — |
 | `/responses` | — |
 | `/models` | `copilotModelsHeaders()`: `x-interaction-type: model-access`, `openai-intent: model-access`; `x-interaction-id` and `content-type` removed |
