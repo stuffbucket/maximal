@@ -13,6 +13,8 @@ import { resolve } from "node:path"
  *   MAXIMAL_SIDECAR_PARENT_PID — the parent-death watchdog. Drift → the
  *     sidecar never self-terminates when the tray app is force-killed, so a
  *     proxy is orphaned on :4141 and the *next* launch hits "port busy".
+ *   MAXIMAL_SIDECAR_AWAIT_CONTAINMENT — Windows only: wait for the Job Object
+ *     before starting any process. Drift → an early child can outlive the app.
  *   MAXIMAL_SHELL_KEY — the shell-internal API key the webview sends on every
  *     /settings/api/* call. Drift → the user's own UI gets 401s after they
  *     flip "Block unknown connections", which reads as "sign-in is broken".
@@ -33,6 +35,7 @@ const SRC_DIR = resolve(REPO_ROOT, "src")
 /** Env-var names the shell injects into the sidecar that the sidecar must read. */
 const LAUNCH_ENV_CONTRACTS = [
   "MAXIMAL_SIDECAR_PARENT_PID",
+  "MAXIMAL_SIDECAR_AWAIT_CONTAINMENT",
   "MAXIMAL_SHELL_KEY",
 ] as const
 
