@@ -195,28 +195,100 @@ jobs:
           name: windows-shell-dev
           path: dist
 
-      # Prove the tray app is what a user actually gets: silently install the
-      # NSIS package, then assert a "Maximal" Start Menu shortcut lands that
-      # targets the app exe inside the install dir — the Windows analog of the
-      # macOS .app in /Applications (how a user finds + launches maximal).
-      - name: Install NSIS + verify Start Menu launcher
-        shell: pwsh
+      - name: Checkout the PowerShell installer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            build/windows/install.ps1
+          sparse-checkout-cone-mode: false
+          path: src
+
+      # The PowerShell installer used to install only the CLI, under
+      # %LOCALAPPDATA%\Programs\maximal, with its own PATH entry and an
+      # uninstall helper in the Add/Remove Programs key the app now shares.
+      # Seed that layout so the install below proves it is retired.
+      - name: Seed a CLI-only install from the old PowerShell installer
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $legacy = Join-Path $env:LOCALAPPDATA 'Programs\maximal'
+          New-Item -ItemType Directory -Force -Path $legacy | Out-Null
+          Set-Content -LiteralPath (Join-Path $legacy 'maximal.exe') -Value 'old CLI'
+          Set-Content -LiteralPath (Join-Path $legacy 'uninstall.ps1') -Value 'exit 1'
+          $envKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+          $path = [string]$envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $envKey.SetValue('Path', (@($path, $legacy) | Where-Object { $_ }) -join ';', 'ExpandString')
+          $envKey.Close()
+          $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\maximal'
+          New-Item -Path $arp -Force | Out-Null
+          Set-ItemProperty -Path $arp -Name 'QuietUninstallString' `
+            -Value "powershell.exe -NoProfile -File `"$legacy\uninstall.ps1`""
+
+      # Install the way a user does: install.ps1, run in Windows PowerShell 5.1
+      # with iex like `iex (irm …)`, fetching the installer over loopback. Then
+      # prove `maximal` resolves in the same session, the user PATH holds the
+      # install dir once, the old CLI-only install is gone, and a "Maximal"
+      # Start Menu shortcut targets the app exe.
+      - name: Install with install.ps1 + verify PATH and Start Menu launcher
+        shell: powershell
+        env:
+          MAXIMAL_INSTALL_VERSION: v0.0.0
+          MAXIMAL_INSTALL_BASE_URL: http://127.0.0.1:8099
+          MAXIMAL_INSTALL_NO_START: "1"
         run: |
           $ErrorActionPreference = 'Stop'
           $setup = (Get-ChildItem dist -Recurse -Filter '*-setup.exe' | Select-Object -First 1).FullName
           if (-not $setup) { throw "no *-setup.exe in the downloaded artifact" }
-          Write-Host "Installing $setup /S ..."
-          $p = Start-Process -FilePath $setup -ArgumentList '/S' -PassThru
-          if (-not $p.WaitForExit(60000)) {
-            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-            throw "NSIS installer timed out"
+          $serve = Join-Path $env:RUNNER_TEMP 'serve'
+          New-Item -ItemType Directory -Force -Path $serve | Out-Null
+          $name = 'maximal-v0.0.0-windows-x64-setup.exe'
+          Copy-Item -LiteralPath $setup -Destination (Join-Path $serve $name)
+          $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $serve $name)).Hash.ToLower()
+          Set-Content -LiteralPath (Join-Path $serve "$name.sha256") -Value "$hash  $name"
+
+          $server = Start-Process python -ArgumentList '-m', 'http.server', '8099' `
+            -WorkingDirectory $serve -PassThru
+          try {
+            $ok = $false
+            foreach ($i in 1..20) {
+              try {
+                Invoke-WebRequest 'http://127.0.0.1:8099/' -UseBasicParsing -TimeoutSec 2 | Out-Null
+                $ok = $true; break
+              } catch { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $ok) { throw 'local http server did not come up' }
+            Invoke-Expression (Get-Content -Raw -LiteralPath 'src\build\windows\install.ps1')
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
           }
-          Write-Host "installer exit code: $($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { throw "NSIS install failed: $($p.ExitCode)" }
-          Start-Sleep -Seconds 3
 
           # Tauri per-user (currentUser) NSIS installs under %LOCALAPPDATA%\Maximal.
           $installRoot = Join-Path $env:LOCALAPPDATA 'Maximal'
+          $legacy = Join-Path $env:LOCALAPPDATA 'Programs\maximal'
+
+          # Same session, no restart: `maximal` is the app's sidecar.
+          $cli = (Get-Command maximal -CommandType Application | Select-Object -First 1).Source
+          if ($cli -ne (Join-Path $installRoot 'maximal.exe')) { throw "maximal resolves to '$cli'" }
+          & maximal --version
+          if ($LASTEXITCODE -ne 0) { throw "maximal --version exited $LASTEXITCODE" }
+
+          # New terminals: the stored user PATH holds the install dir exactly once
+          # and no longer names the old CLI-only directory, which is deleted.
+          $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+          $userPath = [string]$envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $envKey.Close()
+          $entries = @($userPath -split ';' | ForEach-Object { $_.TrimEnd('\') })
+          $ours = @($entries | Where-Object { $_ -ieq $installRoot })
+          if ($ours.Count -ne 1) { throw "user PATH should name $installRoot once: $userPath" }
+          if ($entries -icontains $legacy) { throw "user PATH still names $legacy: $userPath" }
+          if (Test-Path -LiteralPath $legacy) { throw "old CLI-only install still present: $legacy" }
+          $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Maximal'
+          $quiet = Get-ItemProperty -LiteralPath $arp -Name 'QuietUninstallString' -ErrorAction SilentlyContinue
+          if ($quiet) { throw "ARP still points at the old uninstall helper: $($quiet.QuietUninstallString)" }
+          if ((Get-ItemPropertyValue -LiteralPath $arp -Name 'DisplayName') -ne 'Maximal') {
+            throw 'ARP entry is not the app installer''s'
+          }
           if (-not (Test-Path $installRoot)) { throw "install dir missing: $installRoot" }
           Get-ChildItem $installRoot | ForEach-Object { Write-Host "  installed: $($_.Name)" }
           foreach ($binary in @('maximal.exe')) {
@@ -533,6 +605,17 @@ jobs:
       # without activation. A task argument restores that same window through
       # the single-instance callback. WM_CLOSE must keep both processes alive
       # behind confirmation, then run bounded cleanup only after acceptance.
+      - name: Verify the user PATH after reinstall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installRoot = Join-Path $env:LOCALAPPDATA 'Maximal'
+          $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+          $userPath = [string]$envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $envKey.Close()
+          $ours = @($userPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $installRoot })
+          if ($ours.Count -ne 1) { throw "user PATH should name $installRoot once after reinstall: $userPath" }
+
       - name: Confirm packaged window close and verify bounded app exit
         shell: pwsh
         run: |
@@ -951,6 +1034,13 @@ jobs:
           foreach ($binary in @('maximal-shell.exe', 'maximal.exe')) {
             $binaryPath = Join-Path $installRoot $binary
             if (Test-Path $binaryPath) { throw "$binary still present: $binaryPath" }
+          }
+
+          $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+          $userPath = [string]$envKey.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          $envKey.Close()
+          if (@($userPath -split ';' | Where-Object { $_.TrimEnd('\') -ieq $installRoot }).Count -ne 0) {
+            throw "user PATH still names $installRoot after uninstall: $userPath"
           }
 
           # An in-place NSIS uninstaller cannot remove its own executable.

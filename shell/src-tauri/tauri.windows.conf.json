@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": [
+      "plugin-builtins",
+      "windows/user-path.ps1"
+    ]
+  }
+}

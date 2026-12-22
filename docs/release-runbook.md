@@ -49,12 +49,11 @@ executable (`.exe` on Windows); none ships `maximal-mcp-broker`, though
 installers and the updater still stop and remove one left by an older version.
 On Linux the `maximal` package installs it in `/usr/bin`, where
 `maximal-desktop` finds it next to its own executable. The SBOM covers the
-production dependency graph. The PowerShell installer owns a dedicated
-ARP uninstaller that waits for the CLI cleanup, then removes the executable
-(and a leftover broker from an older install), its exact user-PATH entry, its
-ARP key, and itself. It refuses to
-overwrite an MSI-managed installation, and its helper leaves MSI-owned files and
-PATH registration to `msiexec` if an MSI was installed later.
+production dependency graph. `install.ps1` installs the full app: it
+downloads the release's NSIS `setup.exe`, checks its `.sha256` and runs it
+silently. The NSIS installer puts its directory on the user PATH and retires
+the CLI-only install older versions of `install.ps1` made under
+`%LOCALAPPDATA%\Programs\maximal` (`shell/src-tauri/windows/user-path.ps1`).
 
 A failed publish gate leaves the release as a draft. A post-publication failure
 does not invalidate or roll back the immutable release.

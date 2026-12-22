@@ -450,10 +450,11 @@ describe("retired MCP broker distribution", () => {
   })
 
   test("Windows installers don't ship the broker but still clear one from older installs", async () => {
-    const [wix, installer, shellWorkflow, installerWorkflow] =
+    const [wix, hooks, userPath, shellWorkflow, installerWorkflow] =
       await Promise.all([
         readRepoFile("build/windows/maximal.wxs"),
-        readRepoFile("build/windows/install.ps1"),
+        readRepoFile("shell/src-tauri/windows/hooks.nsh"),
+        readRepoFile("shell/src-tauri/windows/user-path.ps1"),
         readWorkflow("windows-shell-dev.yml"),
         readWorkflow("windows-installer-dev.yml"),
       ])
@@ -465,17 +466,13 @@ describe("retired MCP broker distribution", () => {
     expect(installerWorkflow).not.toContain("packages/mcp-broker")
     // Upgrade/uninstall still stops and removes a broker an older version left.
     expect(wix).toContain("StopRunningMcpBroker")
-    expect(installer).toContain("$BrokerPath")
-    expect(installer).toContain("maximal-mcp-broker.exe")
-    expect(installer).toContain("Write-Uninstaller")
-    expect(installer).toContain("& $BinPath uninstall --force --unattended")
+    expect(hooks).toContain('taskkill.exe" /F /IM maximal-mcp-broker.exe /T')
+    // Retiring the old CLI-only install stops its broker and deletes its dir.
+    expect(userPath).toContain(
+      "Get-Process -Name 'maximal', 'maximal-mcp-broker'",
+    )
+    expect(userPath).toContain("Remove-Item -LiteralPath $LegacyDir -Recurse")
     expect(shellWorkflow).toContain("x86_64-pc-windows-msvc")
-    expect(installerWorkflow).toContain(
-      "Uninstall through PowerShell ARP helper",
-    )
-    expect(installerWorkflow).toContain(
-      "foreach ($file in @('maximal.exe', 'maximal-mcp-broker.exe', 'uninstall.ps1'))",
-    )
   })
 })
 

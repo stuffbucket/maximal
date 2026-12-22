@@ -3690,8 +3690,8 @@ async fn stop_sidecar_and_wait(app: &AppHandle) {
 /// The Windows installer also replaces `maximal-mcp-broker.exe`, which the
 /// stopped sidecar's broker can still be running for up to a few seconds (a
 /// hard-killed sidecar never stops it), and which Claude Desktop runs as its
-/// stdio adapter. Either would hold the file. End every copy, as the MSI and
-/// install.ps1 do; the NSIS PREINSTALL hook does it again. Ending the broker
+/// stdio adapter. Either would hold the file. End every copy; the NSIS
+/// PREINSTALL hook does it again. Ending the broker
 /// ends its Job Object, and with it the MCP servers it started.
 #[cfg(target_os = "windows")]
 async fn stop_mcp_brokers_for_update() {

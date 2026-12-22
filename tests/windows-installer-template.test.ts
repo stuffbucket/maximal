@@ -1,20 +1,20 @@
 /**
- * PR-time smoke test for the Windows PowerShell installer.
+ * PR-time contract test for the Windows install path.
  *
- * Doesn't run the script — that needs Windows + a real release. This
- * just guards against drift between install.ps1 and the artifact-name
- * convention produced by the release workflow, plus the contract points the
- * Pages site and setup wizard depend on:
+ * Doesn't run anything; that needs Windows. The Windows smoke workflow
+ * (.github/workflows/windows-shell-dev.yml) installs through install.ps1 and
+ * checks the result. This guards the contract between the pieces:
  *
- *   - the script downloads `maximal-<TAG>-windows-x64.zip` and a sidecar
- *     `.sha256`
- *   - it verifies the SHA before unpacking
- *   - it installs maximal.exe and the sealed plugin generation under
- *     %LocalAppData%\Programs\maximal
- *   - it adds that directory to the user PATH and registers the product
- *   - its ARP helper removes the install tree, PATH, and ARP after the
- *     running CLI exits
- *   - it does not own startup or first-run setup
+ *   - install.ps1 installs the full app: it downloads the release's NSIS
+ *     installer (`maximal-<TAG>-windows-x64-setup.exe`) and its `.sha256`,
+ *     verifies the hash before running it, runs it silently, and makes
+ *     `maximal` resolvable in the current session
+ *   - the NSIS hooks run user-path.ps1 after every install and before a
+ *     non-update uninstall
+ *   - user-path.ps1 edits the unexpanded user PATH, broadcasts the change,
+ *     and retires the old CLI-only install without running its
+ *     `maximal uninstall`
+ *   - the script ships as a Windows-only bundle resource
  */
 
 import { describe, expect, it } from "bun:test"
@@ -22,125 +22,110 @@ import fs from "node:fs"
 import path from "node:path"
 
 const ROOT = path.resolve(import.meta.dir, "..")
-const SCRIPT = path.join(ROOT, "build/windows/install.ps1")
+const read = (p: string): string => fs.readFileSync(path.join(ROOT, p), "utf8")
 
-function read(p: string): string {
-  return fs.readFileSync(p, "utf8")
-}
+const INSTALL = read("build/windows/install.ps1")
+const HOOKS = read("shell/src-tauri/windows/hooks.nsh")
+const USER_PATH = read("shell/src-tauri/windows/user-path.ps1")
 
-describe("windows installer template", () => {
-  it("install.ps1 exists", () => {
-    expect(fs.existsSync(SCRIPT)).toBe(true)
-  })
-
+describe("install.ps1", () => {
   it("declares PS 5.1 and strict mode", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toContain("#Requires -Version 5.1")
-    expect(ps).toContain("Set-StrictMode -Version Latest")
-    expect(ps).toContain("$ErrorActionPreference = 'Stop'")
+    expect(INSTALL).toContain("#Requires -Version 5.1")
+    expect(INSTALL).toContain("Set-StrictMode -Version Latest")
+    expect(INSTALL).toContain("$ErrorActionPreference = 'Stop'")
   })
 
-  it("downloads the canonical release artifact name", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toContain("maximal-$Version-windows-x64.zip")
-    expect(ps).toContain("$zipName.sha256")
+  it("downloads the release's NSIS installer, not the CLI zip", () => {
+    expect(INSTALL).toContain("maximal-$Version-windows-x64-setup.exe")
+    expect(INSTALL).toContain("$setupName.sha256")
+    expect(INSTALL).not.toContain("windows-x64.zip")
+    expect(INSTALL).not.toContain("Expand-Archive")
   })
 
-  it("verifies SHA-256 before unpacking", () => {
-    const ps = read(SCRIPT)
-    const verifyIdx = ps.indexOf("Verify-Sha256")
-    const expandIdx = ps.indexOf("Expand-Archive")
-    expect(verifyIdx).toBeGreaterThan(-1)
-    expect(expandIdx).toBeGreaterThan(-1)
-    expect(verifyIdx).toBeLessThan(expandIdx)
+  it("verifies SHA-256 before running the installer", () => {
+    const verify = INSTALL.indexOf("Verify-Sha256 -File $setupPath")
+    const run = INSTALL.indexOf("Start-Process -FilePath $setupPath")
+    expect(verify).toBeGreaterThan(-1)
+    expect(run).toBeGreaterThan(verify)
   })
 
-  it(
-    String.raw`installs only maximal.exe under %LocalAppData%\Programs\maximal`,
-    () => {
-      const ps = read(SCRIPT)
-      expect(ps).toContain("$env:LOCALAPPDATA")
-      expect(ps).toContain(String.raw`Programs\maximal`)
-      expect(ps).toContain("$BinPath")
-      // The broker is no longer shipped; an upgrade removes a leftover copy.
-      expect(ps).not.toContain(
-        "foreach ($binaryPath in @($BinPath, $BrokerPath))",
-      )
-      expect(ps).toContain(
-        "Remove-Item -LiteralPath $BrokerPath -Force -ErrorAction SilentlyContinue",
-      )
-    },
-  )
-
-  it("stops the executable image (and an older broker) before replacing files", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toContain("Get-Process -Name 'maximal', 'maximal-mcp-broker'")
+  it("runs the installer silently and fails on a non-zero exit", () => {
+    expect(INSTALL).toContain("$installerArgs = @('/S')")
+    expect(INSTALL).toContain("$installerArgs += '/R'")
+    expect(INSTALL).toContain("if ($installer.ExitCode -ne 0)")
   })
 
-  it("replaces and validates the sealed plugin generation", () => {
-    const ps = read(SCRIPT)
-    const remove = ps.indexOf(
-      "Remove-Item -LiteralPath $BuiltInsPath -Recurse -Force",
+  it("makes `maximal` resolvable in this session without a restart", () => {
+    const run = INSTALL.indexOf("Start-Process -FilePath $setupPath")
+    const refresh = INSTALL.lastIndexOf("Update-SessionPath")
+    const resolve = INSTALL.indexOf("Get-Command maximal")
+    expect(refresh).toBeGreaterThan(run)
+    expect(resolve).toBeGreaterThan(refresh)
+    expect(INSTALL).toContain(
+      "[Environment]::GetEnvironmentVariable('Path', 'User')",
     )
-    const expand = ps.indexOf("Expand-Archive")
-
-    expect(remove).toBeGreaterThan(-1)
-    expect(remove).toBeLessThan(expand)
-    expect(ps).toContain("Join-Path $BuiltInsPath 'committed.json'")
+    expect(INSTALL).not.toContain("open a NEW shell")
   })
 
-  it("adds the install dir to user PATH", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toMatch(/SetEnvironmentVariable\(\s*'PATH'.*'User'/s)
+  it("owns no install files, PATH writes or uninstaller of its own", () => {
+    expect(INSTALL).not.toContain("SetEnvironmentVariable")
+    expect(INSTALL).not.toContain("Register-ArpEntry")
+    expect(INSTALL).not.toContain("uninstall --force")
+    expect(INSTALL).not.toContain("Register-ScheduledTask")
+  })
+})
+
+describe("NSIS hooks", () => {
+  it("adds the install dir to PATH after every install and update", () => {
+    const post = HOOKS.slice(HOOKS.indexOf("!macro NSIS_HOOK_POSTINSTALL"))
+    expect(post).toContain('-Action Add -InstallDir "$INSTDIR"')
+    expect(HOOKS).toContain(String.raw`-File "$INSTDIR\windows\user-path.ps1"`)
   })
 
-  // Without @(), a one-entry PATH splits to a string and `$segments + $Dir`
-  // concatenates: "...\WindowsAppsC:\Users\...\Programs\maximal".
-  it("splits PATH into an array before appending", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toContain(
-      "$segments = @($current -split ';' | Where-Object { $_ -ne '' })",
-    )
+  it("removes it before an uninstall, but not during an update", () => {
+    const pre = HOOKS.slice(HOOKS.indexOf("!macro NSIS_HOOK_PREUNINSTALL"))
+    const guard = pre.indexOf("${If} $UpdateMode <> 1")
+    const remove = pre.indexOf("-Action Remove")
+    expect(guard).toBeGreaterThan(-1)
+    expect(remove).toBeGreaterThan(guard)
+  })
+})
+
+describe("user-path.ps1", () => {
+  it("edits the unexpanded user PATH and keeps it expandable", () => {
+    expect(USER_PATH).toContain("DoNotExpandEnvironmentNames")
+    expect(USER_PATH).toContain("RegistryValueKind]::ExpandString")
+    expect(USER_PATH).not.toContain("SetEnvironmentVariable")
   })
 
-  it("registers an Add/Remove Programs entry", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toContain("Register-ArpEntry")
-    expect(ps).toContain(String.raw`CurrentVersion\Uninstall\maximal`)
-    expect(ps).toContain("$UninstallerPath")
-    expect(ps).toContain("powershell.exe -NoProfile -ExecutionPolicy Bypass")
+  it("broadcasts the change so new terminals see it", () => {
+    expect(USER_PATH).toContain("$WM_SETTINGCHANGE = 0x1A")
+    expect(USER_PATH).toContain("'Environment'")
   })
 
-  it("installs an ownership-scoped self-removing uninstaller", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toContain("function Write-Uninstaller")
-    expect(ps).toContain("& $BinPath uninstall --force --unattended")
-    expect(ps).toContain("Get-Process -Name 'maximal', 'maximal-mcp-broker'")
-    expect(ps).toContain(
-      "[Environment]::SetEnvironmentVariable('PATH', $newPath, 'User')",
-    )
-    expect(ps).toContain("Remove-Item -LiteralPath $ArpKey -Recurse -Force")
-    expect(ps).toContain("foreach ($file in @($BrokerPath, $BinPath))")
-    expect(ps).toContain("Remove-Item -LiteralPath $selfPath -Force")
-    expect(ps).toContain("Remove-Item -LiteralPath $InstallDir -Recurse -Force")
+  it("retires the CLI-only install without running its uninstall", () => {
+    expect(USER_PATH).toContain(String.raw`'Programs\maximal'`)
+    expect(USER_PATH).toContain("Remove-Item -LiteralPath $LegacyDir -Recurse")
+    expect(USER_PATH).not.toContain("uninstall --force")
+    // The Add/Remove Programs key is shared with the app's installer.
+    expect(USER_PATH).not.toContain("Remove-Item -LiteralPath $ArpKey")
   })
+})
 
-  it("does not delete MSI-owned binaries", () => {
-    const ps = read(SCRIPT)
-    expect(ps).toContain("$MsiMarkerKey")
-    expect(ps).toContain("An MSI-managed maximal installation already owns")
-    expect(ps).toContain("if ($msiOwned)")
-    expect(ps).toContain("msiexec must own the binaries")
-  })
-
-  // CLI-only: the tray app (NSIS installer) owns running the proxy,
-  // auto-start, and first-run setup. The CLI installer must NOT register a
-  // scheduled task, run setup, or drop a Start Menu shortcut.
-  it("does NOT register a scheduled task, run setup, or make a shortcut", () => {
-    const ps = read(SCRIPT)
-    expect(ps).not.toContain("Register-ScheduledTask")
-    expect(ps).not.toContain("New-ScheduledTaskTrigger")
-    expect(ps).not.toContain("setup --unattended")
-    expect(ps).not.toContain("CreateShortcut")
+describe("Windows bundle config", () => {
+  it("ships user-path.ps1 on Windows only", () => {
+    const windows = JSON.parse(
+      read("shell/src-tauri/tauri.windows.conf.json"),
+    ) as { bundle: { resources: Array<string> } }
+    const base = JSON.parse(read("shell/src-tauri/tauri.conf.json")) as {
+      bundle: { resources: Array<string> }
+    }
+    // A platform config replaces the base resources list, so it must repeat
+    // every base resource.
+    for (const resource of base.bundle.resources) {
+      expect(windows.bundle.resources).toContain(resource)
+    }
+    expect(windows.bundle.resources).toContain("windows/user-path.ps1")
+    expect(base.bundle.resources).not.toContain("windows/user-path.ps1")
   })
 })
