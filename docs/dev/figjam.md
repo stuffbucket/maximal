@@ -12,7 +12,6 @@ read and change the board through the same tools.
 | `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/sandbox/`), the panel (`src/panel/`), and `scripts/build.ts`, which writes an importable plugin folder. |
 | `packages/figjam-bridge` | The bridge (`src/server.ts`, HTTP and WebSocket, preferred port 4150, walking upward when it is taken; `src/bridge.ts` is its CLI entry), the chat store (`src/chats-store.ts`, SQLite with FTS5) and the `figjam` CLI (`src/cli.ts`). |
 | `packages/plugin-figjam` | The built-in Maximal plugin (an `extension`, off by default) that runs the bridge in-process, writes the Figma development plugin and approves panels from Integrations. |
-| `packages/figjam-layout` | Layout and edge routing for boards. The recommended pipeline is plain TypeScript; the older baseline strategies use elkjs and libavoid-js. |
 
 The plugin still ships as `code.js`, `ui.html` and `manifest.json`. The host
 embeds all inputs as text so a compiled Maximal needs no source tree. The build
@@ -411,7 +410,7 @@ Files live under Maximal's data directory, `<data>/figjam/`:
 
 ### Environment variables
 
-The bridge, its CLI and the layout tools read these (`env.ts` in
+The bridge and its CLI read these (`env.ts` in
 `figjam-bridge`). Each old name still works when the new one is unset or
 blank, and logs one warning per process on stderr naming the replacement;
 when both are set and differ, the new one wins, with a warning. Warnings
@@ -420,17 +419,12 @@ never go to stdout, which agents parse, and never print a value.
 | Variable | Old name | Read by |
 |---|---|---|
 | `MAXIMAL_CONFIG_DIR` | `COPILOT_API_HOME` | `dataDir()`: everything under `<data>` |
-| `MAXIMAL_FIGJAM_BRIDGE_PORT` | `FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI and layout client (default 4150) |
-| `MAXIMAL_FIGJAM_BOARD` | `FIGJAM_BOARD` | CLI default for `--board`; layout client (required) |
-| `MAXIMAL_FIGJAM_AGENT` | `FIGJAM_AGENT` | CLI default for `--agent` (`cli`); layout client (`layout`) |
+| `MAXIMAL_FIGJAM_BRIDGE_PORT` | `FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI (default 4150) |
+| `MAXIMAL_FIGJAM_BOARD` | `FIGJAM_BOARD` | CLI default for `--board` |
+| `MAXIMAL_FIGJAM_AGENT` | `FIGJAM_AGENT` | CLI default for `--agent` (`cli`) |
 | `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | `FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
 | `MAXIMAL_FIGJAM_PAIR_TTL_S` | `FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
 | `MAXIMAL_FIGJAM_PLUGIN_OUT` | `FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
-| `MAXIMAL_FIGJAM_TOKEN` | `FIGJAM_TOKEN` | layout tools: the bridge admin token |
-| `MAXIMAL_FIGJAM_USE_PAIRING_TOKEN` | `FIGJAM_USE_PAIRING_TOKEN` | layout tools: `1` reads `<data>/figjam/pairing-token` |
-| `MAXIMAL_FIGJAM_LAYOUT_FORCE` | `LAYOUT_FORCE` | layout `build`: builds despite failed hard checks |
-| `MAXIMAL_FIGJAM_LAYOUT_CROSS_COST` | `LAYOUT_CROSS_COST` | layout: cost of one crossing when picking magnets (800) |
-| `MAXIMAL_FIGJAM_LANES_DEBUG` | `LANES_DEBUG` | layout: logs door windows to stderr |
 
 The CLI's `--port`, `--board` and `--agent` flags beat the environment.
 `MAXIMAL_FIGJAM_RELAY_KEY` has no old name; Maximal sets it (see "Who can
@@ -541,19 +535,3 @@ bun run figjam:typecheck   # CI runs this in quality; check:fast includes it
   pairs a panel through the relay while a keyless socket can't create a pairing
   request. It also pins that the routes' and the plugin's names for the key, the
   status port fact and the profile agree, and the relay's flow control.
-- `figjam-layout` runs the recommended pipeline on the capability-map fixture
-  (about 10s): every hard check must pass, and its crossings, wire length and
-  name-tag counts are pinned, so a routing change shows up as a deliberate
-  update. It also covers `board_tree` conversion, the build gate, and the
-  bridge client against a stand-in bridge.
-
-## Layout engine
-
-```sh
-cd packages/figjam-layout
-bun src/cli.ts map <layout.json> [outDir] [--policy A|B]   # the recommended pipeline only
-bun src/cli.ts plan <layout.json> [outDir]                 # every strategy, scored side by side
-```
-
-See `packages/figjam-layout/README.md`. Plans and previews go to `out/`,
-which git ignores.
