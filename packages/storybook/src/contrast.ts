@@ -9,11 +9,33 @@ export type Theme = keyof typeof themes;
 type Colors = Record<string, string>;
 
 // ---- color math (WCAG 2.x relative luminance) -------------------------------
-function luminance(hex: string): number {
-  const h = hex.replace("#", "");
-  const [r, g, b] = [0, 2, 4].map((i) => Number.parseInt(h.slice(i, i + 2), 16) / 255);
-  const lin = (c: number): number => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+function luminance(color: string): number {
+  const [r, g, b] = linearRgb(color);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Linear sRGB of `#rrggbb` or `oklch(L C H)`, the two forms theme.ts uses. */
+function linearRgb(color: string): Array<number> {
+  const oklch = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(color)?.slice(1).map(Number);
+  if (oklch) {
+    // https://bottosson.github.io/posts/oklab/
+    const [L, C, h] = oklch;
+    const a = C * Math.cos((h * Math.PI) / 180);
+    const b = C * Math.sin((h * Math.PI) / 180);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [
+      4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+      -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+      -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ];
+  }
+  if (!/^#[\da-f]{6}$/i.test(color)) throw new Error(`can't read color "${color}"`);
+  return [1, 3, 5].map((i) => {
+    const c = Number.parseInt(color.slice(i, i + 2), 16) / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
 }
 
 export function contrast(a: string, b: string): number {
@@ -33,7 +55,8 @@ export function value(theme: Theme, token: string): string {
   };
   const v = all[token];
   if (!v) throw new Error(`unknown token --${token}`);
-  return v;
+  const alias = /^var\(--(.+)\)$/.exec(v);
+  return alias ? value(theme, alias[1]) : v;
 }
 
 function kebab(s: string): string {
@@ -59,6 +82,9 @@ export const ROLES: Array<[string, "text" | "non-text", string]> = [
   ["border-strong", "non-text", "input and checkbox borders"],
   ["status-error", "non-text", "error stripes and icons"],
   ["status-warning", "non-text", "warning icons"],
+  ...Object.keys(themes.dark)
+    .filter((k) => k.startsWith("series"))
+    .map((k): [string, "non-text", string] => [kebab(k), "non-text", "chart series"]),
 ];
 
 /** [label text, fill] pairs. */

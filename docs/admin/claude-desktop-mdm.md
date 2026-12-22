@@ -133,8 +133,7 @@ coworkEgressAllowedHosts` and **deletes the MDM key if present** — most
 commonly populated by Claude Desktop's own installer — so the
 file-tier `["*"]` becomes the effective value. Uninstall does not
 re-create the MDM key; users who want it back run `defaults write`
-manually or re-run `scripts/install-cowork-egress.sh` for the curated
-list.
+manually.
 
 ## Key reference (subset relevant to this proxy)
 
@@ -180,11 +179,10 @@ Restart Claude Desktop after any change (`Cmd+Q`, then relaunch).
 WebSearch / fetch egress filter. Three useful shapes:
 
 ```sh
-# Curated allowlist (what scripts/install-cowork-egress.sh writes —
-# ~120 entries spanning code hosting, package registries, language
-# docs, standards bodies, news outlets, search engines, AI labs,
-# cloud provider docs, and testing domains).
-bash scripts/install-cowork-egress.sh
+# Specific hosts. "*.example.com" matches subdomains only, so list the bare
+# domain too.
+defaults write com.anthropic.claudefordesktop coworkEgressAllowedHosts \
+  -array "github.com" "*.github.com"
 
 # Allow-all (single sentinel — Cowork's matcher honors bare "*").
 defaults write com.anthropic.claudefordesktop coworkEgressAllowedHosts -array "*"
@@ -238,7 +236,7 @@ cat ~/Library/Application\ Support/Claude/claude_desktop_config.json
 | Point at the local proxy | `maximal app claude-desktop --enable`, or UI: Configure third-party inference | gateway profile (see above) |
 | Skip the login chooser | `disableDeploymentModeChooser = true` | hides the chooser |
 | Skip the Claude.ai sign-in on a fresh machine | `deploymentMode = "3p"` | persists the third-party choice (see above) |
-| Cowork bundled connectors reach common trustworthy hosts | `coworkEgressAllowedHosts` | see `scripts/install-cowork-egress.sh` |
+| Cowork bundled connectors reach specific hosts | `coworkEgressAllowedHosts` | an array of hosts (see above) |
 | Cowork bundled connectors reach **any** host (turn host gating off) | `coworkEgressAllowedHosts` | `["*"]` (bare `*` is the allow-all sentinel) |
 | Avoid duplicate variant ids in picker | proxy-side `/v1/models` filtering | n/a |
 | Local stdio MCP servers visible | `isLocalDevMcpEnabled = true` | usually default |
