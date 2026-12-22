@@ -477,3 +477,18 @@ export function proxyErrorHandler(
     return proxyErrorResponse(c, error, { wire, rewrites })
   }
 }
+
+/**
+ * The catch-all of an Anthropic-wire route module: a path it doesn't serve
+ * (`/v1/messages/batches`, `/v1/messages/evaluate_safeguards`, …) gets
+ * Anthropic's `404 not_found_error` envelope, not Hono's plain-text 404, so an
+ * SDK client reads it as a missing endpoint and doesn't retry.
+ */
+export function anthropicRouteNotFound(c: Context): Response {
+  return renderProxyError(c, "anthropic", {
+    status: 404,
+    type: "not_found_error",
+    message: `Maximal doesn't serve ${c.req.method} ${c.req.path}.`,
+    retry: "never",
+  })
+}

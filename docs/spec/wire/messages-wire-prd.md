@@ -14,6 +14,13 @@ upstream headers, and the error contract live there.
 | `POST` | `/v1/messages/count_tokens` | `handleCountTokens()` in `src/routes/messages/count-tokens-handler.ts` |
 | `POST` | `/:provider/v1/messages` | `handleProviderMessages()` in `src/routes/provider/messages/handler.ts` |
 | `POST` | `/:provider/v1/messages/count_tokens` | `handleProviderCountTokens()` in `src/routes/provider/messages/count-tokens-handler.ts` |
+| any | any other path under either prefix | `anthropicRouteNotFound()` in `src/lib/errors/proxy-errors.ts` |
+
+Any other method or subpath under either prefix (`/v1/messages/batches`,
+`/v1/messages/evaluate_safeguards`, a trailing slash, `GET /v1/messages`)
+answers `404` with Anthropic's `not_found_error` envelope and
+`x-should-retry: false`, after the Copilot sign-in gate. Nothing is forwarded
+upstream.
 
 The `:provider` form forwards to a configured passthrough provider
 (e.g. real Anthropic) rather than Copilot; see *Provider-scoped* below.
