@@ -281,7 +281,7 @@ jobs:
           $entries = @($userPath -split ';' | ForEach-Object { $_.TrimEnd('\') })
           $ours = @($entries | Where-Object { $_ -ieq $installRoot })
           if ($ours.Count -ne 1) { throw "user PATH should name $installRoot once: $userPath" }
-          if ($entries -icontains $legacy) { throw "user PATH still names $legacy: $userPath" }
+          if ($entries -icontains $legacy) { throw "user PATH still names ${legacy}: $userPath" }
           if (Test-Path -LiteralPath $legacy) { throw "old CLI-only install still present: $legacy" }
           $arp = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Maximal'
           $quiet = Get-ItemProperty -LiteralPath $arp -Name 'QuietUninstallString' -ErrorAction SilentlyContinue
