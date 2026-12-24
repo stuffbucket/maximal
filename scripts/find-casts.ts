@@ -15,6 +15,8 @@
  *
  * Categories, most dangerous first:
  *   - DOUBLE          `x as unknown as T` / `as any as T`
+ *   - AS any          `x as any` (target is the any keyword)
+ *   - AS never        `x as never` (target is the never keyword)
  *   - FROM any        unvalidated source asserted into a trusted shape
  *   - from unknown    source is honestly typed as unknown
  *   - other           concrete-to-concrete local narrowing
@@ -24,7 +26,7 @@
  *
  * The `--check` gate fails when `any` is asserted into a target with required,
  * non-unknown fields. With `--baseline <file>` it also runs a down-only ratchet
- * over DOUBLE, FROM any and from unknown assertions, counted per file: a count
+ * over DOUBLE, AS any, AS never, FROM any and from unknown assertions, counted per file: a count
  * may fall but never rise, and a file that improves must lower the baseline
  * (`--update`, which refuses any increase). A deliberately retained cast must explain why on its own
  * line or the line immediately above it:
@@ -51,7 +53,13 @@ const scope =
 const KEEP_RE = /casts-keep:\s*(\S.*?)\s*$/
 const TOP = new Set([ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.AnyKeyword])
 
-type Category = "DOUBLE" | "FROM any" | "from unknown" | "other"
+type Category =
+  | "AS any"
+  | "AS never"
+  | "DOUBLE"
+  | "FROM any"
+  | "from unknown"
+  | "other"
 
 interface Row {
   category: Category
@@ -154,7 +162,12 @@ for (const sourceFile of program.getSourceFiles()) {
         const doubleTop = ts.isAsExpression(inner) && TOP.has(inner.type.kind)
         const category: Category = doubleTop
           ? "DOUBLE"
-          : sourceType.flags & ts.TypeFlags.Any
+          : assertion.type.kind === ts.SyntaxKind.AnyKeyword &&
+              !ts.isAsExpression(node.parent)
+            ? "AS any"
+            : assertion.type.kind === ts.SyntaxKind.NeverKeyword
+              ? "AS never"
+              : sourceType.flags & ts.TypeFlags.Any
             ? "FROM any"
             : sourceType.flags & ts.TypeFlags.Unknown
               ? "from unknown"
@@ -181,7 +194,14 @@ for (const sourceFile of program.getSourceFiles()) {
   visit(sourceFile)
 }
 
-const order: Array<Category> = ["DOUBLE", "FROM any", "from unknown", "other"]
+const order: Array<Category> = [
+  "DOUBLE",
+  "AS any",
+  "AS never",
+  "FROM any",
+  "from unknown",
+  "other",
+]
 rows.sort(
   (left, right) =>
     order.indexOf(left.category) - order.indexOf(right.category) ||
@@ -190,7 +210,13 @@ rows.sort(
 
 
 /** Categories under the down-only ratchet; `other` is local narrowing. */
-const RATCHETED = new Set<Category>(["DOUBLE", "FROM any", "from unknown"])
+const RATCHETED = new Set<Category>([
+  "DOUBLE",
+  "AS any",
+  "AS never",
+  "FROM any",
+  "from unknown",
+])
 
 interface Entry {
   category: Category

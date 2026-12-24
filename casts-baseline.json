@@ -85,13 +85,18 @@
     "file": "packages/plugin-host/src/testing/harness.ts"
   },
   {
+    "category": "AS never",
+    "count": 2,
+    "file": "packages/plugin-host/src/testing/leaks.ts"
+  },
+  {
     "category": "DOUBLE",
     "count": 4,
     "file": "packages/plugin-host/src/testing/leaks.ts"
   },
   {
     "category": "from unknown",
-    "count": 6,
+    "count": 4,
     "file": "packages/plugin-host/src/testing/leaks.ts"
   },
   {

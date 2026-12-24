@@ -131,6 +131,21 @@ describe("find-casts", () => {
     expect(output(result.stdout)).toContain("in /elsewhere/")
   })
 
+  test("ratchets as-any and as-never assertions as their own categories", () => {
+    const result = runCheck(
+      "const a = 1 as any\nconst b = 1 as never\nconst c = 1 as any as string\nvoid [a, b, c]\n",
+      {
+        baseline: [
+          { category: "AS any", count: 1, file: "src/input.ts" },
+          { category: "AS never", count: 1, file: "src/input.ts" },
+          { category: "DOUBLE", count: 1, file: "src/input.ts" },
+        ],
+      },
+    )
+
+    expect(result.exitCode).toBe(0)
+  })
+
   describe("ratchet", () => {
     const doubleCast = "const value = 1 as unknown as string\nvoid value\n"
 
