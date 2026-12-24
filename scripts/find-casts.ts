@@ -44,7 +44,8 @@ const BASELINE_PATH = baselineFlag === -1 ? null : argv[baselineFlag + 1]
 const scope =
   argv.find(
     (argument, index) =>
-      !argument.startsWith("--") && index !== baselineFlag + 1,
+      !argument.startsWith("--") &&
+      (baselineFlag === -1 || index !== baselineFlag + 1),
   ) ?? "/src/"
 
 const KEEP_RE = /casts-keep:\s*(\S.*?)\s*$/

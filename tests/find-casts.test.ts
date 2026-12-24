@@ -120,6 +120,17 @@ describe("find-casts", () => {
     expect(output(result.stdout)).toContain("0 unjustified")
   })
 
+  test("honours a path-substring scope argument", () => {
+    const result = runCheck(
+      "const value = 1 as unknown as string\nvoid value\n",
+      {
+        args: ["--check", "/elsewhere/"],
+      },
+    )
+
+    expect(output(result.stdout)).toContain("in /elsewhere/")
+  })
+
   describe("ratchet", () => {
     const doubleCast = "const value = 1 as unknown as string\nvoid value\n"
 
