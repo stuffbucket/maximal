@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import type { State } from "~/lib/runtime-state/state"
 
 import { type CopilotHost, hostForAccountType } from "~/lib/auth/auth-types"
-import { requestContext } from "~/lib/http/request-context"
+import { clientHeader } from "~/lib/http/request-context"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
 import { readMaximalEnv } from "~/lib/platform/maximal-env"
 import { getCachedOpencodeVersion } from "~/lib/platform/opencode"
@@ -241,20 +241,16 @@ export const copilotHeaders = (
       "Openai-Intent": "conversation-edits",
     }
 
-    const store = requestContext.getStore()
-    const userAgent = store?.userAgent.trim()
+    const userAgent = clientHeader("user-agent")
     // Real opencode traffic already carries a versioned opencode/* UA,
     // so prefer the inbound header to keep upstream behavior aligned.
     if (userAgent?.startsWith("opencode/")) {
       headers["User-Agent"] = normalizeOpencodeUserAgent(userAgent)
     }
 
-    if (store?.sessionAffinity) {
-      headers["x-session-affinity"] = store.sessionAffinity
-    }
-
-    if (store?.parentSessionId) {
-      headers["x-parent-session-id"] = store.parentSessionId
+    for (const name of ["x-session-affinity", "x-parent-session-id"]) {
+      const value = clientHeader(name)
+      if (value) headers[name] = value
     }
 
     if (vision) headers["Copilot-Vision-Request"] = "true"

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 
+import { requestContext } from "~/lib/http/request-context"
 import { state } from "~/lib/runtime-state/state"
 import { createMessages } from "~/services/copilot/create-messages"
 
@@ -115,8 +116,24 @@ describe("anthropic-beta forwarding to Copilot", () => {
     ).toBe("per-turn-control-2027-03-01")
   })
 
-  test("sends anthropic-version", async () => {
+  test("sends 2023-06-01 when the client sent no anthropic-version", async () => {
     await forwarded("interleaved-thinking-2025-05-14")
     expect(sentVersion).toEqual(["2023-06-01"])
+  })
+
+  test("forwards the client's anthropic-version", async () => {
+    await requestContext.run(
+      {
+        traceId: "t",
+        startTime: 0,
+        clientHeaders: new Headers({ "anthropic-version": "2099-01-01" }),
+        userAgent: "",
+        sessionAffinity: undefined,
+        parentSessionId: undefined,
+        usage: {},
+      },
+      () => forwarded("interleaved-thinking-2025-05-14"),
+    )
+    expect(sentVersion).toEqual(["2099-01-01"])
   })
 })

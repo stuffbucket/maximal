@@ -10,6 +10,7 @@ import {
   copilotBaseUrl,
   prepareMessageProxyHeaders,
 } from "~/lib/config/api-config"
+import { clientHeader } from "~/lib/http/request-context"
 import { ANTHROPIC_API_VERSION } from "~/lib/models/anthropic-types"
 import { retryWithoutRefusedSampling } from "~/lib/models/modelfile-apply"
 import { parseUserIdMetadata } from "~/lib/platform/utils"
@@ -272,8 +273,10 @@ export const createMessages = async (
   if (anthropicBeta) {
     headers["anthropic-beta"] = anthropicBeta
   }
-  // VS Code's Claude agent and the Copilot CLI both send it.
-  headers["anthropic-version"] = ANTHROPIC_API_VERSION
+  // The client's version, as VS Code's Claude agent forwards it; the floor
+  // when the client sent none.
+  headers["anthropic-version"] =
+    clientHeader("anthropic-version") ?? ANTHROPIC_API_VERSION
 
   consola.log(`<-- model: ${requestPayload.model}`)
 
