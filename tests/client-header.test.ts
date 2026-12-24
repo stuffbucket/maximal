@@ -64,7 +64,6 @@ test("opencode forwards the client's UA and session headers, not its key", () =>
       }),
       userAgent: "",
       sessionAffinity: undefined,
-      parentSessionId: undefined,
       usage: {},
     },
     () => copilotHeaders(state),

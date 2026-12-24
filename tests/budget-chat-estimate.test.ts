@@ -57,7 +57,7 @@ describe("provisional chat cost", () => {
         startTime: 0,
         userAgent: "",
         sessionAffinity: undefined,
-        parentSessionId: undefined,
+        clientHeaders: new Headers(),
         usage: {},
         budgetCleared: true,
       },

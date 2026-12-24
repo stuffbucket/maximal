@@ -53,7 +53,7 @@ describe("token usage storage", () => {
   test("records trace id and prefers x-session-affinity for session id", async () => {
     requestContext.run(
       {
-        parentSessionId: undefined,
+        clientHeaders: new Headers(),
         sessionAffinity: "opencode-session",
         startTime: Date.now(),
         traceId: "trace-123",
@@ -485,7 +485,7 @@ describe("token usage migrations", () => {
     const startTime = Date.now() - 4000
     requestContext.run(
       {
-        parentSessionId: undefined,
+        clientHeaders: new Headers(),
         sessionAffinity: undefined,
         startTime,
         traceId: "trace-early",
@@ -611,7 +611,7 @@ describe("token usage client, cache and context columns", () => {
     const startTime = Date.now() - 90_000
     requestContext.run(
       {
-        parentSessionId: undefined,
+        clientHeaders: new Headers(),
         sessionAffinity: undefined,
         startTime,
         traceId: "trace-ctx",
@@ -659,7 +659,7 @@ describe("token usage client, cache and context columns", () => {
   test("falls back to the user agent for the client when the key has no known label", async () => {
     requestContext.run(
       {
-        parentSessionId: undefined,
+        clientHeaders: new Headers(),
         sessionAffinity: undefined,
         startTime: Date.now(),
         traceId: "trace-ua",
