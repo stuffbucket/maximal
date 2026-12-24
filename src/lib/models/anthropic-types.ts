@@ -49,13 +49,32 @@ export interface AnthropicTextBlock {
   cache_control?: Record<string, unknown>
 }
 
+export interface AnthropicBase64ImageSource {
+  type: "base64"
+  media_type: "image/jpeg" | "image/png" | "image/gif" | "image/webp"
+  data: string
+}
+
+export interface AnthropicUrlImageSource {
+  type: "url"
+  url: string
+}
+
+/** An upload on Anthropic's Files API; no other upstream can read it. */
+export interface AnthropicFileImageSource {
+  type: "file"
+  file_id: string
+}
+
+/** Every source an Anthropic image block can carry. */
+export type AnthropicImageSource =
+  | AnthropicBase64ImageSource
+  | AnthropicUrlImageSource
+  | AnthropicFileImageSource
+
 export interface AnthropicImageBlock {
   type: "image"
-  source: {
-    type: "base64"
-    media_type: "image/jpeg" | "image/png" | "image/gif" | "image/webp"
-    data: string
-  }
+  source: AnthropicImageSource
   cache_control?: Record<string, unknown>
 }
 

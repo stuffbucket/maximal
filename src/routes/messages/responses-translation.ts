@@ -53,6 +53,7 @@ import {
   type ToolChoiceOptions,
 } from "~/services/copilot/create-responses"
 
+import { anthropicImageUrl } from "./image-source"
 import { normalizeToolSchema } from "./non-stream-translation"
 import { parseToolCallArguments } from "./utils"
 
@@ -380,7 +381,7 @@ const createImageContent = (
   block: AnthropicImageBlock,
 ): ResponseInputImage => ({
   type: "input_image",
-  image_url: `data:${block.source.media_type};base64,${block.source.data}`,
+  image_url: anthropicImageUrl(block),
   detail: "auto",
 })
 
