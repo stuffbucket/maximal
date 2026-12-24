@@ -23,18 +23,29 @@
  * boundary shape.
  *
  * The `--check` gate fails when `any` is asserted into a target with required,
- * non-unknown fields. A deliberately retained cast must explain why on its own
+ * non-unknown fields. With `--baseline <file>` it also runs a down-only ratchet
+ * over DOUBLE, FROM any and from unknown assertions, counted per file: a count
+ * may fall but never rise, and a file that improves must lower the baseline
+ * (`--update`, which refuses any increase). A deliberately retained cast must explain why on its own
  * line or the line immediately above it:
  *
  *   // casts-keep: <why this any→concrete cast is safe>
  *   const chunk = JSON.parse(rawEvent.data) as ChatCompletionChunk
  */
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import * as ts from "typescript"
 
 const argv = process.argv.slice(2)
 const CHECK = argv.includes("--check")
-const scope = argv.find((argument) => !argument.startsWith("--")) ?? "/src/"
+const UPDATE = argv.includes("--update")
+const baselineFlag = argv.indexOf("--baseline")
+const BASELINE_PATH = baselineFlag === -1 ? null : argv[baselineFlag + 1]
+const scope =
+  argv.find(
+    (argument, index) =>
+      !argument.startsWith("--") && index !== baselineFlag + 1,
+  ) ?? "/src/"
 
 const KEEP_RE = /casts-keep:\s*(\S.*?)\s*$/
 const TOP = new Set([ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.AnyKeyword])
@@ -43,6 +54,7 @@ type Category = "DOUBLE" | "FROM any" | "from unknown" | "other"
 
 interface Row {
   category: Category
+  file: string
   keep: string | null
   loc: string
   src: string
@@ -152,6 +164,7 @@ for (const sourceFile of program.getSourceFiles()) {
 
         rows.push({
           category,
+          file: path.relative(process.cwd(), sourceFile.fileName),
           keep: keepReason(lines, line),
           loc: `${path.relative(process.cwd(), sourceFile.fileName)}:${line + 1}`,
           src: checker.typeToString(sourceType),
@@ -173,6 +186,102 @@ rows.sort(
     order.indexOf(left.category) - order.indexOf(right.category) ||
     left.loc.localeCompare(right.loc),
 )
+
+
+/** Categories under the down-only ratchet; `other` is local narrowing. */
+const RATCHETED = new Set<Category>(["DOUBLE", "FROM any", "from unknown"])
+
+interface Entry {
+  category: Category
+  count: number
+  file: string
+}
+
+const entryKey = (entry: Pick<Entry, "category" | "file">): string =>
+  `${entry.file}\0${entry.category}`
+
+function currentEntries(): Array<Entry> {
+  const counts = new Map<string, Entry>()
+  for (const row of rows) {
+    if (!RATCHETED.has(row.category)) continue
+    const key = entryKey(row)
+    const existing = counts.get(key)
+    if (existing) existing.count += 1
+    else counts.set(key, { category: row.category, count: 1, file: row.file })
+  }
+  return [...counts.values()].sort(
+    (left, right) =>
+      left.file.localeCompare(right.file)
+      || left.category.localeCompare(right.category),
+  )
+}
+
+function readBaseline(file: string): Array<Entry> {
+  if (!existsSync(file)) return []
+  return JSON.parse(readFileSync(file, "utf8")) as Array<Entry> // casts-keep: our own baseline file, written by --update
+}
+
+/** Compare the live counts against the baseline; returns the failures. */
+function ratchetDiff(current: Array<Entry>, recorded: Array<Entry>) {
+  const before = new Map(recorded.map((entry) => [entryKey(entry), entry.count]))
+  const after = new Map(current.map((entry) => [entryKey(entry), entry.count]))
+  const increased = current.filter(
+    (entry) => entry.count > (before.get(entryKey(entry)) ?? 0),
+  )
+  const improved = recorded.filter(
+    (entry) => (after.get(entryKey(entry)) ?? 0) < entry.count,
+  )
+  return { improved, increased }
+}
+
+const describeEntry = (entry: Entry): string =>
+  `${entry.file}\t${entry.category} x${entry.count}`
+
+if (UPDATE) {
+  if (!BASELINE_PATH) {
+    console.error("--update needs --baseline <file>")
+    process.exit(2)
+  }
+  const current = currentEntries()
+  const { increased } = existsSync(BASELINE_PATH)
+    ? ratchetDiff(current, readBaseline(BASELINE_PATH))
+    : { increased: [] }
+  if (increased.length > 0) {
+    console.error(
+      `\n✖ the ratchet only goes down; ${increased.length} file/category count(s) rose:`,
+    )
+    for (const entry of increased) console.error(`  ${describeEntry(entry)}`)
+    process.exit(1)
+  }
+  writeFileSync(BASELINE_PATH, `${JSON.stringify(current, null, 2)}\n`)
+  console.log(`✓ wrote ${current.length} entries to ${BASELINE_PATH}`)
+  process.exit(0)
+}
+
+if (CHECK && BASELINE_PATH) {
+  const current = currentEntries()
+  const { improved, increased } = ratchetDiff(current, readBaseline(BASELINE_PATH))
+  if (increased.length > 0) {
+    console.error(
+      `\n✖ ${increased.length} new or increased unsafe assertion count(s) over ${BASELINE_PATH}:`,
+    )
+    for (const entry of increased) console.error(`  + ${describeEntry(entry)}`)
+    console.error(
+      `\nValidate the value (a zod schema at the boundary) instead of asserting it. ` +
+        `Never raise the baseline.`,
+    )
+  }
+  if (improved.length > 0) {
+    console.error(
+      `\n✖ ${improved.length} count(s) fell; lower the ratchet with "bun run casts:ratchet":`,
+    )
+    for (const entry of improved) console.error(`  - ${describeEntry(entry)}`)
+  }
+  if (increased.length > 0 || improved.length > 0) process.exit(1)
+  console.log(
+    `✓ ${current.length} unsafe assertion entries match ${BASELINE_PATH}.`,
+  )
+}
 
 const isGated = (row: Row): boolean =>
   row.category === "FROM any" && row.targetKind === "concrete"

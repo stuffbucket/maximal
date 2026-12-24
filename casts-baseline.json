@@ -1,0 +1,402 @@
+[
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "packages/connector-kit/src/auth/sealed-cache.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "packages/connector-kit/src/state.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "packages/connector-kit/src/testing/fake-auth.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "packages/connector-kit/src/testing/fake-server.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/connector-kit/src/testing/fake-server.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "packages/connector-kit/src/testing/fake-throttle.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/connector-kit/src/testing/fake-throttle.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/connector-kit/src/upstream/batch.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "packages/connector-kit/src/upstream/classify.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "packages/connector-kit/src/upstream/fetch.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/figjam-bridge/src/chats-store.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 3,
+    "file": "packages/figjam-bridge/src/server.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 6,
+    "file": "packages/figjam-bridge/src/server.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "packages/plugin-host/src/host.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/plugin-host/src/testing/conformance.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "packages/plugin-host/src/testing/harness.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "packages/plugin-host/src/testing/harness.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 4,
+    "file": "packages/plugin-host/src/testing/leaks.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 6,
+    "file": "packages/plugin-host/src/testing/leaks.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/plugin-host/src/testing/normalize.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "packages/plugin-loader/src/generation.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/plugin-sdk/src/runtime/manifest.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "packages/plugin-sdk/src/runtime/operations.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "packages/plugin-sdk/src/runtime/server-tools.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 3,
+    "file": "packages/plugin-sdk/src/runtime/validate.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "packages/plugin-sdk/src/runtime/validate.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "shell/src/i18n/index.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/apps/claude-code/config.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "src/apps/codex/config.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "src/apps/codex/models-catalog.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/auth/deviceid.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "src/lib/auth/github-token-store.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/lib/budget/migrations.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/budget/pause-hold.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/budget/reports/events.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/lib/budget/reports/usage.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/lib/budget/store.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/config/setup-status.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/errors/copilot-error-parser.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 4,
+    "file": "src/lib/http/proxy.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/http/send-request.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/lib/mcp-stdio/resumable-transport.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/models/modelfile-api.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/models/modelfile-context.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/models/modelfiles.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/models/tokenizer.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "src/lib/platform/logger.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "src/lib/platform/sqlite.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/platform/sqlite.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/plugins/compose.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/plugins/providers/copilot.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/plugins/runner/generation-manager.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/lib/plugins/runner/process.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/plugins/runner/production.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 8,
+    "file": "src/lib/plugins/runner/rpc.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "src/lib/plugins/state-broker.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "src/lib/plugins/state-broker.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 6,
+    "file": "src/lib/plugins/transport/gateway-codec.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "src/lib/plugins/transport/parent-brokers.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "src/lib/plugins/transport/remote-gateway.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/start/session-sentinel.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "src/lib/system/gh-cli.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/lib/token-usage/store.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/lib/update/update-check.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "src/lib/working-notice.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/routes/messages/count-tokens-handler.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "src/routes/messages/responses-stream-translation.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "src/routes/messages/stream-translation.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "src/routes/messages/web-tools/executor.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "src/routes/messages/web-tools/executor.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "src/routes/messages/web-tools/rewriter.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "src/routes/messages/web-tools/stream.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/routes/provider/messages/handler.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/routes/responses/handler.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/routes/streaming-predicates.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "src/services/copilot/context-management-capabilities.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/services/copilot/upstream-request.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/services/github/get-copilot-token.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/services/github/poll-access-token.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "src/setup.ts"
+  }
+]

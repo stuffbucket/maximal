@@ -12,7 +12,10 @@ afterEach(() => {
   }
 })
 
-function runCheck(source: string): ReturnType<typeof Bun.spawnSync> {
+function runCheck(
+  source: string,
+  options: { args?: Array<string>; baseline?: unknown } = {},
+): ReturnType<typeof Bun.spawnSync> {
   const directory = mkdtempSync(join(tmpdir(), "maximal-find-casts-"))
   directories.push(directory)
   mkdirSync(join(directory, "src"))
@@ -29,9 +32,22 @@ function runCheck(source: string): ReturnType<typeof Bun.spawnSync> {
     }),
   )
   writeFileSync(join(directory, "src/input.ts"), source)
+  if (options.baseline !== undefined) {
+    writeFileSync(
+      join(directory, "baseline.json"),
+      JSON.stringify(options.baseline),
+    )
+  }
 
   return Bun.spawnSync({
-    cmd: [process.execPath, SCRIPT, "--check"],
+    cmd: [
+      process.execPath,
+      SCRIPT,
+      ...(options.args ?? ["--check"]),
+      ...(options.baseline === undefined ?
+        []
+      : ["--baseline", "baseline.json"]),
+    ],
     cwd: directory,
     stderr: "pipe",
     stdout: "pipe",
@@ -40,6 +56,10 @@ function runCheck(source: string): ReturnType<typeof Bun.spawnSync> {
 
 const output = (bytes: Uint8Array | undefined): string =>
   new TextDecoder().decode(bytes)
+
+const entry = (count: number) => [
+  { category: "DOUBLE", count, file: "src/input.ts" },
+]
 
 describe("find-casts", () => {
   test("rejects an unexplained any-to-concrete assertion", () => {
@@ -98,5 +118,55 @@ describe("find-casts", () => {
 
     expect(result.exitCode).toBe(0)
     expect(output(result.stdout)).toContain("0 unjustified")
+  })
+
+  describe("ratchet", () => {
+    const doubleCast = "const value = 1 as unknown as string\nvoid value\n"
+
+    test("passes when the counts match the baseline", () => {
+      const result = runCheck(doubleCast, { baseline: entry(1) })
+
+      expect(result.exitCode).toBe(0)
+      expect(output(result.stdout)).toContain("match baseline.json")
+    })
+
+    test("fails when a file gains an assertion", () => {
+      const result = runCheck(doubleCast, { baseline: entry(0) })
+
+      expect(result.exitCode).toBe(1)
+      expect(output(result.stderr)).toContain("src/input.ts\tDOUBLE x1")
+    })
+
+    test("fails until the baseline is lowered after an improvement", () => {
+      const result = runCheck(doubleCast, { baseline: entry(2) })
+
+      expect(result.exitCode).toBe(1)
+      expect(output(result.stderr)).toContain("lower the ratchet")
+    })
+
+    test("treats a file with no baseline entry as zero", () => {
+      const result = runCheck(doubleCast, { baseline: [] })
+
+      expect(result.exitCode).toBe(1)
+    })
+
+    test("update refuses to raise a count", () => {
+      const result = runCheck(doubleCast, {
+        args: ["--update"],
+        baseline: entry(0),
+      })
+
+      expect(result.exitCode).toBe(1)
+      expect(output(result.stderr)).toContain("only goes down")
+    })
+
+    test("update lowers a count", () => {
+      const result = runCheck(doubleCast, {
+        args: ["--update"],
+        baseline: entry(3),
+      })
+
+      expect(result.exitCode).toBe(0)
+    })
   })
 })
