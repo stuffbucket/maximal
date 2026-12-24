@@ -146,6 +146,18 @@ describe("find-casts", () => {
     expect(result.exitCode).toBe(0)
   })
 
+  test("ratchet-only skips the any-to-concrete gate", () => {
+    const result = runCheck(
+      'const parsed = JSON.parse("{}") as { required: string }\nvoid parsed\n',
+      {
+        args: ["--check", "--ratchet-only"],
+        baseline: [{ category: "FROM any", count: 1, file: "src/input.ts" }],
+      },
+    )
+
+    expect(result.exitCode).toBe(0)
+  })
+
   describe("ratchet", () => {
     const doubleCast = "const value = 1 as unknown as string\nvoid value\n"
 

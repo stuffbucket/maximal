@@ -1,0 +1,1097 @@
+[
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/accounts-route.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 4,
+    "file": "tests/anthropic-error.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/anthropic-error.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/anthropic-image-source.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 10,
+    "file": "tests/api-keys-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 3,
+    "file": "tests/app-dev-prepare.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/app-lifecycle-hooks.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/apps-cli.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 4,
+    "file": "tests/apps-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 15,
+    "file": "tests/apps-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/apps-ui-contract.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/apps-ui-contract.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/atomic-json-write.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/browser-settings-auth.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/budget-ask-flow.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/budget-ask-flow.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/budget-enforcement.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/budget-pause-flow.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/budget-pause-stream.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/budget-pause.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 1,
+    "file": "tests/budget-persistence.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/budget-persistence.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/budget-refresh.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/budget-report-activity.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/budget-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/budget-rules-route.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 1,
+    "file": "tests/budget-rules.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/budget-tokens-api.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/chat-completions-handler.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/chat-completions-handler.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 11,
+    "file": "tests/claude-auto-model-settings.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 4,
+    "file": "tests/claude-auto-models.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/claude-code-profile-ownership.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/claude-code-reconcile.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/claude-code-settings.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/claude-desktop-3p-config.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 5,
+    "file": "tests/claude-desktop-3p-config.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/claude-desktop-profile-library.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/claude-desktop-profile-ownership.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/claude-desktop-sealed-key.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/claude-desktop-stale-ownership.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/claude-desktop-takeover.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/codex-config.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 7,
+    "file": "tests/codex-models-catalog.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/completion-rejection.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/config-defaults.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/copilot-provider.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/dashboard-live-flow.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/dashboard-usage-refresh.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/dashboard-usage-refresh.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/debug-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 6,
+    "file": "tests/decision-plugins-routes.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/decision-tools-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/decision-tools-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/decision-tools-route.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/docs-reference-parity.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/docs-reference-parity.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 1,
+    "file": "tests/e2e-plugin-lifecycle.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/e2e-plugin-lifecycle.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 7,
+    "file": "tests/e2e-plugin-lifecycle.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/e2e/dashboard-live.spec.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/e2e/settings-apps.spec.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 6,
+    "file": "tests/e2e/settings-update.spec.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/e2e/settings-update.spec.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/eslint-mock-module-snapshot.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/events-route.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 6,
+    "file": "tests/figjam-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/figjam-route.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 4,
+    "file": "tests/forward-error-auth-fatal.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/forward-error-auth-fatal.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/get-copilot-token.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/gh-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/github-token-store.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 6,
+    "file": "tests/helpers/plugin-lifecycle.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/helpers/plugin-lifecycle.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/helpers/server-tools-loop.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/helpers/server-tools-loop.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 4,
+    "file": "tests/i18n-catalog-parity.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/image-server-tools-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/image-server-tools-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 6,
+    "file": "tests/images-plugin-routes.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/internal-shutdown.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/linux-release-contract.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 20,
+    "file": "tests/log-redact.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 3,
+    "file": "tests/logger.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/main-cli-global-options.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/mcp-stdio-adapter.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/mcp-stdio-adapter.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/messages-context-management.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/messages-count-tokens-handler.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 2,
+    "file": "tests/messages-effort-matrix.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/messages-handler.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/messages-handler.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/messages-image-source-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/messages-image-source-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/messages-native-wire.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 1,
+    "file": "tests/messages-preprocess-effort.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 2,
+    "file": "tests/messages-preprocess-pipeline.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 11,
+    "file": "tests/messages-preprocess-pipeline.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 1,
+    "file": "tests/messages-preprocess-thinking-gate.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 6,
+    "file": "tests/messages-preprocess.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/messages-preprocess.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 1,
+    "file": "tests/messages-stream-budget.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/model-identity.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/modelfiles-api.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/modelfiles-listing.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/modelfiles-listing.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/modelfiles-routes.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/modelfiles-routes.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/models-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 13,
+    "file": "tests/models-wire-route.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/normalize-model.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/notice-codes.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/operation-dispatch-routes.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/origin-guard.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/os-notifications.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/os-notifications.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 11,
+    "file": "tests/passthrough-routes.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/pi-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/plugin-builtins-build.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/plugin-generation-cutover.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/plugin-generation-lifecycle.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/plugin-inventory-staging.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/plugin-inventory-staging.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/plugin-remote-gateway.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/plugin-runner-supervisor.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/plugins-claude-code-client.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/plugins-claude-desktop-client.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/plugins-claude-desktop-client.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/plugins-client-sync.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 3,
+    "file": "tests/plugins-mcp-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/plugins-mcp-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/plugins-settings-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/plugins-settings-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 3,
+    "file": "tests/plugins-state-broker.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/plugins-state-broker.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/poll-access-token.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/presence.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/projected-plugin-gateway.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/proxy-errors.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/proxy-errors.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/release-workflow-contract.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/replace-running.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 11,
+    "file": "tests/request-auth.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/request-auth.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/responses-handler.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/responses-handler.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/responses-image.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 4,
+    "file": "tests/responses-prompt-cache-retention.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/responses-prompt-cache-retention.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/responses-remove-unsupported-tools.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 1,
+    "file": "tests/responses-stream-truncation.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/responses-stream-truncation.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/responses-translation.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/responses-vision.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/send-request.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/server-tools-buffered.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/server-tools-native.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/server-tools-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 3,
+    "file": "tests/server-tools-route.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/server-tools-route.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/server-tools-stream.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/server-tools-stream.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/server-tools-stream.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 4,
+    "file": "tests/session-sentinel.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/settings-api-auth.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/settings-api-models.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/settings-api-models.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/settings-api-mutants.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/settings-api-schema-failure.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/settings-api-schema-failure.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 7,
+    "file": "tests/settings-auto-models-route.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/settings-system-surface.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/setup-smoke.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/setup-smoke.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/small-model.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 3,
+    "file": "tests/sqlite.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/start-multi-account.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/start-multi-account.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 7,
+    "file": "tests/start-run-server.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 6,
+    "file": "tests/start-unauthenticated.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/stream-keepalive.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 8,
+    "file": "tests/streaming-error-resilience.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 3,
+    "file": "tests/streaming-error-resilience.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/tauri-resources.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/token-auth-fatal.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 2,
+    "file": "tests/token-presence-accessors.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 2,
+    "file": "tests/token-usage-in-flight.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/token-usage-request-meta.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 10,
+    "file": "tests/token-usage.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/ui-harness-budget.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/ui-harness-modelfiles.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/ui-harness-models.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/unified-window-contract.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/uninstall.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 3,
+    "file": "tests/uninstall.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 2,
+    "file": "tests/uninstall.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/update-action-contract.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/update-requests.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 3,
+    "file": "tests/upstream-error-advice.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/upstream-error-advice.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 2,
+    "file": "tests/usage-meta-routes.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 1,
+    "file": "tests/usage-meta-routes.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 1,
+    "file": "tests/usage-meta-routes.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/user-sandbox.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/utils.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/verify-updater-signature.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/warmup.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 5,
+    "file": "tests/warmup.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 5,
+    "file": "tests/web-tools-agent.test.ts"
+  },
+  {
+    "category": "AS never",
+    "count": 5,
+    "file": "tests/web-tools-executor.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 2,
+    "file": "tests/web-tools-flow.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 4,
+    "file": "tests/web-tools-native-transport.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 4,
+    "file": "tests/web-tools-native-transport.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 4,
+    "file": "tests/web-tools-native-transport.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 2,
+    "file": "tests/web-tools-rewriter.test.ts"
+  },
+  {
+    "category": "DOUBLE",
+    "count": 5,
+    "file": "tests/web-tools-stream.test.ts"
+  },
+  {
+    "category": "FROM any",
+    "count": 1,
+    "file": "tests/web-tools-stream.test.ts"
+  },
+  {
+    "category": "from unknown",
+    "count": 6,
+    "file": "tests/web-tools-stream.test.ts"
+  }
+]

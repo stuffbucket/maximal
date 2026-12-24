@@ -28,7 +28,8 @@
  * non-unknown fields. With `--baseline <file>` it also runs a down-only ratchet
  * over DOUBLE, AS any, AS never, FROM any and from unknown assertions, counted per file: a count
  * may fall but never rise, and a file that improves must lower the baseline
- * (`--update`, which refuses any increase). A deliberately retained cast must explain why on its own
+ * (`--update`, which refuses any increase). `--ratchet-only` skips the
+ * any→concrete gate, for scopes (tests) that only need the ratchet. A deliberately retained cast must explain why on its own
  * line or the line immediately above it:
  *
  *   // casts-keep: <why this any→concrete cast is safe>
@@ -41,6 +42,7 @@ import * as ts from "typescript"
 const argv = process.argv.slice(2)
 const CHECK = argv.includes("--check")
 const UPDATE = argv.includes("--update")
+const RATCHET_ONLY = argv.includes("--ratchet-only")
 const baselineFlag = argv.indexOf("--baseline")
 const BASELINE_PATH = baselineFlag === -1 ? null : argv[baselineFlag + 1]
 const scope =
@@ -227,10 +229,17 @@ interface Entry {
 const entryKey = (entry: Pick<Entry, "category" | "file">): string =>
   `${entry.file}\0${entry.category}`
 
+/**
+ * Test fixtures that swap the global `fetch` for a stub; the cast only types
+ * the monkey-patch and says nothing about the code under test.
+ */
+const isFetchStub = (row: Row): boolean =>
+  row.file.startsWith("tests/") && /\btypeof fetch\b/.test(row.tgt)
+
 function currentEntries(): Array<Entry> {
   const counts = new Map<string, Entry>()
   for (const row of rows) {
-    if (!RATCHETED.has(row.category)) continue
+    if (!RATCHETED.has(row.category) || isFetchStub(row)) continue
     const key = entryKey(row)
     const existing = counts.get(key)
     if (existing) existing.count += 1
@@ -309,6 +318,9 @@ if (CHECK && BASELINE_PATH) {
     `✓ ${current.length} unsafe assertion entries match ${BASELINE_PATH}.`,
   )
 }
+
+// Tests ratchet only; the hard any→concrete gate applies to shipped code.
+if (CHECK && RATCHET_ONLY) process.exit(0)
 
 const isGated = (row: Row): boolean =>
   row.category === "FROM any" && row.targetKind === "concrete"
