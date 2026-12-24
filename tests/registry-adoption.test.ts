@@ -17,6 +17,7 @@ import {
 import {
   COPILOT_UNREACHABLE_MESSAGE,
   __resetAuthControllerForTests,
+  copilotAccess,
   getAuthStatus,
   markAuthDegraded,
   markSignedIn,
@@ -80,6 +81,15 @@ afterEach(() => {
   __resetAuthRecoveryDepsForTests()
   __resetAuthControllerForTests()
 })
+
+/** Bob is the active account and his mint can't reach GitHub. */
+const reconnectingAsBob = async () => {
+  await startRegistryAdoption()
+  harness.setup = () => Promise.reject(new Error("network down"))
+  await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
+  await tickRegistryAdoption()
+  expect(copilotAccess()).toBe("unreachable")
+}
 
 describe("registry adoption", () => {
   test("a degraded sidecar adopts a fresh token written for its account", async () => {
@@ -219,6 +229,50 @@ describe("registry adoption", () => {
 
     expect(harness.setupTokens).toEqual([])
     expect(getAuthStatus().state).toBe("unauthenticated")
+  })
+
+  describe("while reconnecting to Copilot", () => {
+    test("a sign-out elsewhere ends it: clients are told to sign in", async () => {
+      await reconnectingAsBob()
+
+      await writeDefaultRegistry(
+        deactivate(addAndActivate(emptyRegistry(), rec("bob"))),
+      )
+      // Two reads in a row: one could be a torn file.
+      await tickRegistryAdoption()
+      await tickRegistryAdoption()
+
+      expect(copilotAccess()).toBe("signed-out")
+      expect(getAuthStatus().state).toBe("unauthenticated")
+    })
+
+    test("an account flagged needsReauth elsewhere ends it at once", async () => {
+      await reconnectingAsBob()
+
+      await writeDefaultRegistry(
+        markNeedsReauth(
+          addAndActivate(emptyRegistry(), rec("bob")),
+          key("bob"),
+          { status: 401, message: "revoked", at: "t" },
+        ),
+      )
+      await tickRegistryAdoption()
+
+      expect(copilotAccess()).toBe("signed-out")
+    })
+
+    test("one unreadable registry read doesn't end it", async () => {
+      await reconnectingAsBob()
+
+      await writeDefaultRegistry(emptyRegistry())
+      await tickRegistryAdoption()
+      await writeDefaultRegistry(addAndActivate(emptyRegistry(), rec("bob")))
+      await tickRegistryAdoption()
+      await writeDefaultRegistry(emptyRegistry())
+      await tickRegistryAdoption()
+
+      expect(copilotAccess()).toBe("unreachable")
+    })
   })
 
   test("the token boot already tried is not adopted again", async () => {

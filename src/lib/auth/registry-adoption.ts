@@ -20,9 +20,11 @@ import type {
 
 import {
   type AuthStateKind,
+  copilotAccess,
   getAuthStateKind,
   markAuthDegraded,
   markCopilotUnreachable,
+  markSignedOut,
 } from "~/lib/auth/auth-controller"
 import { switchActiveAccountLive } from "~/lib/auth/auth-recovery"
 import {
@@ -91,10 +93,34 @@ async function adopt(rec: ActiveAccount): Promise<void> {
   }
 }
 
+// `readDefaultRegistry` reads a file it can't read or parse as empty, so one
+// read without an active account could be a torn write rather than a sign-out.
+// A `needsReauth` flag is an explicit write and counts at once.
+let readsWithoutAccount = 0
+const READS_TO_CONFIRM_SIGN_OUT = 2
+
+/** While reconnecting, clients are held and told to retry. That's wrong once
+ *  the account they're waiting for was signed out, or flagged, elsewhere
+ *  (`maximal auth`): nothing will reconnect, so they should be told to sign in. */
+function reconnectEnded(active: ActiveAccount | null): boolean {
+  if (copilotAccess() !== "unreachable") {
+    readsWithoutAccount = 0
+    return false
+  }
+  if (active?.needsReauth) return true
+  readsWithoutAccount = active ? 0 : readsWithoutAccount + 1
+  return readsWithoutAccount >= READS_TO_CONFIRM_SIGN_OUT
+}
+
 async function adoptFromRegistry(): Promise<void> {
+  const active = activeAccount(await readDefaultRegistry())
+  if (reconnectEnded(active)) {
+    markSignedOut()
+    return
+  }
   const rec = pickAdoption({
     authKind: getAuthStateKind(),
-    active: activeAccount(await readDefaultRegistry()),
+    active,
     lastAttemptedToken,
     retryAtMs,
   })
@@ -126,6 +152,7 @@ export async function startRegistryAdoption(opts?: {
   retryActive?: boolean
 }): Promise<() => void> {
   stopRegistryAdoption()
+  readsWithoutAccount = 0
   lastAttemptedToken = activeAccount(await readDefaultRegistry())?.token ?? null
   retryAtMs = opts?.retryActive ? Date.now() + RETRY_UNREACHABLE_MS : null
   timer = setInterval(() => {

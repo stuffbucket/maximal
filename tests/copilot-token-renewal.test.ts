@@ -27,6 +27,7 @@ import {
   renewCopilotToken,
   stopCopilotRefreshLoop,
 } from "~/lib/auth/token"
+import { copilotBaseUrl } from "~/lib/config/api-config"
 import {
   CopilotAuthFatalError,
   CopilotRefusedError,
@@ -43,6 +44,7 @@ const harness = {
     token: string
     refresh_in: number
     expires_at: number
+    endpoints?: { api: string }
   }> =>
     Promise.resolve({ token: "copilot_new", refresh_in: 1800, expires_at: 0 }),
   degraded: [] as Array<CopilotAuthFatalError>,
@@ -50,6 +52,8 @@ const harness = {
   accepted: new Set(["copilot_new"]),
   /** Authorization of every completion call, in order. */
   sent: [] as Array<string | null>,
+  /** URL of every completion call, in order. */
+  urls: [] as Array<string>,
 }
 
 const payload: ChatCompletionsPayload = {
@@ -67,6 +71,7 @@ beforeEach(() => {
   harness.degraded = []
   harness.accepted = new Set(["copilot_new"])
   harness.sent = []
+  harness.urls = []
   __setTokenDepsForTests({
     getCopilotToken: () => {
       harness.mints++
@@ -82,11 +87,12 @@ beforeEach(() => {
   state.vsCodeVersion = "1.0.0"
   state.accountType = "individual"
   ;(globalThis as unknown as { fetch: typeof fetch }).fetch = ((
-    _url: string,
+    url: string,
     init: { headers: Headers },
   ) => {
     const auth = init.headers.get("authorization")
     harness.sent.push(auth)
+    harness.urls.push(url)
     const ok =
       auth !== null && harness.accepted.has(auth.replace("Bearer ", ""))
     return Promise.resolve(
@@ -102,6 +108,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopCopilotRefreshLoop()
+  state.copilotApiUrl = undefined
   state.githubToken = undefined
   state.copilotToken = undefined
   state.lastUpstreamRejection = undefined
@@ -205,5 +212,46 @@ describe("a Copilot 401", () => {
     expect(outcome).rejects.toBeInstanceOf(CopilotRefusedError)
     await outcome.catch(() => {})
     expect(harness.mints).toBe(0)
+  })
+
+  test("resends to the host the mint names when the account moved", async () => {
+    harness.mint = () =>
+      Promise.resolve({
+        token: "copilot_new",
+        refresh_in: 1800,
+        expires_at: 0,
+        endpoints: { api: "https://api.enterprise.githubcopilot.com" },
+      })
+    const originalHost = new URL(copilotBaseUrl(state)).host
+
+    const reply = await createChatCompletions(payload, { requestId: "r" })
+
+    expect(reply).toMatchObject({ id: "1" })
+    expect(harness.urls.map((u) => new URL(u).host)).toEqual([
+      originalHost,
+      "api.enterprise.githubcopilot.com",
+    ])
+    expect(harness.sent).toEqual([
+      "Bearer copilot_expired",
+      "Bearer copilot_new",
+    ])
+  })
+
+  test("drops a new token when the sign-in ended during the mint", async () => {
+    harness.mint = () => {
+      // Signed out while GitHub was answering.
+      state.githubToken = undefined
+      state.copilotToken = undefined
+      return Promise.resolve({
+        token: "copilot_late",
+        refresh_in: 1800,
+        expires_at: 0,
+      })
+    }
+
+    await renewCopilotToken("copilot_expired").catch(() => {})
+
+    expect(state.githubToken).toBeUndefined()
+    expect(state.copilotToken).toBeUndefined()
   })
 })
