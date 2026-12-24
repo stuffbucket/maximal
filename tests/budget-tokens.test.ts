@@ -315,7 +315,7 @@ function record(row: Row): void {
   setSystemTime(new Date(at))
   requestContext.run(
     {
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       sessionAffinity: undefined,
       startTime: at,
       traceId: `trace-${at}-${row.input ?? 0}-${row.output ?? 0}`,

@@ -129,7 +129,6 @@ describe("anthropic-beta forwarding to Copilot", () => {
         clientHeaders: new Headers({ "anthropic-version": "2099-01-01" }),
         userAgent: "",
         sessionAffinity: undefined,
-        parentSessionId: undefined,
         usage: {},
       },
       () => forwarded("interleaved-thinking-2025-05-14"),

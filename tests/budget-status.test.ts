@@ -46,7 +46,7 @@ function spend(entry: Spend): void {
   const provider = endpoint === "provider_messages"
   requestContext.run(
     {
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       sessionAffinity: undefined,
       startTime: Date.parse(entry.at),
       traceId: `trace-${entry.at}`,

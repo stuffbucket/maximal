@@ -35,10 +35,9 @@ export interface RequestContext {
   /** The client's request headers, as received. Read one with
    *  {@link clientHeader}; never copy the set upstream, since it carries the
    *  client's own credentials (`x-api-key`, `authorization`). */
-  clientHeaders?: Headers
+  clientHeaders: Headers
   userAgent: string
   sessionAffinity: string | undefined
-  parentSessionId: string | undefined
   usage: RequestUsageMeta
   /** When this request stops waiting for Copilot, set by its first hold
    *  (`copilotHoldDeadline`): one window per request, however often it waits. */
@@ -76,7 +75,7 @@ export const requestContext = {
  * `clientHeader("anthropic-version") ?? ANTHROPIC_API_VERSION`.
  */
 export function clientHeader(name: string): string | undefined {
-  const value = asyncLocalStorage.getStore()?.clientHeaders?.get(name)?.trim()
+  const value = asyncLocalStorage.getStore()?.clientHeaders.get(name)?.trim()
   return value || undefined
 }
 

@@ -35,7 +35,7 @@ afterEach(async () => {
 function record(sessionId: string, usage: RequestUsageMeta): void {
   requestContext.run(
     {
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       sessionAffinity: undefined,
       startTime: Date.now(),
       traceId: `trace-${sessionId}-${Math.random().toString(36).slice(2)}`,

@@ -74,7 +74,7 @@ function recordAt(
       startTime: ms - (startedBeforeMs ?? 0),
       userAgent: "",
       sessionAffinity: undefined,
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       usage: { apiKeyLabel: label ?? null },
     },
     () => {

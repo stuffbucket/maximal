@@ -173,7 +173,7 @@ describe("Messages context-management compatibility", () => {
         startTime: Date.now(),
         userAgent: "test",
         sessionAffinity: undefined,
-        parentSessionId: undefined,
+        clientHeaders: new Headers(),
         usage: {},
         modelfile: { policy: "warn", notes: [], applied: ["temperature"] },
       },

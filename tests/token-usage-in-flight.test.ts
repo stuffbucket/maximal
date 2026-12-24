@@ -219,7 +219,7 @@ describe("trackInFlight", () => {
       startTime: Date.now(),
       userAgent: "",
       sessionAffinity: undefined,
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       usage: {},
     }
     try {
@@ -268,7 +268,7 @@ describe("trackInFlight", () => {
       startTime: Date.now() - IN_FLIGHT_MAX_AGE_MS - 1,
       userAgent: "",
       sessionAffinity: undefined,
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       usage: {},
     }
     const c = { res: new Response(new ReadableStream<Uint8Array>()) }

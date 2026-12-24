@@ -162,7 +162,7 @@ test("persists only safe metadata for pre-header Copilot socket failures", async
       startTime: Date.now(),
       userAgent: "",
       sessionAffinity: undefined,
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       usage: {},
     },
     async () => {
