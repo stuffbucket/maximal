@@ -14,6 +14,7 @@ import {
 import { refreshCopilotTokenSoon, renewCopilotToken } from "~/lib/auth/token"
 import { observeCopilotQuotaHeaders } from "~/lib/budget/copilot-windows"
 import {
+  copilotBaseUrl,
   copilotHeaders,
   prepareForCompact,
   prepareInteractionHeaders,
@@ -122,10 +123,15 @@ export const buildCopilotHeaders = (
  * `send` swaps the transport (tests, the Copilot provider's seam).
  */
 export const sendCopilotRequest = async (
-  url: string,
+  requestUrl: string,
   init: SendRequestInit,
   send: typeof sendRequest = sendRequest,
 ): Promise<Response> => {
+  // A mint or refresh can move the account to another Copilot host, and the
+  // bearer is valid only there: a resend to the old host would carry no
+  // credential at all (`attachHostAuth` keys on the current host).
+  let url = requestUrl
+  let builtFor = copilotBaseUrl(state)
   let renewed = false
   let deadlineMs: number | undefined
   const hold = async (ready: () => boolean, cause: unknown) => {
@@ -140,6 +146,11 @@ export const sendCopilotRequest = async (
     if (state.githubToken === undefined) throw new NoUpstreamError()
   }
   for (;;) {
+    const host = copilotBaseUrl(state)
+    if (host !== builtFor && url.startsWith(builtFor)) {
+      url = host + url.slice(builtFor.length)
+      builtFor = host
+    }
     const bearer = state.copilotToken
     let response: Response
     try {

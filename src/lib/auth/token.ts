@@ -196,6 +196,10 @@ export const setupCopilotToken = async (opts?: {
     noteCopilotUnreachable()
     throw error
   }
+  // The sign-in ended or changed while GitHub was answering (sign-out, account
+  // switch): the bearer belongs to a credential that is no longer active.
+  if (state.githubToken !== githubToken) return
+
   setCopilotToken(token)
   copilotTokenMintedAtMs = Date.now()
   clearActiveNeedsReauth()
