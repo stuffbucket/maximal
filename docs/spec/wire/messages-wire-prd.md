@@ -181,6 +181,13 @@ else                            ──▶ handleWithChatCompletions (Copilot /ch
   (default `true`) **and** `supported_endpoints` ∋ `/v1/messages`.
 - `shouldUseResponsesApi` requires `supported_endpoints` ∋ `/responses`.
 - Everything else falls back to Chat Completions.
+- **Image sources.** An Anthropic `image` block's `source` is `base64`, `url`
+  or `file`. Flows B and C send `base64` as a data URL and `url` as the URL
+  itself (nothing is fetched). A `file` source is an upload on Anthropic's
+  Files API that no upstream behind those flows can read, so
+  `handleCompletion()` answers it `400 invalid_request_error`, naming the file
+  id, before a budget hold is taken or a stream starts (the server-tool loop
+  included; token counting still answers). Flow A forwards the block as it is.
 
 ## Upstream flow A — `handleWithMessagesApi` (preferred, Claude)
 

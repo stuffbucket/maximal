@@ -25,6 +25,7 @@ import {
   type ToolCall,
 } from "~/services/copilot/create-chat-completions"
 
+import { anthropicImageUrl } from "./image-source"
 import { mapOpenAIStopReasonToAnthropic, parseToolCallArguments } from "./utils"
 
 // Compatible with opencode, it will filter out blocks where the thinking text is empty, so we need add a default thinking text
@@ -236,9 +237,7 @@ function mapContent(
       case "image": {
         contentParts.push({
           type: "image_url",
-          image_url: {
-            url: `data:${block.source.media_type};base64,${block.source.data}`,
-          },
+          image_url: { url: anthropicImageUrl(block) },
         })
         break
       }
