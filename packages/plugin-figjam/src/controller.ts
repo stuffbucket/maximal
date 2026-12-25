@@ -1,6 +1,7 @@
 import type {
   BridgeEvent,
   BridgeHandle,
+  BridgeOptions,
 } from "@stuffbucket/maximal-figjam-bridge/server"
 import type {
   Context,
@@ -53,6 +54,8 @@ export interface FigjamPluginOptions {
   portAttempts?: number
   /** Seconds a pairing request waits for an answer (default: the bridge's). */
   pairTtlS?: number
+  /** Finds the process behind an HTTP caller's port (default: the operating system's). */
+  identifyPeer?: BridgeOptions["identifyPeer"]
 }
 
 interface PairRequest {
@@ -72,6 +75,14 @@ const ACTIVITY_RENDER_MS = 250
 /** A panel whose request expired asks once more at once; an expiry is told
  *  to the person only when no new request follows within this long. */
 const PAIR_REASK_GRACE_MS = 5000
+
+/** A join of the same panel or agent is announced at most this often, so a
+ *  reconnect loop or a chatty agent raises one notification, not a stream. */
+export const JOIN_NOTICE_COOLDOWN_MS = 10 * 60_000
+const MAX_JOIN_MEMORY = 256
+
+/** What agents call themselves when they say nothing in particular. */
+const GENERIC_AGENT_NAMES = new Set(["cli", "anonymous"])
 
 // One relay key per Maximal profile, kept at `<data>/figjam/relay-key` (see
 // relay-key.ts). The owning process loads it once and every plugin generation
@@ -129,6 +140,8 @@ export class FigjamController {
   #activityTimer: ReturnType<typeof setTimeout> | undefined
   /** Expired requests not yet told about, by panel name. */
   readonly #expired = new Map<string, ReturnType<typeof setTimeout>>()
+  /** When each panel or agent's join was last announced. */
+  readonly #joined = new Map<string, number>()
 
   constructor(
     ctx: Context,
@@ -225,13 +238,14 @@ export class FigjamController {
       await previousStop
       context?.signal.throwIfAborted()
       if (this.#disposed) return
-      const { dataDir, portAttempts, pairTtlS } = this.#options
+      const { dataDir, portAttempts, pairTtlS, identifyPeer } = this.#options
       const started = await startBridge({
         port: this.#config.port,
         relayKey: relayKey(),
         ...(dataDir === undefined ? {} : { dataDir }),
         ...(portAttempts === undefined ? {} : { portAttempts }),
         ...(pairTtlS === undefined ? {} : { pairTtlS }),
+        ...(identifyPeer === undefined ? {} : { identifyPeer }),
         ...(this.#verbose ? { verbose: true } : {}),
         onEvent: (event) => this.#onEvent(event),
       })
@@ -357,6 +371,9 @@ export class FigjamController {
       this.#renderActivitySoon()
       return
     }
+    if (event.type === "board-connected" && event.via === "token")
+      this.#notifyPanelJoined(event)
+    if (event.type === "agent-joined") this.#notifyAgentJoined(event)
     if (event.type === "pair-expired") this.#expireSoon(event.name)
     if (event.type === "pair-requested") {
       clearTimeout(this.#expired.get(event.name))
@@ -384,6 +401,14 @@ export class FigjamController {
   /** Pairing and connection transitions, by panel name only (no tokens, no ids). */
   #logEvent(event: BridgeEvent): void {
     if (event.type === "tool-started" || event.type === "tool-finished") return
+    if (event.type === "agent-joined") {
+      this.#note(
+        event.process ?
+          `FigJam agent "${displayName(event.process)}" joined.`
+        : "A FigJam agent joined (process not identified).",
+      )
+      return
+    }
     const name = displayName(event.name)
     // eslint-disable-next-line default-case -- exhaustive over non-tool BridgeEvent
     switch (event.type) {
@@ -425,6 +450,63 @@ export class FigjamController {
       code: "figjam-pair-requested",
       message: `A FigJam panel ("${shown}")${board === undefined ? "" : ` on board "${board}"`} wants to connect.`,
       params: { name: shown, ...(board === undefined ? {} : { board }) },
+    })
+  }
+
+  /** True the first time `key` joins within the cooldown; remembers it. */
+  #firstJoin(key: string): boolean {
+    const now = Date.now()
+    const last = this.#joined.get(key)
+    if (last !== undefined && now - last < JOIN_NOTICE_COOLDOWN_MS) return false
+    this.#joined.delete(key)
+    this.#joined.set(key, now)
+    if (this.#joined.size > MAX_JOIN_MEMORY) {
+      const oldest = this.#joined.keys().next().value
+      if (oldest !== undefined) this.#joined.delete(oldest)
+    }
+    return true
+  }
+
+  /** A panel that already held a pairing reconnected: say which, and where. */
+  #notifyPanelJoined(event: { name: string; board?: string }): void {
+    if (!this.#firstJoin(`panel:${event.name}`)) return
+    const shown = displayName(event.name)
+    const board =
+      event.board === undefined ? undefined : displayName(event.board)
+    this.#notify({
+      code: "figjam-panel-joined",
+      message: `FigJam panel "${shown}" joined${board === undefined ? "" : ` from file "${board}"`}.`,
+      params: { name: shown, ...(board === undefined ? {} : { board }) },
+    })
+  }
+
+  /** An agent began a session. The process is what the OS found; the name it
+   *  gave itself is shown only beside it, and a caller we couldn't identify
+   *  is announced without any name. */
+  #notifyAgentJoined(event: { process?: string; agent?: string }): void {
+    const process = event.process && displayName(event.process)
+    if (!this.#firstJoin(`agent:${process ?? ""}`)) return
+    if (!process) {
+      this.#notify({
+        code: "figjam-agent-unidentified",
+        message:
+          "A program on this computer joined the FigJam bridge, and Maximal couldn't tell which one.",
+      })
+      return
+    }
+    const claimed = event.agent && displayName(event.agent)
+    const agent =
+      (
+        claimed
+        && !GENERIC_AGENT_NAMES.has(claimed.toLowerCase())
+        && claimed.toLowerCase() !== process.toLowerCase()
+      ) ?
+        claimed
+      : undefined
+    this.#notify({
+      code: "figjam-agent-joined",
+      message: `${process} joined the FigJam bridge${agent === undefined ? "" : `, calling itself "${agent}"`}.`,
+      params: { process, ...(agent === undefined ? {} : { agent }) },
     })
   }
 

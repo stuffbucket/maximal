@@ -75,6 +75,7 @@ import {
   loadPairingToken,
   pairingTokenPath,
 } from "./chats-store"
+import { type PeerProcess, identifyPeer, systemDeps } from "./peer"
 
 const BRIDGE_VERSION = "0.7.0"
 let timeoutMs: number
@@ -184,6 +185,92 @@ const boards = new Map<string, Board>()
 const states = new Map<string, BoardState>()
 // Last time each agent called the bridge (ms); claims lapse ttl after it.
 const agentSeen = new Map<string, number>()
+
+// Agent sessions: one per running agent (its verified process, else what it
+// calls itself), ended by AGENT_SESSION_IDLE_MS without a call. Only a
+// session's first call raises `agent-joined`.
+const AGENT_SESSION_IDLE_MS = 30 * 60_000
+const MAX_AGENT_SESSIONS = 256
+const agentSessions = new Map<string, number>()
+// Who owns a peer port, for a few seconds: a keep-alive connection reuses its
+// port, and each lookup runs OS tools.
+const PEER_CACHE_MS = 10_000
+const MAX_PEER_LOOKUPS = 4
+const peerLookups = new Map<
+  number,
+  { at: number; result: Promise<PeerProcess | undefined> }
+>()
+let activeLookups = 0
+let lookUpPeer: (
+  peerPort: number,
+  bridgePort: number,
+) => Promise<PeerProcess | undefined> = (peerPort, bridgePort) =>
+  identifyPeer(peerPort, bridgePort, systemDeps())
+
+/** What an agent calls itself, cleaned for display: one short line. */
+function selfReportedName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  // eslint-disable-next-line no-control-regex -- strips control characters from a caller-supplied name.
+  const clean = value.replaceAll(/[\u0000-\u001F\u007F]/g, " ").trim()
+  return clean ? clean.slice(0, 40) : undefined
+}
+
+function peerOf(request: Request, srv: Server<SocketData>): number | undefined {
+  const peer = srv.requestIP(request)
+  if (!peer || !/^(?:127\.|::1$|::ffff:127\.)/.test(peer.address))
+    return undefined
+  return peer.port
+}
+
+/**
+ * An authenticated HTTP caller made a call: raise `agent-joined` when it
+ * starts a session. Never delays the call: the lookup runs beside it. The
+ * name it gives itself rides along only as a claim, next to the process the
+ * operating system found, and an unidentified caller's claim is not passed on.
+ */
+function noteAgent(
+  request: Request,
+  srv: Server<SocketData>,
+  claimed: unknown,
+): void {
+  const peerPort = peerOf(request, srv)
+  if (peerPort === undefined) return
+  const now = Date.now()
+  let lookup = peerLookups.get(peerPort)
+  if (!lookup || now - lookup.at > PEER_CACHE_MS) {
+    if (activeLookups >= MAX_PEER_LOOKUPS) return
+    activeLookups++
+    const result = lookUpPeer(peerPort, PORT)
+      .catch(() => undefined)
+      .finally(() => {
+        activeLookups--
+      })
+    lookup = { at: now, result }
+    peerLookups.set(peerPort, lookup)
+    if (peerLookups.size > MAX_AGENT_SESSIONS) {
+      const oldest = peerLookups.keys().next().value
+      if (oldest !== undefined) peerLookups.delete(oldest)
+    }
+  }
+  const agent = selfReportedName(claimed)
+  void lookup.result.then((process) => {
+    const key = process ? process.sessionKey : `unidentified:${agent ?? ""}`
+    const at = Date.now()
+    const last = agentSessions.get(key)
+    agentSessions.delete(key)
+    agentSessions.set(key, at)
+    if (agentSessions.size > MAX_AGENT_SESSIONS) {
+      const oldest = agentSessions.keys().next().value
+      if (oldest !== undefined) agentSessions.delete(oldest)
+    }
+    if (last !== undefined && at - last < AGENT_SESSION_IDLE_MS) return
+    emit({
+      type: "agent-joined",
+      ...(process ? { process: process.label, chain: process.chain } : {}),
+      ...(process && agent ? { agent } : {}),
+    })
+  })
+}
 let chats!: ChatStore
 const pending = new Map<string, Pending>()
 let seq = 0
@@ -881,7 +968,7 @@ async function approvePairRequest(r: PairRequest): Promise<PairedClient> {
     }),
   )
   emit({ type: "paired", name: r.name, clientId: client.id })
-  admit(r.ws, r.hello, client)
+  admit(r.ws, r.hello, client, "approval")
   return client
 }
 
@@ -994,6 +1081,7 @@ function admit(
   ws: ServerWebSocket<SocketData>,
   msg: HelloMsg,
   client: PairedClient,
+  via: "token" | "approval",
 ): void {
   // Older panels don't send a session; give them one so they still work.
   const id =
@@ -1042,6 +1130,7 @@ function admit(
     type: "board-connected",
     name: id,
     board: text(b.info.name, "") || undefined,
+    via,
   })
   log(
     `${label(b)} connected · client ${client.id} · page ${text(b.info.page, "?")} · plugin ${v} · ${b.tools.length} tools · ${boards.size} board(s)`,
@@ -1542,6 +1631,12 @@ function listen(hostname: string, port: number) {
         )
       }
 
+      const isPair =
+        url.pathname === "/pair" || url.pathname.startsWith("/pair/")
+      // /tool names its agent in the body, so it reports itself below.
+      if (!isPair && url.pathname !== "/tool")
+        noteAgent(request, server, request.headers.get("x-agent"))
+
       if (url.pathname === "/chats" || url.pathname.startsWith("/chats/"))
         return handleChats(request, url)
       if (url.pathname === "/pair" || url.pathname.startsWith("/pair/"))
@@ -1615,6 +1710,7 @@ function listen(hostname: string, port: number) {
           || request.headers.get("x-agent")
           || "anonymous"
         touchAgent(agent)
+        noteAgent(request, server, agent)
         const picked = pickBoard(body.board ?? url.searchParams.get("board"))
         if ("response" in picked) return picked.response
         const input = body.input ?? {}
@@ -1769,7 +1865,7 @@ function listen(hostname: string, port: number) {
               clientId: client.id,
             }),
           )
-          admit(ws, msg, client)
+          admit(ws, msg, client, "token")
           return
         }
         // Pending or unpaired sockets get nothing but pairing messages.
@@ -2005,9 +2101,34 @@ export type BridgeEvent =
   | { type: "paired"; name: string; clientId: string }
   | { type: "pair-denied" | "pair-expired"; name: string }
   | {
-      type: "board-connected" | "board-disconnected"
+      type: "board-disconnected"
       name: string
       board?: string
+    }
+  /**
+   * A panel's socket became a board. `via` says how: "token" is a panel that
+   * already held a pairing and reconnected; "approval" is the connection that
+   * follows someone approving its request (which was already announced).
+   * `board` is the FigJam file's name.
+   */
+  | {
+      type: "board-connected"
+      name: string
+      board?: string
+      via: "token" | "approval"
+    }
+  /**
+   * An HTTP caller (the CLI, a script, Claude Code or Codex) started a
+   * session. `process` is what the operating system found behind the socket
+   * ("Claude Code", "figjam CLI (Terminal)"), absent when it couldn't be
+   * identified; `agent` is the name the caller gave itself, only ever set
+   * together with `process` and to be shown as a claim.
+   */
+  | {
+      type: "agent-joined"
+      process?: string
+      chain?: Array<string>
+      agent?: string
     }
   /** A tool call began or ended on a board: its name only, never its input. */
   | { type: "tool-started" | "tool-finished"; name: string; board: string }
@@ -2083,6 +2204,12 @@ export interface BridgeOptions {
    *  MAXIMAL_FIGJAM_PAIR_TTL_S, else 300. */
   pairTtlS?: number
   onEvent?: (event: BridgeEvent) => void
+  /** Finds the process behind a loopback caller's port. Default: the real
+   *  operating system (`identifyPeer`); tests pass a stand-in. */
+  identifyPeer?: (
+    peerPort: number,
+    bridgePort: number,
+  ) => Promise<PeerProcess | undefined>
 }
 
 /** How many consecutive ports `startBridge` tries, starting at the preferred one. */
@@ -2159,6 +2286,10 @@ export async function startBridge(
     await mkdir(path.join(DATA_DIR, "figjam"), { recursive: true })
     BRIDGE_STARTED_AT = Date.now()
     emit = opts.onEvent ?? (() => {})
+    lookUpPeer =
+      opts.identifyPeer
+      ?? ((peerPort, bridgePort) =>
+        identifyPeer(peerPort, bridgePort, systemDeps()))
     loadPairingToken({ dataDir: DATA_DIR }) // create it on first start
     chats = new ChatStore(path.join(DATA_DIR, "figjam", "chats.sqlite"))
     chatsOpen = true
@@ -2205,6 +2336,8 @@ export async function startBridge(
       boards.clear()
       states.clear()
       agentSeen.clear()
+      agentSessions.clear()
+      peerLookups.clear()
       chats.close()
       emit = () => {}
       running = false

@@ -125,6 +125,10 @@ async function loadCandidate() {
 }
 
 const status = (loaded: Loaded) => loaded.status()
+const noticeList = (loaded: Loaded) =>
+  loaded.testbed.events
+    .filter((event) => event.type === "notice")
+    .map((event) => event.notice)
 const fact = (loaded: Loaded, label: string) =>
   status(loaded)?.facts?.find((item) => item.label === label)?.value
 const actionIds = (loaded: Loaded) =>
@@ -549,10 +553,43 @@ describe("FigJam plugin: pairing", () => {
     expect(again.seen.map((message) => message.type)).not.toContain(
       "pair-pending",
     )
-    expect(
-      loaded.testbed.events.filter((event) => event.type === "notice"),
-    ).toHaveLength(1)
+    // The pairing was announced; the token reconnect says who joined.
+    expect(noticeList(loaded).map((notice) => notice?.code)).toEqual([
+      "figjam-pair-requested",
+      "figjam-panel-joined",
+    ])
+    expect(noticeList(loaded)[1]).toEqual({
+      code: "figjam-panel-joined",
+      message: 'FigJam panel "again-lynx" joined from file "Roadmap".',
+      params: { name: "again-lynx", board: "Roadmap" },
+    })
     expect(status(loaded)?.attention).toBeUndefined()
+  })
+
+  test("a panel that keeps reconnecting is announced once", async () => {
+    const loaded = await loadBuilt()
+    const key = await generatedRelayKey()
+    const first = openPanel("loop-lynx", { protocols: [key] })
+    await first.next("pair-pending")
+    await waitFor(() =>
+      attentionIds(loaded).some((id) => id.startsWith("approve")),
+    )
+    await loaded.runAction(pairActionIds("loop-lynx").approveId)
+    const { token } = await first.next("paired")
+    first.ws.close()
+    for (let i = 0; i < 4; i++) {
+      await waitFor(() => fact(loaded, "Connected boards") === "None")
+      const again = openPanel("loop-lynx", { protocols: [key], token })
+      await again.next("paired")
+      await waitFor(() => fact(loaded, "Connected boards") === "Roadmap")
+      again.ws.close()
+    }
+    await waitFor(() => fact(loaded, "Connected boards") === "None")
+    expect(
+      noticeList(loaded).filter(
+        (notice) => notice?.code === "figjam-panel-joined",
+      ),
+    ).toHaveLength(1)
   })
 
   test("denying clears the request and its actions", async () => {
