@@ -195,6 +195,33 @@ const FIXTURES: { [C in NoticeCode]: Fixture<C> } = {
       lands: { page: "connectors" },
     },
   },
+  "figjam-panel-joined": {
+    scenario: "figjam-ready",
+    params: { connectorId: "figjam", name: "zesty-penguin", board: "Roadmap" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", name: "zesty-penguin" },
+      lands: { page: "connectors" },
+    },
+  },
+  "figjam-agent-joined": {
+    scenario: "figjam-ready",
+    params: { connectorId: "figjam", process: "Claude Code" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired", process: "Claude Code" },
+      lands: { page: "connectors" },
+    },
+  },
+  "figjam-agent-unidentified": {
+    scenario: "figjam-ready",
+    params: { connectorId: "figjam" },
+    lands: { dialog: "dialog.plugin-details-dialog" },
+    gone: {
+      params: { connectorId: "retired" },
+      lands: { page: "connectors" },
+    },
+  },
   "figjam-bridge-failed": {
     scenario: "figjam-port-in-use",
     params: { connectorId: "figjam" },

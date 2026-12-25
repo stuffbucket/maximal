@@ -126,6 +126,10 @@ async function loadCandidate() {
 }
 
 const status = (loaded: Loaded) => loaded.status()
+const noticeList = (loaded: Loaded) =>
+  loaded.testbed.events
+    .filter((event) => event.type === "notice")
+    .map((event) => event.notice)
 const fact = (loaded: Loaded, label: string) =>
   status(loaded)?.facts?.find((item) => item.label === label)?.value
 const actionIds = (loaded: Loaded) =>
@@ -237,7 +241,7 @@ describe("FigJam plugin: setup", () => {
       state: "needs-setup",
       actions: [{ id: "setup", label: "Set up the Figma plugin" }],
     })
-    expect(fact(loaded, "Port")).toBe(String(port))
+    expect(fact(loaded, "Internal port")).toBe(String(port))
 
     await loaded.runAction("setup")
     await waitFor(statusIs(loaded, "ready"))
@@ -556,10 +560,43 @@ describe("FigJam plugin: pairing", () => {
     expect(again.seen.map((message) => message.type)).not.toContain(
       "pair-pending",
     )
-    expect(
-      loaded.testbed.events.filter((event) => event.type === "notice"),
-    ).toHaveLength(1)
+    // The pairing was announced; the token reconnect says who joined.
+    expect(noticeList(loaded).map((notice) => notice?.code)).toEqual([
+      "figjam-pair-requested",
+      "figjam-panel-joined",
+    ])
+    expect(noticeList(loaded)[1]).toEqual({
+      code: "figjam-panel-joined",
+      message: 'FigJam panel "again-lynx" joined from file "Roadmap".',
+      params: { name: "again-lynx", board: "Roadmap" },
+    })
     expect(status(loaded)?.attention).toBeUndefined()
+  })
+
+  test("a panel that keeps reconnecting is announced once", async () => {
+    const loaded = await loadBuilt()
+    const key = await generatedRelayKey()
+    const first = openPanel("loop-lynx", { protocols: [key] })
+    await first.next("pair-pending")
+    await waitFor(() =>
+      attentionIds(loaded).some((id) => id.startsWith("approve")),
+    )
+    await loaded.runAction(pairActionIds("loop-lynx").approveId)
+    const { token } = await first.next("paired")
+    first.ws.close()
+    for (let i = 0; i < 4; i++) {
+      await waitFor(() => fact(loaded, "Connected boards") === "None")
+      const again = openPanel("loop-lynx", { protocols: [key], token })
+      await again.next("paired")
+      await waitFor(() => fact(loaded, "Connected boards") === "Roadmap")
+      again.ws.close()
+    }
+    await waitFor(() => fact(loaded, "Connected boards") === "None")
+    expect(
+      noticeList(loaded).filter(
+        (notice) => notice?.code === "figjam-panel-joined",
+      ),
+    ).toHaveLength(1)
   })
 
   test("denying clears the request and its actions", async () => {
@@ -636,7 +673,7 @@ describe("FigJam plugin: the port", () => {
     })
     const loaded = await load()
     await waitFor(statusIs(loaded, "plugin-not-built"))
-    expect(Number(fact(loaded, "Port"))).toBeGreaterThan(port)
+    expect(Number(fact(loaded, "Internal port"))).toBeGreaterThan(port)
     expect(fact(loaded, "Preferred port (in use)")).toBe(String(port))
     expect(
       loaded.testbed.host.logs.some(
@@ -676,7 +713,7 @@ describe("FigJam plugin: the port", () => {
     })
     const second = await load()
     await waitFor(statusIs(second, "ready"))
-    expect(Number(fact(second, "Port"))).toBeGreaterThan(port)
+    expect(Number(fact(second, "Internal port"))).toBeGreaterThan(port)
     for (const name of names) {
       expect(await readFile(pluginFile(name), "utf8")).toBe(before[name])
       // Not rewritten at all, not just rewritten identically.
@@ -758,11 +795,15 @@ describe("FigJam plugin: profiles", () => {
       name: "Maximal Agent (dev ab12cd34)",
     })
     expect(fact(loaded, "Figma plugin")).toBe("Maximal Agent (dev ab12cd34)")
+    // The status names the selected profile and that this is the app's bridge.
+    expect(fact(loaded, "Profile")).toBe("development ab12cd34ef56")
+    expect(fact(loaded, "Bridge")).toContain("Maximal app bridge")
   })
 
   test("production keeps the shared plugin id", async () => {
-    await setUp({ kind: "production", id: "production" })
+    const loaded = await setUp({ kind: "production", id: "production" })
     expect((await manifestOf()).id).toBe("maximal-figjam-agent-dev")
+    expect(fact(loaded, "Profile")).toBe("production")
   })
 
   test("a changed profile rebuilds the folder in the same place", async () => {

@@ -37,6 +37,7 @@ import {
   spineBodies,
   spineOn,
   spineUrl,
+  tapResponse,
 } from "~/lib/http/spine"
 import { createHandlerLogger } from "~/lib/platform/logger"
 import { state } from "~/lib/runtime-state/state"
@@ -190,7 +191,7 @@ async function recordUpstream(
       contentType: response.headers.get("content-type"),
       ms: Math.round(performance.now() - startedAt),
     }))
-    return response
+    return tapResponse(response, "upstream.stream", startedAt)
   } catch (error) {
     spine("upstream.error", () => ({
       name: error instanceof Error ? error.name : typeof error,

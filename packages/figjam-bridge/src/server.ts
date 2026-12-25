@@ -75,6 +75,7 @@ import {
   loadPairingToken,
   pairingTokenPath,
 } from "./chats-store"
+import { type PeerProcess, identifyPeer, systemDeps } from "./peer"
 
 const BRIDGE_VERSION = "0.7.0"
 let timeoutMs: number
@@ -82,6 +83,7 @@ let timeoutMs: number
 let PORT = 4150
 let PREFERRED_PORT = 4150
 let VERBOSE = false
+let KIND: BridgeKind = "standalone"
 let DATA_DIR = ""
 let EXPORT_DIR = ""
 let BRIDGE_STARTED_AT = 0
@@ -110,6 +112,14 @@ interface PluginInfo {
 type Json = Record<string, unknown>
 
 interface Board {
+  /** When the panel last sent anything (ms since the epoch). */
+  seen: number
+  /** Round trip of the last answered ping, ms. */
+  latencyMs: number | null
+  /** A ping still waiting for its pong. */
+  probe: { id: string; at: number } | null
+  /** The last ping went unanswered past its deadline. */
+  silent: boolean
   priorToolId: string | null
   late: Map<string, number>
   id: string
@@ -184,6 +194,92 @@ const boards = new Map<string, Board>()
 const states = new Map<string, BoardState>()
 // Last time each agent called the bridge (ms); claims lapse ttl after it.
 const agentSeen = new Map<string, number>()
+
+// Agent sessions: one per running agent (its verified process, else what it
+// calls itself), ended by AGENT_SESSION_IDLE_MS without a call. Only a
+// session's first call raises `agent-joined`.
+const AGENT_SESSION_IDLE_MS = 30 * 60_000
+const MAX_AGENT_SESSIONS = 256
+const agentSessions = new Map<string, number>()
+// Who owns a peer port, for a few seconds: a keep-alive connection reuses its
+// port, and each lookup runs OS tools.
+const PEER_CACHE_MS = 10_000
+const MAX_PEER_LOOKUPS = 4
+const peerLookups = new Map<
+  number,
+  { at: number; result: Promise<PeerProcess | undefined> }
+>()
+let activeLookups = 0
+let lookUpPeer: (
+  peerPort: number,
+  bridgePort: number,
+) => Promise<PeerProcess | undefined> = (peerPort, bridgePort) =>
+  identifyPeer(peerPort, bridgePort, systemDeps())
+
+/** What an agent calls itself, cleaned for display: one short line. */
+function selfReportedName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  // eslint-disable-next-line no-control-regex -- strips control characters from a caller-supplied name.
+  const clean = value.replaceAll(/[\u0000-\u001F\u007F]/g, " ").trim()
+  return clean ? clean.slice(0, 40) : undefined
+}
+
+function peerOf(request: Request, srv: Server<SocketData>): number | undefined {
+  const peer = srv.requestIP(request)
+  if (!peer || !/^(?:127\.|::1$|::ffff:127\.)/.test(peer.address))
+    return undefined
+  return peer.port
+}
+
+/**
+ * An authenticated HTTP caller made a call: raise `agent-joined` when it
+ * starts a session. Never delays the call: the lookup runs beside it. The
+ * name it gives itself rides along only as a claim, next to the process the
+ * operating system found, and an unidentified caller's claim is not passed on.
+ */
+function noteAgent(
+  request: Request,
+  srv: Server<SocketData>,
+  claimed: unknown,
+): void {
+  const peerPort = peerOf(request, srv)
+  if (peerPort === undefined) return
+  const now = Date.now()
+  let lookup = peerLookups.get(peerPort)
+  if (!lookup || now - lookup.at > PEER_CACHE_MS) {
+    if (activeLookups >= MAX_PEER_LOOKUPS) return
+    activeLookups++
+    const result = lookUpPeer(peerPort, PORT)
+      .catch(() => undefined)
+      .finally(() => {
+        activeLookups--
+      })
+    lookup = { at: now, result }
+    peerLookups.set(peerPort, lookup)
+    if (peerLookups.size > MAX_AGENT_SESSIONS) {
+      const oldest = peerLookups.keys().next().value
+      if (oldest !== undefined) peerLookups.delete(oldest)
+    }
+  }
+  const agent = selfReportedName(claimed)
+  void lookup.result.then((process) => {
+    const key = process ? process.sessionKey : `unidentified:${agent ?? ""}`
+    const at = Date.now()
+    const last = agentSessions.get(key)
+    agentSessions.delete(key)
+    agentSessions.set(key, at)
+    if (agentSessions.size > MAX_AGENT_SESSIONS) {
+      const oldest = agentSessions.keys().next().value
+      if (oldest !== undefined) agentSessions.delete(oldest)
+    }
+    if (last !== undefined && at - last < AGENT_SESSION_IDLE_MS) return
+    emit({
+      type: "agent-joined",
+      ...(process ? { process: process.label, chain: process.chain } : {}),
+      ...(process && agent ? { agent } : {}),
+    })
+  })
+}
 let chats!: ChatStore
 const pending = new Map<string, Pending>()
 let seq = 0
@@ -726,7 +822,8 @@ function startPairRequest(
     ...(r.user ? { user: r.user } : {}),
     board: r.board,
   })
-  const portFlag = PORT === 4150 ? "" : ` --port ${PORT}`
+  // An app bridge is reached through its Maximal; a standalone one only by its port.
+  const portFlag = KIND === "app" ? "" : ` --port ${PORT}`
   const who = r.user ? ` · ${r.user}` : ""
   log(
     `Pairing request: ${name} · board "${r.board}"${r.fileKey ? ` (${r.fileKey})` : ""}${who} · approve: bun run figjam -- approve ${name}${portFlag}`,
@@ -881,7 +978,7 @@ async function approvePairRequest(r: PairRequest): Promise<PairedClient> {
     }),
   )
   emit({ type: "paired", name: r.name, clientId: client.id })
-  admit(r.ws, r.hello, client)
+  admit(r.ws, r.hello, client, "approval")
   return client
 }
 
@@ -994,6 +1091,7 @@ function admit(
   ws: ServerWebSocket<SocketData>,
   msg: HelloMsg,
   client: PairedClient,
+  via: "token" | "approval",
 ): void {
   // Older panels don't send a session; give them one so they still work.
   const id =
@@ -1001,6 +1099,10 @@ function admit(
   const previous = boards.get(id)
   ws.data.id = id
   const b: Board = {
+    seen: Date.now(),
+    latencyMs: null,
+    probe: null,
+    silent: false,
     priorToolId: str(msg.priorToolId),
     late: new Map(),
     id,
@@ -1042,6 +1144,7 @@ function admit(
     type: "board-connected",
     name: id,
     board: text(b.info.name, "") || undefined,
+    via,
   })
   log(
     `${label(b)} connected · client ${client.id} · page ${text(b.info.page, "?")} · plugin ${v} · ${b.tools.length} tools · ${boards.size} board(s)`,
@@ -1069,6 +1172,9 @@ function summary(b: Board) {
     clientId: b.clientId,
     changesSeq: st.seq,
     claims: liveClaims(st).length,
+    lastSeenAt: new Date(b.seen).toISOString(),
+    pingLatencyMs: b.latencyMs,
+    responsive: !b.silent,
   }
 }
 
@@ -1528,7 +1634,12 @@ function listen(hostname: string, port: number) {
       }
       const authed = tokenMatches(bearer(request))
       if (url.pathname === "/status" && request.method === "GET" && !authed) {
-        return json({ ok: true, version: BRIDGE_VERSION, paired: false })
+        return json({
+          ok: true,
+          version: BRIDGE_VERSION,
+          paired: false,
+          kind: KIND,
+        })
       }
       if (!authed) {
         debug(
@@ -1541,6 +1652,12 @@ function listen(hostname: string, port: number) {
           401,
         )
       }
+
+      const isPair =
+        url.pathname === "/pair" || url.pathname.startsWith("/pair/")
+      // /tool names its agent in the body, so it reports itself below.
+      if (!isPair && url.pathname !== "/tool")
+        noteAgent(request, server, request.headers.get("x-agent"))
 
       if (url.pathname === "/chats" || url.pathname.startsWith("/chats/"))
         return handleChats(request, url)
@@ -1556,6 +1673,7 @@ function listen(hostname: string, port: number) {
           inFlight: pending.size,
           pairing: { pending: pairRequests.size, clients: clients.length },
           bridge: {
+            kind: KIND,
             version: BRIDGE_VERSION,
             port: PORT,
             preferredPort: PREFERRED_PORT,
@@ -1615,6 +1733,7 @@ function listen(hostname: string, port: number) {
           || request.headers.get("x-agent")
           || "anonymous"
         touchAgent(agent)
+        noteAgent(request, server, agent)
         const picked = pickBoard(body.board ?? url.searchParams.get("board"))
         if ("response" in picked) return picked.response
         const input = body.input ?? {}
@@ -1653,13 +1772,23 @@ function listen(hostname: string, port: number) {
         const deadline = performance.now() + timeoutMs
         const { promise, resolve } = Promise.withResolvers<Response>()
         const expire = () => {
-          if (pending.get(id)?.sent) target.late.set(id, started)
+          if (pending.get(id)?.sent) {
+            target.late.set(id, started)
+            // Ask the plugin to stop at its next step. The block on writes
+            // holds until its reply arrives, whether it stopped or not.
+            if (target.ws.readyState === WebSocket.OPEN)
+              target.ws.send(JSON.stringify({ type: "cancel", id }))
+          }
           endTool(id)
           resolve(
             json(
               {
                 ok: false,
-                error: `No answer from board ${target.id} within ${timeoutMs / 1000}s.`,
+                error: `No answer from board ${target.id} within ${timeoutMs / 1000}s. ${
+                  target.silent ?
+                    "The panel isn't answering pings either: FigJam may be in the background, the screen locked or the computer asleep. Bring FigJam to the front."
+                  : "The panel is still answering pings, so the tool itself is still running."
+                }`,
               },
               504,
             ),
@@ -1769,7 +1898,7 @@ function listen(hostname: string, port: number) {
               clientId: client.id,
             }),
           )
-          admit(ws, msg, client)
+          admit(ws, msg, client, "token")
           return
         }
         // Pending or unpaired sockets get nothing but pairing messages.
@@ -1788,6 +1917,16 @@ function listen(hostname: string, port: number) {
               ...chatOp(msg),
             }),
           )
+          return
+        }
+        const live = ws.data.id ? boards.get(ws.data.id) : undefined
+        if (live && live.ws === ws) live.seen = Date.now()
+        if (msg.type === "pong") {
+          if (live?.ws === ws && live.probe && live.probe.id === msg.id) {
+            live.latencyMs = Date.now() - live.probe.at
+            live.probe = null
+            live.silent = false
+          }
           return
         }
         if (msg.type === "board" && isObject(msg.board)) {
@@ -2005,9 +2144,34 @@ export type BridgeEvent =
   | { type: "paired"; name: string; clientId: string }
   | { type: "pair-denied" | "pair-expired"; name: string }
   | {
-      type: "board-connected" | "board-disconnected"
+      type: "board-disconnected"
       name: string
       board?: string
+    }
+  /**
+   * A panel's socket became a board. `via` says how: "token" is a panel that
+   * already held a pairing and reconnected; "approval" is the connection that
+   * follows someone approving its request (which was already announced).
+   * `board` is the FigJam file's name.
+   */
+  | {
+      type: "board-connected"
+      name: string
+      board?: string
+      via: "token" | "approval"
+    }
+  /**
+   * An HTTP caller (the CLI, a script, Claude Code or Codex) started a
+   * session. `process` is what the operating system found behind the socket
+   * ("Claude Code", "figjam CLI (Terminal)"), absent when it couldn't be
+   * identified; `agent` is the name the caller gave itself, only ever set
+   * together with `process` and to be shown as a claim.
+   */
+  | {
+      type: "agent-joined"
+      process?: string
+      chain?: Array<string>
+      agent?: string
     }
   /** A tool call began or ended on a board: its name only, never its input. */
   | { type: "tool-started" | "tool-finished"; name: string; board: string }
@@ -2017,9 +2181,17 @@ export type PendingPairing = ReturnType<typeof pairView>
 export type PairedClientView = ReturnType<typeof pairList>["clients"][number]
 
 /** The outcome of approve/deny: the admin API's JSON body plus its HTTP status. */
+/**
+ * Who runs this bridge. An `app` bridge belongs to a Maximal profile and is
+ * reached through that Maximal; a `standalone` one (`bun run figjam:bridge`)
+ * is reached only by an explicit port.
+ */
+export type BridgeKind = "app" | "standalone"
+
 export type PairResult = Json & { ok: boolean; status: number }
 
 export interface BridgeStatus {
+  kind: BridgeKind
   port: number
   /** The port that was asked for (differs from `port` when it was taken). */
   preferredPort: number
@@ -2035,6 +2207,7 @@ export interface BridgeStatus {
 }
 
 export interface BridgeHandle {
+  readonly kind: BridgeKind
   /** The port actually bound: the preferred one, or the next free one above it. */
   readonly port: number
   /** The port that was asked for; differs from `port` when it was taken. */
@@ -2057,6 +2230,10 @@ export interface BridgeHandle {
 }
 
 export interface BridgeOptions {
+  /** Ping each panel this often, ms. 0 turns pings off. Default: 15000. */
+  pingMs?: number
+  /** A ping unanswered this long marks the panel unresponsive. Default: 10000. */
+  pingTimeoutMs?: number
   /** Tool deadline including queue time. Default: 120 seconds. */
   timeoutMs?: number
   /**
@@ -2067,6 +2244,8 @@ export interface BridgeOptions {
   port?: number
   /** How many consecutive ports to try from `port` (default 64; 1 = no walking). */
   portAttempts?: number
+  /** Who runs this bridge (default `standalone`; Maximal's plugin passes `app`). */
+  kind?: BridgeKind
   /** Log development detail too. Default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1. */
   verbose?: boolean
   /** Default 127.0.0.1. */
@@ -2083,6 +2262,12 @@ export interface BridgeOptions {
    *  MAXIMAL_FIGJAM_PAIR_TTL_S, else 300. */
   pairTtlS?: number
   onEvent?: (event: BridgeEvent) => void
+  /** Finds the process behind a loopback caller's port. Default: the real
+   *  operating system (`identifyPeer`); tests pass a stand-in. */
+  identifyPeer?: (
+    peerPort: number,
+    bridgePort: number,
+  ) => Promise<PeerProcess | undefined>
 }
 
 /** How many consecutive ports `startBridge` tries, starting at the preferred one. */
@@ -2150,6 +2335,7 @@ export async function startBridge(
   timeoutMs = opts.timeoutMs ?? 120_000
   PREFERRED_PORT = preferredPort
   try {
+    KIND = opts.kind ?? "standalone"
     VERBOSE = opts.verbose ?? process.env.MAXIMAL_FIGJAM_BRIDGE_DEBUG === "1"
     PAIR_TTL_S =
       opts.pairTtlS ?? Number(process.env.MAXIMAL_FIGJAM_PAIR_TTL_S ?? 300)
@@ -2159,6 +2345,10 @@ export async function startBridge(
     await mkdir(path.join(DATA_DIR, "figjam"), { recursive: true })
     BRIDGE_STARTED_AT = Date.now()
     emit = opts.onEvent ?? (() => {})
+    lookUpPeer =
+      opts.identifyPeer
+      ?? ((peerPort, bridgePort) =>
+        identifyPeer(peerPort, bridgePort, systemDeps()))
     loadPairingToken({ dataDir: DATA_DIR }) // create it on first start
     chats = new ChatStore(path.join(DATA_DIR, "figjam", "chats.sqlite"))
     chatsOpen = true
@@ -2177,6 +2367,30 @@ export async function startBridge(
     throw error
   }
   PORT = server.port ?? 0
+  const pingMs = opts.pingMs ?? 15_000
+  const pingTimeoutMs = opts.pingTimeoutMs ?? 10_000
+  const pinger =
+    pingMs > 0 ?
+      setInterval(() => {
+        const now = Date.now()
+        for (const b of boards.values()) {
+          if (b.probe) {
+            if (now - b.probe.at >= pingTimeoutMs && !b.silent) {
+              b.silent = true
+              log(
+                `${label(b)} not answering pings (${Math.round((now - b.probe.at) / 1000)} s): FigJam may be in the background or asleep`,
+              )
+            }
+            continue
+          }
+          const id = `ping${++seq}`
+          b.probe = { id, at: now }
+          if (b.ws.readyState === WebSocket.OPEN)
+            b.ws.send(JSON.stringify({ type: "ping", id }))
+        }
+      }, pingMs)
+    : undefined
+  pinger?.unref()
   log(
     `FigJam bridge v${BRIDGE_VERSION} on http://${server.hostname}:${PORT} (plugin socket: ws://localhost:${PORT}/plugin)`,
   )
@@ -2186,12 +2400,14 @@ export async function startBridge(
   )
   let stopped = false
   const handle: BridgeHandle = {
+    kind: KIND,
     port: PORT,
     preferredPort,
     relayKey,
     async stop() {
       if (stopped) return
       stopped = true
+      clearInterval(pinger)
       await server.stop(true)
       RELAY_KEY = Buffer.alloc(0)
       for (const r of pairRequests.values()) clearTimeout(r.timer)
@@ -2205,11 +2421,14 @@ export async function startBridge(
       boards.clear()
       states.clear()
       agentSeen.clear()
+      agentSessions.clear()
+      peerLookups.clear()
       chats.close()
       emit = () => {}
       running = false
     },
     status: () => ({
+      kind: KIND,
       port: PORT,
       preferredPort,
       version: BRIDGE_VERSION,

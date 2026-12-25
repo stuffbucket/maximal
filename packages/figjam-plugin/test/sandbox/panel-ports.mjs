@@ -268,6 +268,21 @@ if (relayKey && bridgePort > 0) {
   await other
   assert.deepEqual(next.sent.at(-1), { type: "prior-tool", priorToolId: null })
   assert.ok(!next.sent.some(m => m.type === "tool-result"))
+
+  // A ping is answered with the same id, even while a tool runs.
+  await send(next, { type: "ping", id: "ping7" })
+  assert.deepEqual(next.sent.at(-1), { type: "pong", id: "ping7" })
+
+  // A cancel from the bridge reaches the sandbox under the panel's own call id,
+  // only while that call is running on this socket.
+  const running = send(next, { type: "tool", id: "r50", name: "create_shape" })
+  const sandboxId = posted.filter(m => m.pluginMessage.type === "tool").at(-1).pluginMessage.id
+  await send(next, { type: "cancel", id: "r999" })
+  assert.ok(!posted.some(m => m.pluginMessage.type === "cancel-tool"), "an unknown id must not cancel anything")
+  await send(next, { type: "cancel", id: "r50" })
+  assert.deepEqual(posted.filter(m => m.pluginMessage.type === "cancel-tool").map(m => m.pluginMessage.id), [sandboxId])
+  win.onmessage({ source: win.parent, data: { pluginMessage: { type: "tool-result", id: sandboxId, ok: false, error: "cancelled" } } })
+  await running
 }
 
 console.log(`panel ports ${maximalPort}/${bridgePort} ${relayKey ? "keyed" : "unkeyed"} ${discovery} ok`)

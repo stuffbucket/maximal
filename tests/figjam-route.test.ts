@@ -58,7 +58,7 @@ function gatewayWith(...snapshots: Array<Snapshot>): PluginGateway {
   return { list: () => snapshots } as unknown as PluginGateway
 }
 
-const portFact = (value: string) => ({ label: "Port", value })
+const portFact = (value: string) => ({ label: "Internal port", value })
 const active = (extra: Snapshot = {}): Snapshot => ({
   id: "figjam",
   enabled: true,
