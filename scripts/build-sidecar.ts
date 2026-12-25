@@ -3,12 +3,12 @@
 // them under shell/src-tauri/binaries/ for Tauri's externalBin resolver.
 // Pass --target-triple=<triple> for a Bun-supported cross-compile target.
 //
-// Each binary is skipped independently when it is newer than its watched
-// sources. Override with --force or MAXIMAL_FORCE_SIDECAR=1; release pipelines
+// Each binary is skipped independently when its input digest matches.
+// Override with --force or MAXIMAL_FORCE_SIDECAR=1; release pipelines
 // should set the env so version metadata is always re-stamped.
 
 import { spawnSync } from "node:child_process"
-import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, readdirSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import {
@@ -17,14 +17,13 @@ import {
   resolveSidecarVersion,
 } from "./build-sidecar-version"
 import { buildPluginBuiltIns } from "./build-plugin-builtins"
-import { packageSources } from "./build-sidecar-sources"
+import { sidecarDigest } from "./build-sidecar-sources"
 
 interface BinaryBuild {
   args: Array<string>
   cwd: string
   label: string
   outfile: string
-  watched: Array<string>
 }
 
 const REPO = resolve(import.meta.dir, "..")
@@ -70,14 +69,6 @@ const builds: Array<BinaryBuild> = [
     label: "primary",
     cwd: REPO,
     outfile: primaryOutfile,
-    watched: [
-      join(REPO, "src"),
-      join(REPO, "package.json"),
-      join(REPO, "bun.lock"),
-      // The plugin workspaces (plugin-*, figjam-*, connector-kit) are compiled
-      // into the sidecar too.
-      ...packageSources(join(REPO, "packages")),
-    ],
     args: [
       "build",
       "--compile",
@@ -99,7 +90,19 @@ const builds: Array<BinaryBuild> = [
 mkdirSync(binaryDirectory, { recursive: true })
 
 for (const build of builds) {
-  if (!FORCE && isUpToDate(build.outfile, build.watched)) {
+  const stamp = `${build.outfile}.inputs.sha256`
+  let digest: string | undefined
+  try {
+    digest = sidecarDigest(build.cwd, build.args)
+  } catch {
+    // A standalone build without the UI tree can still compile the stub.
+  }
+  if (
+    !FORCE
+    && digest
+    && (await Bun.file(build.outfile).exists())
+    && (await Bun.file(stamp).text().catch(() => null)) === digest
+  ) {
     console.error(`[build-sidecar] ${build.label} up to date: ${build.outfile}`)
     continue
   }
@@ -112,6 +115,8 @@ for (const build of builds) {
       : ""),
   )
 
+  // A failed or interrupted build must not leave a valid stamp.
+  rmSync(stamp, { force: true })
   // Spawn the same Bun via its absolute path rather than the bare name. On
   // Windows CI, setup-bun can add only a Git-Bash-form path that a child
   // process cannot resolve through the OS.
@@ -120,6 +125,7 @@ for (const build of builds) {
     stdio: "inherit",
   })
   if (result.status !== 0) process.exit(result.status ?? 1)
+  if (digest) await Bun.write(stamp, digest)
 }
 
 const generationTarget = pluginGenerationTarget(triple)
@@ -174,39 +180,6 @@ function bunTarget(triple: string): string {
 function git(args: Array<string>): string {
   const result = spawnSync("git", args, { cwd: REPO, encoding: "utf8" })
   return result.status === 0 ? result.stdout.trim() : ""
-}
-
-/**
- * True when `outfile` exists and is newer than every watched source. Skips
- * node_modules, dist, and dot-directories. Any I/O error forces a rebuild.
- */
-function isUpToDate(outfile: string, watched: Array<string>): boolean {
-  let outputModifiedAt: number
-  try {
-    outputModifiedAt = statSync(outfile).mtimeMs
-  } catch {
-    return false
-  }
-  try {
-    for (const candidate of watched) {
-      if (newerThan(candidate, outputModifiedAt)) return false
-    }
-  } catch {
-    return false
-  }
-  return true
-}
-
-function newerThan(path: string, threshold: number): boolean {
-  const stats = statSync(path)
-  if (stats.isFile()) return stats.mtimeMs > threshold
-  if (!stats.isDirectory()) return false
-  for (const entry of readdirSync(path, { withFileTypes: true })) {
-    if (entry.name.startsWith(".")) continue
-    if (entry.name === "node_modules" || entry.name === "dist") continue
-    if (newerThan(join(path, entry.name), threshold)) return true
-  }
-  return false
 }
 
 /** Delete orphaned Bun compile temp files from interrupted builds. */

@@ -3,7 +3,26 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { packageSources } from "../scripts/build-sidecar-sources"
+import { packageSources, sidecarDigest } from "../scripts/build-sidecar-sources"
+
+test("sidecar reuse follows embedded bytes and build stamps, not rewrites", () => {
+  const root = packagesDir({ src: ["generated"], shell: ["dist/ui"] })
+  const manifest = path.join(root, "src/generated/ui-embed.ts")
+  const asset = path.join(root, "shell/dist/ui/index.html")
+  writeFileSync(path.join(root, "package.json"), "{}")
+  writeFileSync(path.join(root, "bun.lock"), "{}")
+  writeFileSync(manifest, "unchanged")
+  writeFileSync(asset, "one")
+  const args = ['__MAXIMAL_GIT_SHA__="abc"']
+  const initial = sidecarDigest(root, args)
+  expect(initial).toMatch(/^[a-f0-9]{64}$/)
+  writeFileSync(manifest, "unchanged")
+  writeFileSync(asset, "one")
+  expect(sidecarDigest(root, args)).toBe(initial)
+  expect(sidecarDigest(root, ['__MAXIMAL_GIT_SHA__="def"'])).not.toBe(initial)
+  writeFileSync(asset, "two")
+  expect(sidecarDigest(root, args)).not.toBe(initial)
+})
 
 const roots: Array<string> = []
 
