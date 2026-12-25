@@ -755,11 +755,6 @@
     "file": "tests/responses-remove-unsupported-tools.test.ts"
   },
   {
-    "category": "AS never",
-    "count": 1,
-    "file": "tests/responses-stream-truncation.test.ts"
-  },
-  {
     "category": "FROM any",
     "count": 1,
     "file": "tests/responses-stream-truncation.test.ts"
