@@ -62,18 +62,48 @@ const scope =
 const KEEP_RE = /casts-keep:\s*(\S.*?)\s*$/
 const TOP = new Set([ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.AnyKeyword])
 
-/** An intermediate type that launders a value: unknown, any, object, {}, Function. */
+/**
+ * An intermediate type that launders a value: unknown, any, object, {} or
+ * Function, seen through parentheses, aliases and unions (`unknown | string`
+ * collapses to unknown).
+ */
 function isLaunderingType(node: ts.TypeNode): boolean {
-  if (TOP.has(node.kind) || node.kind === ts.SyntaxKind.ObjectKeyword) {
+  let inner = node
+  while (ts.isParenthesizedTypeNode(inner)) inner = inner.type
+  if (ts.isTypeLiteralNode(inner) && inner.members.length === 0) return true
+  if (
+    ts.isTypeReferenceNode(inner) &&
+    ts.isIdentifier(inner.typeName) &&
+    inner.typeName.text === "Function"
+  ) {
     return true
   }
-  if (ts.isTypeLiteralNode(node)) return node.members.length === 0
+  const flags = checker.getTypeFromTypeNode(inner).flags
   return (
-    ts.isTypeReferenceNode(node) &&
-    ts.isIdentifier(node.typeName) &&
-    node.typeName.text === "Function"
+    (flags &
+      (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) !==
+    0
   )
 }
+
+/** Strip parentheses and non-null assertions around an expression. */
+function unwrapExpression(node: ts.Expression): ts.Expression {
+  let current = node
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression
+  }
+  return current
+}
+
+const asAssertion = (
+  node: ts.Node,
+): ts.AsExpression | ts.TypeAssertion | undefined =>
+  ts.isAsExpression(node) || node.kind === ts.SyntaxKind.TypeAssertionExpression
+    ? (node as ts.AsExpression | ts.TypeAssertion)
+    : undefined
 
 /** Whether `any` appears anywhere in the asserted type, e.g. Record<string, any>. */
 function containsAny(node: ts.Node): boolean {
@@ -95,6 +125,7 @@ interface Row {
   targetKind: string
   text: string
   tgt: string
+  tgtText: string
 }
 
 const configPath = ts.findConfigFile(
@@ -113,6 +144,7 @@ const parsed = ts.parseJsonConfigFileContent(
 const program = ts.createProgram(parsed.fileNames, parsed.options)
 const checker = program.getTypeChecker()
 const rows: Array<Row> = []
+const consumed = new Set<ts.Node>()
 
 /** Whether the target promises at least one required, non-unknown property. */
 function targetIsConcrete(type: ts.Type): boolean {
@@ -177,6 +209,11 @@ for (const sourceFile of program.getSourceFiles()) {
   const lines = sourceFile.text.split("\n")
 
   const visit = (node: ts.Node): void => {
+    // The inner half of a counted double cast is already part of that row.
+    if (consumed.has(node)) {
+      ts.forEachChild(node, visit)
+      return
+    }
     const isAs = ts.isAsExpression(node)
     const isAngle = node.kind === ts.SyntaxKind.TypeAssertionExpression
     if (isAs || isAngle) {
@@ -186,13 +223,12 @@ for (const sourceFile of program.getSourceFiles()) {
       if (!isConst) {
         const sourceType = checker.getTypeAtLocation(assertion.expression)
         const targetType = checker.getTypeFromTypeNode(assertion.type)
-        const inner = ts.skipParentheses(assertion.expression)
-        const doubleTop =
-          ts.isAsExpression(inner) && isLaunderingType(inner.type)
+        const inner = asAssertion(unwrapExpression(assertion.expression))
+        const doubleTop = inner !== undefined && isLaunderingType(inner.type)
+        if (doubleTop) consumed.add(inner)
         const category: Category = doubleTop
           ? "DOUBLE"
-          : containsAny(assertion.type) &&
-              !ts.isAsExpression(ts.walkUpParenthesizedExpressions(node.parent))
+          : containsAny(assertion.type)
             ? "AS any"
             : assertion.type.kind === ts.SyntaxKind.NeverKeyword
               ? "AS never"
@@ -214,6 +250,7 @@ for (const sourceFile of program.getSourceFiles()) {
           targetKind: targetIsConcrete(targetType) ? "concrete" : "loose",
           text: node.getText().replace(/\s+/g, " ").slice(0, 80),
           tgt: checker.typeToString(targetType),
+          tgtText: assertion.type.getText().replace(/\s+/g, " "),
         })
       }
     }
@@ -266,13 +303,13 @@ const entryKey = (entry: Pick<Entry, "category" | "file">): string =>
 
 /**
  * Test fixtures that swap the global `fetch` for a stub: a double cast whose
- * target is exactly `typeof fetch` or `{ fetch: typeof fetch }`. The cast only
+ * target is written exactly `typeof fetch` or `{ fetch: typeof fetch }`. The cast only
  * types the monkey-patch and says nothing about the code under test.
  */
 const isFetchStub = (row: Row): boolean =>
   row.category === "DOUBLE" &&
   /(^|\/)tests\//.test(row.file) &&
-  /^(typeof fetch|\{ fetch: typeof fetch;? \})$/.test(row.tgt)
+  /^(typeof fetch|\{ fetch: typeof fetch;? \})$/.test(row.tgtText)
 
 function currentEntries(): Array<Entry> {
   const counts = new Map<string, Entry>()
@@ -299,7 +336,32 @@ function readBaseline(file: string): Array<Entry> | null {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
     throw error
   }
-  return baselineSchema.parse(JSON.parse(text))
+  return parseBaseline(text, file)
+}
+
+/** Parse and validate the baseline text; any problem exits 2 with a clear message. */
+function parseBaseline(text: string, file: string): Array<Entry> {
+  const invalid = (reason: string): never => {
+    console.error(`invalid baseline ${file}: ${reason}`)
+    return process.exit(2)
+  }
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    return invalid("not valid JSON; regenerate it with --init")
+  }
+  const parsed = baselineSchema.safeParse(json)
+  if (!parsed.success) return invalid(z.prettifyError(parsed.error))
+  const seen = new Set<string>()
+  for (const entry of parsed.data) {
+    const key = entryKey(entry)
+    if (seen.has(key)) {
+      return invalid(`duplicate entry for ${entry.file} / ${entry.category}`)
+    }
+    seen.add(key)
+  }
+  return parsed.data
 }
 
 const totalsByCategory = (entries: Array<Entry>): Map<Category, number> => {
@@ -339,6 +401,16 @@ if (UPDATE || INIT) {
     if (!recorded) {
       console.error(
         `${BASELINE_PATH} does not exist; seed it with --init (review the diff).`,
+      )
+      process.exit(2)
+    }
+    // A narrow or mistyped scope would drop every entry outside it.
+    const outside = recorded.filter(
+      (entry) => !`/${entry.file}`.includes(scope),
+    )
+    if (outside.length > 0) {
+      console.error(
+        `${outside.length} baseline entr${outside.length === 1 ? "y is" : "ies are"} outside the scope "${scope}" (first: ${outside[0].file}); refusing to drop them. Use the same scope as casts:check.`,
       )
       process.exit(2)
     }

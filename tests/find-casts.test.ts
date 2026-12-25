@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -14,11 +20,17 @@ afterEach(() => {
 
 function runCheck(
   source: string,
-  options: { args?: Array<string>; baseline?: unknown } = {},
+  options: {
+    args?: Array<string>
+    baseline?: unknown
+    baselineText?: string
+    file?: string
+  } = {},
 ): ReturnType<typeof Bun.spawnSync> {
   const directory = mkdtempSync(join(tmpdir(), "maximal-find-casts-"))
   directories.push(directory)
   mkdirSync(join(directory, "src"))
+  mkdirSync(join(directory, "tests"))
   writeFileSync(
     join(directory, "tsconfig.json"),
     JSON.stringify({
@@ -28,11 +40,13 @@ function runCheck(
         strict: true,
         target: "ESNext",
       },
-      include: ["src/**/*"],
+      include: ["src/**/*", "tests/**/*"],
     }),
   )
-  writeFileSync(join(directory, "src/input.ts"), source)
-  if (options.baseline !== undefined) {
+  writeFileSync(join(directory, options.file ?? "src/input.ts"), source)
+  if (options.baselineText !== undefined) {
+    writeFileSync(join(directory, "baseline.json"), options.baselineText)
+  } else if (options.baseline !== undefined) {
     writeFileSync(
       join(directory, "baseline.json"),
       JSON.stringify(options.baseline),
@@ -44,7 +58,7 @@ function runCheck(
       process.execPath,
       SCRIPT,
       ...(options.args ?? ["--check"]),
-      ...(options.baseline === undefined ?
+      ...(options.baseline === undefined && options.baselineText === undefined ?
         []
       : ["--baseline", "baseline.json"]),
     ],
@@ -53,6 +67,12 @@ function runCheck(
     stdout: "pipe",
   })
 }
+
+/** The baseline the most recent runCheck left on disk. */
+const writtenBaseline = (): unknown =>
+  JSON.parse(
+    readFileSync(join(directories.at(-1) ?? "", "baseline.json"), "utf8"),
+  )
 
 const output = (bytes: Uint8Array | undefined): string =>
   new TextDecoder().decode(bytes)
@@ -156,110 +176,221 @@ describe("find-casts", () => {
 
     expect(result.exitCode).toBe(0)
   })
+})
 
-  describe("ratchet", () => {
-    const doubleCast = "const value = 1 as unknown as string\nvoid value\n"
+describe("find-casts ratchet", () => {
+  const doubleCast = "const value = 1 as unknown as string\nvoid value\n"
 
-    test("passes when the counts match the baseline", () => {
-      const result = runCheck(doubleCast, { baseline: entry(1) })
+  test("passes when the counts match the baseline", () => {
+    const result = runCheck(doubleCast, { baseline: entry(1) })
 
-      expect(result.exitCode).toBe(0)
-      expect(output(result.stdout)).toContain("match baseline.json")
+    expect(result.exitCode).toBe(0)
+    expect(output(result.stdout)).toContain("match baseline.json")
+  })
+
+  test("fails when a file gains an assertion", () => {
+    const result = runCheck(doubleCast, { baseline: [] })
+
+    expect(result.exitCode).toBe(1)
+    expect(output(result.stderr)).toContain("src/input.ts\tDOUBLE x1")
+  })
+
+  test("fails until the baseline is lowered after an improvement", () => {
+    const result = runCheck(doubleCast, { baseline: entry(2) })
+
+    expect(result.exitCode).toBe(1)
+    expect(output(result.stderr)).toContain("lower the ratchet")
+  })
+
+  test("treats a file with no baseline entry as zero", () => {
+    const result = runCheck(doubleCast, { baseline: [] })
+
+    expect(result.exitCode).toBe(1)
+  })
+
+  test("update refuses to raise a count", () => {
+    const result = runCheck(doubleCast, {
+      args: ["--update"],
+      baseline: [],
     })
 
-    test("fails when a file gains an assertion", () => {
-      const result = runCheck(doubleCast, { baseline: [] })
+    expect(result.exitCode).toBe(1)
+    expect(output(result.stderr)).toContain("only goes down")
+  })
+
+  test("update lowers a count", () => {
+    const result = runCheck(doubleCast, {
+      args: ["--update"],
+      baseline: entry(3),
+    })
+
+    expect(result.exitCode).toBe(0)
+  })
+
+  test("update allows a count to move between files", () => {
+    const result = runCheck(doubleCast, {
+      args: ["--update"],
+      baseline: [{ category: "DOUBLE", count: 1, file: "src/old-name.ts" }],
+    })
+
+    expect(result.exitCode).toBe(0)
+  })
+
+  test("update refuses a missing baseline; init seeds it", () => {
+    const refused = runCheck(doubleCast, { args: ["--update"] })
+    expect(refused.exitCode).toBe(2) // no --baseline at all
+
+    const missing = runCheck(doubleCast, {
+      args: ["--update", "--baseline", "nope.json"],
+    })
+    expect(missing.exitCode).toBe(2)
+    expect(output(missing.stderr)).toContain("--init")
+
+    const seeded = runCheck(doubleCast, {
+      args: ["--init", "--baseline", "nope.json"],
+    })
+    expect(seeded.exitCode).toBe(0)
+  })
+
+  test("check fails when the baseline file is missing", () => {
+    const result = runCheck(doubleCast, {
+      args: ["--check", "--baseline", "nope.json"],
+    })
+
+    expect(result.exitCode).toBe(2)
+  })
+
+  test("a --baseline flag with no value is an error, not a disabled gate", () => {
+    const result = runCheck(doubleCast, { args: ["--check", "--baseline"] })
+
+    expect(result.exitCode).toBe(2)
+  })
+
+  test("counts parenthesised and non-top laundering casts as double casts", () => {
+    const result = runCheck(
+      "const a = (1 as unknown) as string\nconst b = {} as {} as string\nconst c = {} as object as string\nvoid [a, b, c]\n",
+      { baseline: [{ category: "DOUBLE", count: 3, file: "src/input.ts" }] },
+    )
+
+    expect(result.exitCode).toBe(0)
+  })
+
+  test("counts any nested in a target type as as-any", () => {
+    const result = runCheck("const a = {} as Record<string, any>\nvoid a\n", {
+      baseline: [{ category: "AS any", count: 1, file: "src/input.ts" }],
+    })
+
+    expect(result.exitCode).toBe(0)
+  })
+
+  test("update and init write the live counts", () => {
+    runCheck(doubleCast, { args: ["--update"], baseline: entry(3) })
+    expect(writtenBaseline()).toEqual(entry(1))
+
+    runCheck(doubleCast, { args: ["--init", "--baseline", "baseline.json"] })
+    expect(writtenBaseline()).toEqual(entry(1))
+  })
+
+  test("update refuses a scope that would drop baseline entries", () => {
+    const result = runCheck(doubleCast, {
+      args: ["--update", "/nomatch/"],
+      baseline: entry(1),
+    })
+
+    expect(result.exitCode).toBe(2)
+    expect(output(result.stderr)).toContain("outside the scope")
+    expect(writtenBaseline()).toEqual(entry(1))
+  })
+
+  test("a double cast is one row, not two, whatever the source type", () => {
+    const result = runCheck(
+      [
+        "declare const anything: any",
+        "declare const nothing: unknown",
+        "type U = unknown",
+        "const a = anything as any as string",
+        "const b = nothing as unknown as string",
+        "const c = nothing as Function as string",
+        "const d = (nothing as unknown)! as string",
+        "const e = <string>(<unknown>nothing)",
+        "const f = nothing as U as string",
+        "const g = nothing as (unknown) as string",
+        "const h = nothing as unknown | string as string",
+        "void [a, b, c, d, e, f, g, h]",
+        "",
+      ].join("\n"),
+      { baseline: [{ category: "DOUBLE", count: 8, file: "src/input.ts" }] },
+    )
+
+    expect(output(result.stderr)).toBe("")
+    expect(result.exitCode).toBe(0)
+  })
+
+  test("any inside a target is counted even under another cast", () => {
+    const result = runCheck(
+      "declare const u: unknown\nconst a = u as Record<string, any> as { x: number }\nvoid a\n",
+      { baseline: [{ category: "AS any", count: 1, file: "src/input.ts" }] },
+    )
+
+    expect(output(result.stderr)).toBe("")
+    expect(result.exitCode).toBe(0)
+  })
+
+  test.each([
+    ["a zero count", [{ category: "DOUBLE", count: 0, file: "src/input.ts" }]],
+    ["an unknown category", [{ category: "OTHER", count: 1, file: "x.ts" }]],
+    [
+      "a duplicate entry",
+      [
+        { category: "DOUBLE", count: 1, file: "src/input.ts" },
+        { category: "DOUBLE", count: 1, file: "src/input.ts" },
+      ],
+    ],
+  ])("rejects a baseline with %s", (_label, baseline) => {
+    const result = runCheck(doubleCast, { baseline })
+
+    expect(result.exitCode).toBe(2)
+    expect(output(result.stderr)).toContain("invalid baseline")
+  })
+
+  test("rejects a baseline that is not JSON", () => {
+    const result = runCheck(doubleCast, { baselineText: "nope" })
+
+    expect(result.exitCode).toBe(2)
+    expect(output(result.stderr)).toContain("not valid JSON")
+  })
+
+  describe("global fetch stubs in tests", () => {
+    const stub = "const f = (() => {}) as unknown as typeof fetch\nvoid f\n"
+    const objectStub =
+      "const g = globalThis as unknown as { fetch: typeof fetch }\nvoid g\n"
+    const args = ["--check", "--ratchet-only", "/tests/"]
+
+    test("are not counted under tests/", () => {
+      for (const source of [stub, objectStub]) {
+        const result = runCheck(source, {
+          args,
+          baseline: [],
+          file: "tests/input.ts",
+        })
+        expect(output(result.stderr)).toBe("")
+        expect(result.exitCode).toBe(0)
+      }
+    })
+
+    test("are still counted outside tests/", () => {
+      const result = runCheck(stub, { baseline: [] })
 
       expect(result.exitCode).toBe(1)
-      expect(output(result.stderr)).toContain("src/input.ts\tDOUBLE x1")
     })
 
-    test("fails until the baseline is lowered after an improvement", () => {
-      const result = runCheck(doubleCast, { baseline: entry(2) })
-
-      expect(result.exitCode).toBe(1)
-      expect(output(result.stderr)).toContain("lower the ratchet")
-    })
-
-    test("treats a file with no baseline entry as zero", () => {
-      const result = runCheck(doubleCast, { baseline: [] })
-
-      expect(result.exitCode).toBe(1)
-    })
-
-    test("update refuses to raise a count", () => {
-      const result = runCheck(doubleCast, {
-        args: ["--update"],
-        baseline: [],
-      })
-
-      expect(result.exitCode).toBe(1)
-      expect(output(result.stderr)).toContain("only goes down")
-    })
-
-    test("update lowers a count", () => {
-      const result = runCheck(doubleCast, {
-        args: ["--update"],
-        baseline: entry(3),
-      })
-
-      expect(result.exitCode).toBe(0)
-    })
-
-    test("update allows a count to move between files", () => {
-      const result = runCheck(doubleCast, {
-        args: ["--update"],
-        baseline: [{ category: "DOUBLE", count: 1, file: "src/old-name.ts" }],
-      })
-
-      expect(result.exitCode).toBe(0)
-    })
-
-    test("update refuses a missing baseline; init seeds it", () => {
-      const refused = runCheck(doubleCast, { args: ["--update"] })
-      expect(refused.exitCode).toBe(2)
-
-      const missing = runCheck(doubleCast, {
-        args: ["--update", "--baseline", "nope.json"],
-      })
-      expect(missing.exitCode).toBe(2)
-      expect(output(missing.stderr)).toContain("--init")
-
-      const seeded = runCheck(doubleCast, {
-        args: ["--init", "--baseline", "nope.json"],
-      })
-      expect(seeded.exitCode).toBe(0)
-    })
-
-    test("check fails when the baseline file is missing", () => {
-      const result = runCheck(doubleCast, {
-        args: ["--check", "--baseline", "nope.json"],
-      })
-
-      expect(result.exitCode).toBe(2)
-    })
-
-    test("a --baseline flag with no value is an error, not a disabled gate", () => {
-      const result = runCheck(doubleCast, { args: ["--check", "--baseline"] })
-
-      expect(result.exitCode).toBe(2)
-    })
-
-    test("counts parenthesised and non-top laundering casts as double casts", () => {
+    test("other casts in tests are still counted", () => {
       const result = runCheck(
-        "const a = (1 as unknown) as string\nconst b = {} as {} as string\nconst c = {} as object as string\nvoid [a, b, c]\n",
-        { baseline: [{ category: "DOUBLE", count: 3, file: "src/input.ts" }] },
+        "const f = {} as unknown as { fetch: typeof fetch; secret: string }\nvoid f\n",
+        { args, baseline: [], file: "tests/input.ts" },
       )
 
-      expect(result.exitCode).toBe(0)
-    })
-
-    test("counts any nested in a target type as as-any", () => {
-      const result = runCheck("const a = {} as Record<string, any>\nvoid a\n", {
-        baseline: [{ category: "AS any", count: 1, file: "src/input.ts" }],
-      })
-
-      expect(result.exitCode).toBe(0)
+      expect(result.exitCode).toBe(1)
     })
   })
 })
