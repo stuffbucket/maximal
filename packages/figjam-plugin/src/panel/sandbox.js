@@ -90,12 +90,18 @@ function relayedActor(actor) {
   return `agent:${clean || "anonymous"}`;
 }
 
-function runTool(name, input, actor) {
+// onStart receives the sandbox's id for the call, which cancelTool needs.
+function runTool(name, input, actor, onStart) {
   const id = `t${++toolSeq}`;
+  if (onStart) onStart(id);
   return new Promise((resolve) => {
     pendingTools.set(id, resolve);
     post({ type: "tool", id, name, input, actor: actor || `panel:${SESSION}` });
   });
+}
+
+function cancelTool(id) {
+  post({ type: "cancel-tool", id });
 }
 
 // Requests to the sandbox's chat store (offline fallback) resolve on the

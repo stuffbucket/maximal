@@ -8,7 +8,7 @@ tool("batch",
   }, ["calls"],
   async function (input, ctx) {
     var calls = input.calls
-    var inner = { actor: ctx && ctx.actor, confirmed: Boolean((ctx && ctx.confirmed) || input.confirm === true || input.expect) }
+    var inner = { actor: ctx && ctx.actor, cancelled: ctx && ctx.cancelled, confirmed: Boolean((ctx && ctx.confirmed) || input.confirm === true || input.expect) }
     if (!Array.isArray(calls) || calls.length === 0) throw new Error("calls must be a non-empty list of {name, input}.")
     if (calls.length > 200) throw new Error("At most 200 calls per batch.")
     var stop = input.stopOnError !== false
@@ -16,6 +16,8 @@ tool("batch",
     var failed = 0
     for (var i = 0; i < calls.length; i++) {
       var c = calls[i] || {}
+      // A cancel ends the whole batch, whatever stopOnError says.
+      if (ctx && ctx.cancelled && ctx.cancelled()) throw toolError("cancelled", "Cancelled after " + results.length + " of " + calls.length + " calls; the rest did not run.")
       try {
         if (c.name === "batch") throw new Error("batch can't be nested.")
         results.push({ name: c.name, ok: true, result: await runToolCall(c.name, c.input || {}, inner) })

@@ -1749,7 +1749,13 @@ function listen(hostname: string, port: number) {
         const deadline = performance.now() + timeoutMs
         const { promise, resolve } = Promise.withResolvers<Response>()
         const expire = () => {
-          if (pending.get(id)?.sent) target.late.set(id, started)
+          if (pending.get(id)?.sent) {
+            target.late.set(id, started)
+            // Ask the plugin to stop at its next step. The block on writes
+            // holds until its reply arrives, whether it stopped or not.
+            if (target.ws.readyState === WebSocket.OPEN)
+              target.ws.send(JSON.stringify({ type: "cancel", id }))
+          }
           endTool(id)
           resolve(
             json(

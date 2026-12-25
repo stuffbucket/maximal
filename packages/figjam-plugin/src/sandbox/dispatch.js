@@ -210,11 +210,19 @@ async function findByClientId(name, clientId) {
 }
 
 // One tool call with the shared guards: expect, confirm, clientId, revs.
+// Calls the sandbox is working on, by the bridge's call id. The bridge asks
+// for a cancel when it gives up on a call; tools check between steps.
+var liveTools = {}
+function checkCancelled(ctx) {
+  if (ctx && ctx.cancelled && ctx.cancelled()) throw toolError("cancelled", "The caller gave up on this call; it was stopped before its next step.")
+}
+
 async function runToolCall(name, input, ctx) {
   var fn = tools[name]
   if (!fn) throw toolError("unknown_tool", "Unknown tool " + name)
   input = isPlainObject(input) ? input : {}
   ctx = ctx || {}
+  checkCancelled(ctx)
   if (!toolMeta[name].ownsPage && (input.pageId || input.pageName)) {
     var page = await resolveTargetPage(input)
     if (page !== activePage()) {

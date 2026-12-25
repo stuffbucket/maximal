@@ -508,8 +508,12 @@ the OS lookup in tests), plus `tool-started` and
 the Sessions view). State is module-level, so one bridge
 per process: a second `startBridge` before `stop()` throws.
 
-The bridge counts queued writes in `inFlight`. A timeout (504) does not
-cancel a tool already sent to the plugin. Until its late reply arrives,
+The bridge counts queued writes in `inFlight`. A timeout (504) on a tool
+already sent to the plugin sends the panel `{type: "cancel", id}`; the panel
+passes it to the sandbox, which stops a `batch` before its next step and
+skips a call still waiting for the page lock (`cancelled`). A tool in the
+middle of one Figma API call, or `run_code`, can't be interrupted, so the
+cancel is best effort. Until its late reply arrives,
 writes to that board return 409 `busy` with the outstanding call ID. Reads
 can still run. On reconnect, the panel reports the oldest unfinished call
 from earlier sockets in `hello.priorToolId`. It updates that ID with
