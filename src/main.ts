@@ -4,13 +4,8 @@ import { defineCommand, runMain, parseArgs } from "citty"
 
 import { HELPER_SUBCOMMAND } from "./lib/auth/api-key-helper-tokens"
 import { MCP_COMMAND, MCP_STDIO_SUBCOMMAND } from "./lib/mcp-stdio/command"
-import { adoptMaximalEnv } from "./lib/platform/maximal-env"
 import { INTERNAL_PLUGIN_RUNNER_COMMAND } from "./lib/plugins/runner/command"
 import { BUILD_VERSION } from "./lib/update/build-info"
-
-// Deprecated names become the new ones before anything reads them, so every
-// process Maximal starts inherits only the new names.
-adoptMaximalEnv()
 
 function mcpStdioArguments(
   argv: ReadonlyArray<string>,
@@ -56,10 +51,6 @@ const cliArgs = {
     type: "string",
     description: "Maximal's app folder (sets MAXIMAL_CONFIG_DIR).",
   },
-  "api-home": {
-    type: "string",
-    description: "Deprecated alias for --config-dir.",
-  },
   "oauth-app": {
     type: "string",
     description: "OAuth app to sign in with (sets MAXIMAL_GITHUB_OAUTH_APP).",
@@ -74,12 +65,8 @@ const args = parseArgs(process.argv, cliArgs)
 
 // Set environment variables before loading other modules. A flag outranks the
 // environment variable it sets.
-if (typeof args["api-home"] === "string") {
-  console.warn("maximal: --api-home is deprecated; use --config-dir instead.")
-}
-const configDir = args["config-dir"] ?? args["api-home"]
-if (typeof configDir === "string") {
-  process.env.MAXIMAL_CONFIG_DIR = configDir
+if (typeof args["config-dir"] === "string") {
+  process.env.MAXIMAL_CONFIG_DIR = args["config-dir"]
 }
 if (typeof args["oauth-app"] === "string") {
   process.env.MAXIMAL_GITHUB_OAUTH_APP = args["oauth-app"]

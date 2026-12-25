@@ -2,8 +2,6 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { DEPRECATED_ENV_NAMES } from "~/lib/platform/maximal-env"
-
 const ROOT_ENV = "MAXIMAL_TEST_USER_ROOT"
 
 const DIRECTORY_ENV_NAMES = [
@@ -83,11 +81,6 @@ export function createTestUserSandbox(): TestUserSandbox {
     process.env[name] = directory
   }
   process.env[ROOT_ENV] = root
-  // A developer's deprecated Maximal names (COPILOT_API_HOME, ...) must
-  // not reach the code under test or warn in every child process.
-  for (const name of Object.values(DEPRECATED_ENV_NAMES)) {
-    Reflect.deleteProperty(process.env, name)
-  }
 
   // Bun caches os.homedir() before preloads run, unlike Node. Replace the
   // test-process accessor after HOME/USERPROFILE are contained so code using

@@ -410,25 +410,20 @@ Files live under Maximal's data directory, `<data>/figjam/`:
 
 ### Environment variables
 
-The bridge and its CLI read these (`env.ts` in
-`figjam-bridge`). Each old name still works when the new one is unset or
-blank, and logs one warning per process on stderr naming the replacement;
-when both are set and differ, the new one wins, with a warning. Warnings
-never go to stdout, which agents parse, and never print a value.
+The bridge and its CLI read these:
 
-| Variable | Old name | Read by |
-|---|---|---|
-| `MAXIMAL_CONFIG_DIR` | `COPILOT_API_HOME` | `dataDir()`: everything under `<data>` |
-| `MAXIMAL_FIGJAM_BRIDGE_PORT` | `FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI (default 4150) |
-| `MAXIMAL_FIGJAM_BOARD` | `FIGJAM_BOARD` | CLI default for `--board` |
-| `MAXIMAL_FIGJAM_AGENT` | `FIGJAM_AGENT` | CLI default for `--agent` (`cli`) |
-| `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | `FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
-| `MAXIMAL_FIGJAM_PAIR_TTL_S` | `FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
-| `MAXIMAL_FIGJAM_PLUGIN_OUT` | `FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
+| Variable | Read by |
+|---|---|
+| `MAXIMAL_CONFIG_DIR` | `dataDir()`: everything under `<data>` |
+| `MAXIMAL_FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI (default 4150) |
+| `MAXIMAL_FIGJAM_BOARD` | CLI default for `--board` |
+| `MAXIMAL_FIGJAM_AGENT` | CLI default for `--agent` (`cli`) |
+| `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
+| `MAXIMAL_FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
+| `MAXIMAL_FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
 
 The CLI's `--port`, `--board` and `--agent` flags beat the environment.
-`MAXIMAL_FIGJAM_RELAY_KEY` has no old name; Maximal sets it (see "Who can
-connect").
+Maximal sets `MAXIMAL_FIGJAM_RELAY_KEY` (see "Who can connect").
 
 ### Embedding
 

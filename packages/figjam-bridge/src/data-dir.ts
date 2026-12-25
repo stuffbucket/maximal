@@ -4,16 +4,14 @@
  *
  * <data> is Maximal's app folder, resolved as the core's `resolveAppDir`
  * (src/lib/platform/paths.ts) does; packages can't import the core, so the rule
- * is repeated here: $MAXIMAL_CONFIG_DIR (or the deprecated $COPILOT_API_HOME),
+ * is repeated here: $MAXIMAL_CONFIG_DIR,
  * else %APPDATA%\maximal on Windows, else ~/.local/share/maximal.
  */
 import os from "node:os"
 import path from "node:path"
 
-import { envVar } from "./env"
-
 export function dataDir(): string {
-  const override = envVar("MAXIMAL_CONFIG_DIR", "COPILOT_API_HOME")?.trim()
+  const override = process.env.MAXIMAL_CONFIG_DIR?.trim()
   if (override) return override
   const home = os.homedir()
   if (process.platform === "win32") {

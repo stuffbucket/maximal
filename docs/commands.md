@@ -55,8 +55,7 @@ bun run app:dev      # build sidecar (if stale) + tauri dev
                      # that identifier's platform-native Tauri app-data profile,
                      # and an OS-selected loopback port that is persisted for a
                      # stable webview origin. An explicit MAXIMAL_CONFIG_DIR
-                     # (or the deprecated COPILOT_API_HOME, with a warning) is
-                     # resolved and used instead of the default.
+                     # is resolved and used instead of the default.
 bun run app:ui       # UI-only iteration: `bun run build:ui --watch` — rebuilds the
                      # settings + dashboard bundles into shell/dist on every save.
                      # Run `bun run dev` in another terminal so the sidecar serves

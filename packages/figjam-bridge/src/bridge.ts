@@ -7,7 +7,6 @@ import path from "node:path"
 
 import type { BridgeHandle } from "./server"
 
-import { envVar } from "./env"
 import { processIsAlive, startBridge } from "./server"
 
 const IDLE_MS = 30 * 60 * 1000
@@ -51,7 +50,7 @@ if (import.meta.main) {
   console.log(
     `Standalone FigJam bridge PID ${process.pid}, owner PID ${owner}, port ${bridge.port}. Ctrl+C stops it, including active boards. Without boards or pairing requests it stops after owner exit or 30 minutes idle.`,
   )
-  const output = envVar("MAXIMAL_FIGJAM_PLUGIN_OUT", "FIGJAM_PLUGIN_OUT")
+  const output = process.env.MAXIMAL_FIGJAM_PLUGIN_OUT
   const outDir =
     output?.trim() ?
       path.resolve(output)

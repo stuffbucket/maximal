@@ -87,22 +87,15 @@ describe("relay key lifetime", () => {
     expect(restarted[FIGJAM_RELAY_KEY_ENV]).toBe(first)
   })
 
-  test("the default profile folder is MAXIMAL_CONFIG_DIR, or the deprecated COPILOT_API_HOME", () => {
-    const saved = {
-      MAXIMAL_CONFIG_DIR: process.env.MAXIMAL_CONFIG_DIR,
-      COPILOT_API_HOME: process.env.COPILOT_API_HOME,
-    }
+  test("the default profile folder is MAXIMAL_CONFIG_DIR", () => {
+    const saved = process.env.MAXIMAL_CONFIG_DIR
     try {
-      process.env.MAXIMAL_CONFIG_DIR = path.join(root, "new")
-      process.env.COPILOT_API_HOME = path.join(root, "old")
-      expect(relayKeyPath()).toBe(path.join(root, "new", "figjam", "relay-key"))
-      Reflect.deleteProperty(process.env, "MAXIMAL_CONFIG_DIR")
-      expect(relayKeyPath()).toBe(path.join(root, "old", "figjam", "relay-key"))
+      process.env.MAXIMAL_CONFIG_DIR = root
+      expect(relayKeyPath()).toBe(path.join(root, "figjam", "relay-key"))
     } finally {
-      for (const [k, v] of Object.entries(saved)) {
-        if (v === undefined) Reflect.deleteProperty(process.env, k)
-        else process.env[k] = v
-      }
+      if (saved === undefined)
+        Reflect.deleteProperty(process.env, "MAXIMAL_CONFIG_DIR")
+      else process.env.MAXIMAL_CONFIG_DIR = saved
     }
   })
 
