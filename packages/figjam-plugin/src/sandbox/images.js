@@ -19,6 +19,7 @@ var pendingFetches = (function imagesDomain() {
   async function imageFromInput(input) {
     if (input.base64) {
       var bytes = base64ToBytes(input.base64)
+      checkImageSize(bytes)
       return { image: figma.createImage(bytes), bytes: bytes }
     }
     if (!input.url) throw new Error("Pass base64 (image bytes) or url.")
@@ -33,11 +34,54 @@ var pendingFetches = (function imagesDomain() {
     }
     try {
       var fetched = await uiFetch(url)
+      checkImageSize(fetched)
       return { image: figma.createImage(fetched), bytes: fetched }
     } catch (error) {
       errors.push("panel fetch: " + errorText(error))
     }
     throw new Error("Couldn't load " + url + " (" + errors.join("; ") + "). Pass base64 instead; the bridge does this for you when you call it with url.")
+  }
+
+  // figma.createImage rejects images larger than this on either side.
+  var MAX_IMAGE_SIDE = 4096
+  var IMAGE_SIZE_TIMEOUT_MS = 5000
+
+  // Pixel size from the PNG, GIF or JPEG header, or null when it can't be read.
+  function headerSize(bytes) {
+    if (!bytes || bytes.length < 24) return null
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      var u32 = function (i) { return bytes[i] * 16777216 + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3] }
+      return { width: u32(16), height: u32(20) }
+    }
+    if (isGif(bytes)) return { width: bytes[6] | (bytes[7] << 8), height: bytes[8] | (bytes[9] << 8) }
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) {
+      var i = 2
+      while (i + 9 < bytes.length) {
+        if (bytes[i] !== 0xff) { i++; continue }
+        var marker = bytes[i + 1]
+        if (marker === 0xff) { i++; continue }
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { width: (bytes[i + 7] << 8) | bytes[i + 8], height: (bytes[i + 5] << 8) | bytes[i + 6] }
+        }
+        i += 2 + ((bytes[i + 2] << 8) | bytes[i + 3])
+      }
+    }
+    return null
+  }
+
+  function checkImageSize(bytes) {
+    var size = headerSize(bytes)
+    if (size && (size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE)) {
+      throw toolError("image_too_large", "The image is " + size.width + "x" + size.height + " px; Figma accepts at most " + MAX_IMAGE_SIDE + "x" + MAX_IMAGE_SIDE + ". Downscale it and retry.")
+    }
+  }
+
+  // getSizeAsync can hang; give up after a deadline instead of holding the page lock.
+  function sizeWithin(image) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () { reject(new Error("getSizeAsync timed out")) }, IMAGE_SIZE_TIMEOUT_MS)
+      image.getSizeAsync().then(function (size) { clearTimeout(timer); resolve(size) }, function (error) { clearTimeout(timer); reject(error) })
+    })
   }
 
   function isGif(bytes) {
@@ -61,14 +105,18 @@ var pendingFetches = (function imagesDomain() {
     }, [],
     async function (input) {
       var loaded = await imageFromInput(input)
-      var size = { width: 400, height: 300 }
-      try {
-        size = await loaded.image.getSizeAsync()
-      } catch (error) {
-        // Keep the default size.
-      }
       var w = Number(input.width)
       var hh = Number(input.height)
+      // With both dimensions given the natural size isn't needed.
+      var size = null
+      if (!(w > 0 && hh > 0)) {
+        size = { width: 400, height: 300 }
+        try {
+          size = await sizeWithin(loaded.image)
+        } catch (error) {
+          // Keep the default size.
+        }
+      }
       if (!w && !hh) {
         var max = Number(input.maxSize) || 800
         var k = Math.min(1, max / Math.max(size.width, size.height))
@@ -90,7 +138,7 @@ var pendingFetches = (function imagesDomain() {
       await place(node, input)
       var d = describe(node)
       d.imageHash = loaded.image.hash
-      d.naturalSize = size
+      if (size) d.naturalSize = size
       return d
     })
 
