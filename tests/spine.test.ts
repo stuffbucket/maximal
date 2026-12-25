@@ -8,7 +8,7 @@ import { z } from "zod"
 import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
 import { requestContext } from "~/lib/http/request-context"
 import { sendProviderRequest } from "~/lib/http/send-request"
-import { spine } from "~/lib/http/spine"
+import { redactBody, spine } from "~/lib/http/spine"
 import { traceIdMiddleware } from "~/lib/http/trace"
 
 const realFetch = globalThis.fetch
@@ -31,6 +31,14 @@ const events = () => {
     .split("\n")
     .filter(Boolean)
     .map((line) => eventSchema.parse(JSON.parse(line)))
+}
+
+/** Stream events are written once a clone of the body has been read: wait for them. */
+const until = async (kind: string) => {
+  for (let i = 0; i < 200; i++) {
+    if (events().some((e) => e.kind === kind)) return
+    await Bun.sleep(5)
+  }
 }
 
 beforeEach(() => {
@@ -88,7 +96,7 @@ describe("spine", () => {
     const app = new Hono()
     app.use(traceIdMiddleware)
     app.post("/echo", (c) => c.json({ ok: true }, 201))
-    await app.request("/echo?x=1", {
+    const echoed = await app.request("/echo?x=1", {
       method: "POST",
       headers: {
         "x-trace-id": "t-2",
@@ -97,9 +105,15 @@ describe("spine", () => {
       },
       body: JSON.stringify({ hello: "world" }),
     })
+    await echoed.text()
+    await until("response.stream")
     const all = events()
     const [request, response] = all
-    expect(all.map((e) => e.kind)).toEqual(["request", "response"])
+    expect(all.map((e) => e.kind)).toEqual([
+      "request",
+      "response",
+      "response.stream",
+    ])
     expect(request.trace).toBe("t-2")
     expect(request.data).toMatchObject({ method: "POST", path: "/echo" })
     expect(response.data).toMatchObject({ status: 201 })
@@ -136,7 +150,7 @@ describe("spine", () => {
         }),
       )
     }) as unknown as typeof fetch
-    await sendProviderRequest(
+    const sent = await sendProviderRequest(
       {
         name: "p",
         type: "anthropic",
@@ -147,8 +161,16 @@ describe("spine", () => {
       "https://example.test/v1/messages?key=QUERY-SECRET",
       { method: "POST", body: JSON.stringify({ model: "m" }) },
     )
+    expect(await sent.text()).toBe("{}")
+    await until("upstream.stream")
     const all = events()
-    expect(all.map((e) => e.kind)).toEqual(["upstream.send", "upstream.recv"])
+    expect(all.map((e) => e.kind)).toEqual([
+      "upstream.send",
+      "upstream.recv",
+      "upstream.stream",
+    ])
+    expect(all[2].data).toMatchObject({ chunks: 1, bytes: 2, outcome: "end" })
+    expect(all[2].data).not.toHaveProperty("body")
     expect(all[0].data).toMatchObject({
       method: "POST",
       url: "https://example.test/v1/messages",
@@ -170,6 +192,192 @@ describe("spine", () => {
     const raw = fs.readFileSync(file, "utf8")
     expect(raw).not.toContain("PROVIDER-SECRET")
     expect(raw).not.toContain("QUERY-SECRET")
+  })
+
+  test("a streamed response is counted chunk by chunk and still reaches the client whole", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/sse", () => {
+      const encoder = new TextEncoder()
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          for (const piece of ["data: a\n\n", "data: b\n\n", "data: c\n\n"]) {
+            controller.enqueue(encoder.encode(piece))
+            await Bun.sleep(5)
+          }
+          controller.close()
+        },
+      })
+      return new Response(body, {
+        headers: { "content-type": "text/event-stream" },
+      })
+    })
+    const res = await app.request("/sse")
+    expect(await res.text()).toBe("data: a\n\ndata: b\n\ndata: c\n\n")
+    await until("response.stream")
+    const stream = events().find((e) => e.kind === "response.stream")
+    expect(stream?.data).toMatchObject({
+      chunks: 3,
+      bytes: 27,
+      outcome: "end",
+      body: "data: a\n\ndata: b\n\ndata: c\n\n",
+    })
+    expect(Number(stream?.data?.ms)).toBeGreaterThanOrEqual(
+      Number(stream?.data?.firstMs),
+    )
+  })
+
+  test("a response body is cut at the limit and a stream that errors is noted", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("x".repeat(70_000)))
+            },
+            async pull(controller) {
+              await Bun.sleep(30)
+              controller.error(new Error("boom"))
+            },
+          }),
+        ),
+      )) as unknown as typeof fetch
+    const res = await sendProviderRequest(
+      {
+        name: "p",
+        type: "anthropic",
+        baseUrl: "https://example.test",
+        apiKey: "k",
+        authType: "x-api-key",
+      },
+      "https://example.test/v1/messages",
+      { method: "POST", body: "{}" },
+    )
+    await res.text().catch(() => "")
+    await until("upstream.stream")
+    const stream = events().find((e) => e.kind === "upstream.stream")
+    expect(stream?.data).toMatchObject({ bytes: 70_000, outcome: "Error" })
+    expect(String(stream?.data?.body).length).toBeLessThan(65_536 + 40)
+    expect(String(stream?.data?.body)).toContain("more not kept")
+  })
+
+  test("the tap reads no further than the caller does and a cancel reaches the source", async () => {
+    process.env.MAXIMAL_SPINE = file
+    let pulls = 0
+    let cancelled = false
+    const source = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls++
+          controller.enqueue(new TextEncoder().encode(`chunk ${pulls}`))
+        },
+        cancel() {
+          cancelled = true
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/endless", () => new Response(source))
+    const res = await app.request("/endless")
+    const reader = res.body?.getReader()
+    await reader?.read()
+    await Bun.sleep(30)
+    // One chunk read by the caller means one pulled from the source.
+    expect(pulls).toBe(1)
+    await reader?.cancel()
+    expect(cancelled).toBe(true)
+    await until("response.stream")
+    expect(
+      events().find((e) => e.kind === "response.stream")?.data,
+    ).toMatchObject({ chunks: 1, outcome: "cancelled" })
+  })
+
+  test("a response whose body was already read comes back as it was", async () => {
+    process.env.MAXIMAL_SPINE = file
+    const used = new Response("spent")
+    await used.text()
+    globalThis.fetch = (() => Promise.resolve(used)) as unknown as typeof fetch
+    const got = await sendProviderRequest(
+      {
+        name: "p",
+        type: "anthropic",
+        baseUrl: "https://example.test",
+        apiKey: "k",
+        authType: "x-api-key",
+      },
+      "https://example.test/x",
+      { method: "GET" },
+    )
+    expect(got).toBe(used)
+  })
+
+  test("credential-looking JSON fields are blanked in captured bodies", () => {
+    expect(
+      redactBody(
+        String.raw`{"access_token":"gho_abc","n":1,"refresh_token" : "r\"x","client_secret":"s","model":"m"}`,
+      ),
+    ).toBe(
+      '{"access_token":"[redacted]","n":1,"refresh_token" : "[redacted]","client_secret":"[redacted]","model":"m"}',
+    )
+    // A value the size cut left unterminated, and a name written with escapes.
+    expect(redactBody('{"model":"m","access_token":"gho_abcdef')).toBe(
+      '{"model":"m","access_token":"[redacted]"',
+    )
+    expect(
+      redactBody(String.raw`{"\u0074oken":"SECRET","\u006e":"keep"}`),
+    ).toBe(String.raw`{"\u0074oken":"[redacted]","\u006e":"keep"}`)
+    // Nested objects too, and a 64 KB body does not stall the regex.
+    expect(redactBody('{"a":{"password":"p"}}')).toBe(
+      '{"a":{"password":"[redacted]"}}',
+    )
+    const big = `{"x":"${'"a" '.repeat(1)}${"\\\\".repeat(30_000)}`
+    const started = performance.now()
+    redactBody(big)
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
+  test("an upstream request body is redacted too", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    globalThis.fetch = (() =>
+      Promise.resolve(new Response("{}"))) as unknown as typeof fetch
+    await sendProviderRequest(
+      {
+        name: "p",
+        type: "anthropic",
+        baseUrl: "https://example.test",
+        apiKey: "k",
+        authType: "x-api-key",
+      },
+      "https://example.test/x",
+      { method: "POST", body: '{"api_key":"sk-LEAK","model":"m"}' },
+    )
+    const raw = fs.readFileSync(file, "utf8")
+    expect(raw).not.toContain("sk-LEAK")
+    expect(raw).toContain("[redacted]")
+  })
+
+  test("status, status text and every header, duplicate cookies included, carry over", async () => {
+    process.env.MAXIMAL_SPINE = file
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/h", (c) => {
+      c.header("set-cookie", "a=1", { append: true })
+      c.header("set-cookie", "b=2", { append: true })
+      c.header("x-custom", "yes")
+      return c.text("hello", 202)
+    })
+    const res = await app.request("/h")
+    expect(res.status).toBe(202)
+    expect(res.headers.get("x-custom")).toBe("yes")
+    expect(res.headers.getSetCookie()).toEqual(["a=1", "b=2"])
+    expect(await res.text()).toBe("hello")
   })
 
   test("a failed upstream fetch is recorded and still thrown", async () => {
@@ -272,7 +480,13 @@ describe("spine", () => {
       }),
     )
     expect(response.status).toBe(200)
-    expect(events().map((e) => e.kind)).toEqual(["request", "response"])
+    await response.text()
+    await until("response.stream")
+    expect(events().map((e) => e.kind)).toEqual([
+      "request",
+      "response",
+      "response.stream",
+    ])
   })
 
   test("a large request body is cut near the limit, not buffered whole", async () => {
