@@ -501,7 +501,7 @@
   },
   {
     "category": "AS never",
-    "count": 6,
+    "count": 7,
     "file": "tests/messages-preprocess.test.ts"
   },
   {

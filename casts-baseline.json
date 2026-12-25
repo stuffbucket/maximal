@@ -110,6 +110,11 @@
     "file": "packages/plugin-loader/src/generation.ts"
   },
   {
+    "category": "AS never",
+    "count": 1,
+    "file": "packages/plugin-loader/src/module-loader.ts"
+  },
+  {
     "category": "from unknown",
     "count": 1,
     "file": "packages/plugin-sdk/src/runtime/manifest.ts"

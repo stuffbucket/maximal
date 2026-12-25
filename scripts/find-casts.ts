@@ -63,26 +63,28 @@ const KEEP_RE = /casts-keep:\s*(\S.*?)\s*$/
 const TOP = new Set([ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.AnyKeyword])
 
 /**
- * An intermediate type that launders a value: unknown, any, object, {} or
- * Function, seen through parentheses, aliases and unions (`unknown | string`
- * collapses to unknown).
+ * An intermediate type that launders a value: unknown, any, object, {},
+ * Object or Function, however it is spelled (parentheses, aliases, unions and
+ * intersections are resolved by the checker).
  */
 function isLaunderingType(node: ts.TypeNode): boolean {
-  let inner = node
-  while (ts.isParenthesizedTypeNode(inner)) inner = inner.type
-  if (ts.isTypeLiteralNode(inner) && inner.members.length === 0) return true
+  const type = checker.getTypeFromTypeNode(node)
   if (
-    ts.isTypeReferenceNode(inner) &&
-    ts.isIdentifier(inner.typeName) &&
-    inner.typeName.text === "Function"
+    (type.flags &
+      (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) !==
+    0
   ) {
     return true
   }
-  const flags = checker.getTypeFromTypeNode(inner).flags
+  const name = type.getSymbol()?.getName()
+  if (name === "Object" || name === "Function") return true
   return (
-    (flags &
-      (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) !==
-    0
+    (type.flags & ts.TypeFlags.Object) !== 0 &&
+    ((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) === 0 &&
+    checker.getPropertiesOfType(type).length === 0 &&
+    type.getCallSignatures().length === 0 &&
+    type.getConstructSignatures().length === 0 &&
+    checker.getIndexInfosOfType(type).length === 0
   )
 }
 
@@ -105,9 +107,18 @@ const asAssertion = (
     ? (node as ts.AsExpression | ts.TypeAssertion)
     : undefined
 
-/** Whether `any` appears anywhere in the asserted type, e.g. Record<string, any>. */
+/**
+ * Whether `any` appears anywhere in the asserted type as written, including
+ * through an alias (`type A = any`, `Record<string, A>`). Only the written
+ * type arguments count, not defaults such as AsyncIterable's `any`.
+ */
 function containsAny(node: ts.Node): boolean {
-  if (node.kind === ts.SyntaxKind.AnyKeyword) return true
+  if (
+    ts.isTypeNode(node) &&
+    (checker.getTypeFromTypeNode(node).flags & ts.TypeFlags.Any) !== 0
+  ) {
+    return true
+  }
   return (
     ts.forEachChild(node, (child) => containsAny(child) || undefined) === true
   )
@@ -230,7 +241,8 @@ for (const sourceFile of program.getSourceFiles()) {
           ? "DOUBLE"
           : containsAny(assertion.type)
             ? "AS any"
-            : assertion.type.kind === ts.SyntaxKind.NeverKeyword
+            : assertion.type.kind === ts.SyntaxKind.NeverKeyword ||
+                (targetType.flags & ts.TypeFlags.Never) !== 0
               ? "AS never"
               : sourceType.flags & ts.TypeFlags.Any
                 ? "FROM any"

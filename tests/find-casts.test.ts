@@ -394,3 +394,58 @@ describe("find-casts ratchet", () => {
     })
   })
 })
+
+describe("find-casts type resolution", () => {
+  test("counts any and never reached through a type alias", () => {
+    const result = runCheck(
+      [
+        "type A = any",
+        "type N = never",
+        "const a = 1 as A",
+        "const b = 1 as N",
+        "const c = { a: 1 } as Record<string, A>",
+        "void [a, b, c]",
+        "",
+      ].join("\n"),
+      {
+        baseline: [
+          { category: "AS any", count: 2, file: "src/input.ts" },
+          { category: "AS never", count: 1, file: "src/input.ts" },
+        ],
+      },
+    )
+
+    expect(output(result.stderr)).toBe("")
+    expect(result.exitCode).toBe(0)
+  })
+
+  test("does not count the any in a library type's default arguments", () => {
+    const result = runCheck(
+      "declare const u: unknown\nconst a = u as AsyncIterable<string>\nvoid a\n",
+      {
+        baseline: [
+          { category: "from unknown", count: 1, file: "src/input.ts" },
+        ],
+      },
+    )
+
+    expect(output(result.stderr)).toBe("")
+    expect(result.exitCode).toBe(0)
+  })
+
+  test("counts Object and intersection intermediates as double casts", () => {
+    const result = runCheck(
+      [
+        "declare const u: unknown",
+        "const a = u as Object as string",
+        "const b = u as unknown & {} as string",
+        "void [a, b]",
+        "",
+      ].join("\n"),
+      { baseline: [{ category: "DOUBLE", count: 2, file: "src/input.ts" }] },
+    )
+
+    expect(output(result.stderr)).toBe("")
+    expect(result.exitCode).toBe(0)
+  })
+})
