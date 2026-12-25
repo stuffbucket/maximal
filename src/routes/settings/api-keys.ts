@@ -3,7 +3,7 @@
  * the proxy's `x-api-key` / `Authorization: Bearer` middleware.
  *
  * Wire shape lives in `src/lib/config/settings-types.ts`. Persistence is via
- * `writeConfig()` in `src/lib/config.ts`, which writes atomically and
+ * `writeConfig()` in `src/lib/config/config.ts`, which writes atomically and
  * invalidates the in-memory cache so the next `getConfiguredApiKeys()`
  * (which the auth middleware calls per request) sees the change
  * immediately — no proxy restart required.

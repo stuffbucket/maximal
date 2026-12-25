@@ -151,7 +151,7 @@ function selectedModule(
   return Reflect.get(namespace, descriptor.export)
 }
 
-/** Exact Phase 4 verifier. It returns the same objects whose bytes it verified. */
+/** Returns the same objects whose bytes it verified. */
 export class ImmutableGenerationVerifier implements GenerationVerifier {
   async reverifyImmediatelyBeforeLoad(
     selection: GenerationSelection,
@@ -244,7 +244,7 @@ function healthOf(
   })
 }
 
-/** Compose one Cordis root from the exact module objects Phase 4 reverified. */
+/** Compose one Cordis root from the exact module objects the verifier returned. */
 export class VerifiedGenerationInventoryComposer implements RunnerInventoryComposer {
   readonly #transport: BunIpcTransport | undefined
   readonly #dispatcher: DuplexRpcDispatcher | undefined
@@ -371,6 +371,9 @@ export async function runInternalPluginRunner(): Promise<void> {
     role: "runner",
     generation: selection.token.generationId,
     nonce,
+    onProtocolError: () => {
+      process.exit(1)
+    },
   })
   const dispatcher = new DuplexRpcDispatcher(transport, "runner")
   try {

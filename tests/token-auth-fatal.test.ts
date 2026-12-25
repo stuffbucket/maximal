@@ -1,5 +1,5 @@
 /**
- * Unit tests for src/lib/token.ts's CopilotAuthFatalError handling in
+ * Unit tests for src/lib/auth/token.ts's CopilotAuthFatalError handling in
  * setupCopilotToken() and the private refresh loop. Drives the test-only
  * DI hook __setTokenDepsForTests so getCopilotToken and markAuthFatalAndSignOut
  * can be observed without real network or signOut.

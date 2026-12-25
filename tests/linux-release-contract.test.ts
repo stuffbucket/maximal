@@ -277,7 +277,7 @@ describe("pages (deploy-pages.yml)", () => {
   const deploy = job(DEPLOY, "deploy")
 
   test("pages come from stuffbucket/maximal-site, picked by this deploy's manifest", () => {
-    expect(content).toContain("if: inputs.source != 'legacy'")
+    expect(content).not.toContain("if:")
     expect(content).toMatch(
       /uses: stuffbucket\/maximal-site\/\.github\/workflows\/build-mxml\.yml@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/u,
     )
@@ -290,20 +290,13 @@ describe("pages (deploy-pages.yml)", () => {
     expect(content).not.toContain("secrets.")
   })
 
-  test("the old site/ build only runs as the legacy rollback", () => {
-    for (const step of ["- name: Build Astro", "- name: Upload the site"]) {
-      const at = build.indexOf(step)
-      expect(at).toBeGreaterThan(-1)
-      expect(build.slice(at, build.indexOf("\n      - ", at + 1))).toContain(
-        "if: inputs.source == 'legacy'",
-      )
-    }
+  test("only maximal-site builds pages", () => {
+    expect(build).not.toContain("upload-artifact")
+    expect(DEPLOY).not.toContain("legacy")
   })
 
   test("deploy adds this repository's files over the pages, then verifies", () => {
-    expect(deploy).toContain(
-      "needs.content.result == 'success' || needs.content.result == 'skipped'",
-    )
+    expect(deploy).toContain("&& needs.content.result == 'success'\n")
     expect(deploy).toContain(
       "rm -rf site/dist/CNAME site/dist/updates site/dist/maximal",
     )
@@ -350,14 +343,19 @@ describe("packaged proxy", () => {
     expect(unitSection).toContain("StartLimitIntervalSec=60")
     expect(unitSection).toContain("StartLimitBurst=5")
     expect(unit).not.toContain("network-online.target")
-    expect(unit).toContain("Environment=HOST=127.0.0.1")
+    expect(unit).toContain("Environment=MAXIMAL_HOST=127.0.0.1")
   })
 
   test("the tray app's proxy listens on loopback on every platform", () => {
     const runtime = read("shell/src-tauri/src/sidecar_runtime.rs")
     const spawn = runtime.slice(runtime.indexOf("fn spawn_sidecar("))
     expect(spawn.slice(0, spawn.indexOf(".spawn()"))).toContain(
-      '.env("HOST", LOOPBACK_HOST)',
+      ".envs(sidecar_env(&data_dir))",
     )
+    const helper = runtime.slice(runtime.indexOf("fn sidecar_env("))
+    expect(helper.slice(0, helper.indexOf("\n}\n"))).toContain(
+      '("MAXIMAL_HOST", std::ffi::OsStr::new(LOOPBACK_HOST))',
+    )
+    expect(runtime).toContain('const LOOPBACK_HOST: &str = "127.0.0.1";')
   })
 })

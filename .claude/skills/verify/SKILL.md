@@ -21,7 +21,7 @@ typechecks for runtime observation.
 
    ```sh
    VERIFY_DIR=$(mktemp -d /tmp/maximal-verify.XXXXXX)
-   COPILOT_API_HOME="$VERIFY_DIR" bun dist/main.js debug --json
+   MAXIMAL_CONFIG_DIR="$VERIFY_DIR" bun dist/main.js debug --json
    ```
 
 3. Inspect `$VERIFY_DIR/config.json` and capture the CLI output. Re-run the same
@@ -32,5 +32,10 @@ typechecks for runtime observation.
    changes, malformed JSON should produce the documented error, continue with
    defaults where supported, and leave the malformed file byte-for-byte intact.
 
-Never point `COPILOT_API_HOME` at the user's real app directory during
+Never point `MAXIMAL_CONFIG_DIR` at the user's real app directory during
 verification.
+
+`MAXIMAL_CONFIG_DIR` isolates only Maximal's own app folder, not client
+configuration. `maximal start` and any other serving command sync MCP entries
+into the real `~/.claude.json` (issue #773), so keep this recipe to
+non-serving commands such as `debug --json`.

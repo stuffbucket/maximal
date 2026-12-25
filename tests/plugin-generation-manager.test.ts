@@ -590,7 +590,7 @@ describe("production plugin generation manager (real source-mode children)", () 
               (entry): entry is [string, string] => entry[1] !== undefined,
             ),
           ),
-          COPILOT_API_HOME: path.join(home, "child-app"),
+          MAXIMAL_CONFIG_DIR: path.join(home, "child-app"),
         },
       },
     })

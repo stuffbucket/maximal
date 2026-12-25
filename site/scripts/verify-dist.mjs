@@ -1,10 +1,10 @@
-// Post-build guard: assert the built site/dist will render correctly once the
-// GitHub Pages deploy action publishes it — so a regression FAILS THE DEPLOY
-// instead of silently shipping a broken page. Run after `astro build`, before
-// the artifact upload (wired into .github/workflows/deploy-pages.yml).
+// Deploy guard: assert the assembled site (pages from stuffbucket/maximal-site
+// plus this repository's files) will render correctly once GitHub Pages
+// publishes it, so a regression FAILS THE DEPLOY instead of silently shipping
+// a broken page. deploy-pages.yml runs it with DIST_DIR set to that tree.
 //
-// mxml.sh is a GitHub Pages CUSTOM DOMAIN served at ROOT (see astro.config.mjs
-// + docs). Two ways that has silently broken before, both caught here:
+// mxml.sh is a GitHub Pages CUSTOM DOMAIN served at ROOT. Two ways that has
+// silently broken before, both caught here:
 //   1. A "/maximal" Astro `base` re-emits /maximal/* asset URLs that 404 at the
 //      root-served domain (the page renders unstyled). Issue #289.
 //   2. A missing or typo'd CNAME drops the custom domain on deploy. PR #288
@@ -12,15 +12,13 @@
 //
 // Exits non-zero with a precise message on any violation.
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-// DIST_DIR points it at another tree: deploy-pages.yml checks the assembled
-// site (pages from stuffbucket/maximal-site plus this repository's files).
-const DIST = process.env.DIST_DIR
-  ? resolve(process.env.DIST_DIR)
-  : resolve(HERE, "..", "dist");
+if (!process.env.DIST_DIR) {
+  console.error("verify-dist: set DIST_DIR to the assembled site.");
+  process.exit(1);
+}
+const DIST = resolve(process.env.DIST_DIR);
 const EXPECTED_CNAME = "mxml.sh";
 
 const errors = [];

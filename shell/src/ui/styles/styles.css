@@ -2583,9 +2583,9 @@ html[data-os="macos"] .topbar {
   width: 16%;
 }
 
-.harnesses__table th:last-child,
-.harness-row__action {
-  text-align: end;
+.harnesses__table .harnesses__status-heading,
+.harnesses__table .harness-row__action {
+  text-align: start;
 }
 
 .harness-row__identity {

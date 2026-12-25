@@ -1,4 +1,4 @@
-/* eslint-disable complexity, max-lines, max-lines-per-function, max-params -- moved from the spike as one file; it splits into modules when it becomes the plugin-figjam connector. */
+/* eslint-disable complexity, max-lines, max-lines-per-function, max-params -- the whole bridge is one file sharing module-level state. */
 /**
  * The FigJam bridge as a library: `startBridge()` starts it, and returns a
  * handle to stop, observe and pair it. bridge.ts is the CLI entry.
@@ -77,7 +77,7 @@ import {
 } from "./chats-store"
 
 const BRIDGE_VERSION = "0.7.0"
-const TIMEOUT_MS = 120_000
+let timeoutMs: number
 // Set by startBridge: this process hosts at most one bridge at a time.
 let PORT = 4150
 let PREFERRED_PORT = 4150
@@ -92,6 +92,7 @@ let emit: (event: BridgeEvent) => void = () => {}
 const MAX_FETCH_BYTES = 20 * 1024 * 1024
 
 interface Pending {
+  sent: boolean
   resolve: (value: Response) => void
   timer: ReturnType<typeof setTimeout>
   name: string
@@ -109,6 +110,8 @@ interface PluginInfo {
 type Json = Record<string, unknown>
 
 interface Board {
+  priorToolId: string | null
+  late: Map<string, number>
   id: string
   ws: ServerWebSocket<SocketData>
   info: Json
@@ -234,7 +237,7 @@ const log = (line: string) =>
   console.log(`${new Date().toISOString().slice(11, 19)} ${line}`)
 
 // Development-only detail (bind attempts, hello outcomes, refused callers).
-// Off unless startBridge is given `verbose` or FIGJAM_BRIDGE_DEBUG=1, so a
+// Off unless startBridge is given `verbose` or MAXIMAL_FIGJAM_BRIDGE_DEBUG=1, so a
 // production bridge logs only what it always has. Never log a token here.
 const debug = (line: string) => {
   if (VERBOSE) log(`debug ${line}`)
@@ -323,6 +326,7 @@ interface PairedClient {
 }
 
 interface HelloMsg {
+  priorToolId?: unknown
   session?: unknown
   token?: unknown
   user?: unknown
@@ -468,7 +472,7 @@ async function readLockOwner(
   }
 }
 
-function processIsAlive(pid: number): boolean {
+export function processIsAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
@@ -997,6 +1001,8 @@ function admit(
   const previous = boards.get(id)
   ws.data.id = id
   const b: Board = {
+    priorToolId: str(msg.priorToolId),
+    late: new Map(),
     id,
     ws,
     info: isObject(msg.board) ? msg.board : {},
@@ -1612,97 +1618,110 @@ function listen(hostname: string, port: number) {
         const picked = pickBoard(body.board ?? url.searchParams.get("board"))
         if ("response" in picked) return picked.response
         const input = body.input ?? {}
-        try {
-          await prefetchImages(name, input)
-        } catch (error) {
-          return json(
-            {
-              ok: false,
-              error: error instanceof Error ? error.message : String(error),
-            },
-            502,
-          )
-        }
         const target = picked.board
-        const forward = (): Promise<Response> => {
-          if (boards.get(target.id) !== target)
-            return Promise.resolve(
-              json(
-                { ok: false, error: `Board ${target.id} disconnected.` },
-                503,
-              ),
-            )
-          const id = `r${++seq}`
-          return new Promise<Response>((resolve) => {
-            const timer = setTimeout(() => {
-              endTool(id)
-              resolve(
-                json(
-                  {
-                    ok: false,
-                    error: `No answer from board ${target.id} within ${TIMEOUT_MS / 1000}s.`,
-                  },
-                  504,
-                ),
-              )
-            }, TIMEOUT_MS)
-            beginTool(id, {
-              resolve,
-              timer,
-              name,
-              started: Date.now(),
-              inline: body.inline === true,
-              board: target,
-            })
-            target.ws.send(
-              JSON.stringify({
-                type: "tool",
-                id,
-                name,
-                input,
-                actor: `agent:${agent}`,
-              }),
-            )
-          })
-        }
-        if (READ_TOOL.test(name)) return forward()
-        // Writes: refuse ids another agent has claimed, then run one at a time
-        // per board, in arrival order.
+        const write = !READ_TOOL.test(name)
         const st = stateOf(target)
-        const claim = conflictingClaim(st, target, agent, name, input)
-        if (claim)
-          return json(
-            {
-              ok: false,
-              code: "claimed",
-              error: `Claimed by ${claim.agent}.`,
-              claim,
-            },
-            409,
-          )
-        const previous = st.writeTail
-        let release!: () => void
-        st.writeTail = new Promise<void>((resolve) => {
-          release = resolve
-        })
-        await previous
-        try {
-          // A claim may have landed while this call waited its turn.
-          const late = conflictingClaim(st, target, agent, name, input)
-          if (late)
+        const blocked = () => {
+          const running = target.priorToolId ?? target.late.keys().next().value
+          if (running)
+            return json(
+              {
+                ok: false,
+                code: "busy",
+                id: running,
+                error: `Board busy: ${running} is still running.`,
+              },
+              409,
+            )
+          const claim = conflictingClaim(st, target, agent, name, input)
+          if (claim)
             return json(
               {
                 ok: false,
                 code: "claimed",
-                error: `Claimed by ${late.agent}.`,
-                claim: late,
+                error: `Claimed by ${claim.agent}.`,
+                claim,
               },
               409,
             )
-          return await forward()
-        } finally {
-          release()
         }
+        const refused = write && blocked()
+        if (refused) return refused
+
+        const id = `r${++seq}`
+        const started = Date.now()
+        const deadline = performance.now() + timeoutMs
+        const { promise, resolve } = Promise.withResolvers<Response>()
+        const expire = () => {
+          if (pending.get(id)?.sent) target.late.set(id, started)
+          endTool(id)
+          resolve(
+            json(
+              {
+                ok: false,
+                error: `No answer from board ${target.id} within ${timeoutMs / 1000}s.`,
+              },
+              504,
+            ),
+          )
+        }
+        server.timeout(request, 0)
+        const timer = setTimeout(expire, timeoutMs)
+        beginTool(id, {
+          resolve,
+          timer,
+          name,
+          started,
+          inline: body.inline === true,
+          board: target,
+          sent: false,
+        })
+        const previous = st.writeTail
+        // A queued timeout must never let a successor bypass an earlier write.
+        if (write) st.writeTail = previous.then(() => promise).then(() => {})
+        const dispatch = async () => {
+          await prefetchImages(name, input)
+          if (write) await previous
+          const entry = pending.get(id)
+          if (!entry) return
+          if (performance.now() >= deadline) {
+            clearTimeout(timer)
+            expire()
+            return
+          }
+          // Claims and timed-out calls can appear while waiting.
+          const late = write && blocked()
+          if (late) {
+            clearTimeout(timer)
+            endTool(id)
+            resolve(late)
+            return
+          }
+          target.ws.send(
+            JSON.stringify({
+              type: "tool",
+              id,
+              name,
+              input,
+              actor: `agent:${agent}`,
+            }),
+          )
+          entry.sent = true
+        }
+        void dispatch().catch((error: unknown) => {
+          clearTimeout(timer)
+          endTool(id)
+          resolve(
+            json(
+              {
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              },
+              502,
+            ),
+          )
+        })
+        return promise
       }
 
       return json(
@@ -1780,9 +1799,23 @@ function listen(hostname: string, port: number) {
           recordChanges(b, msg)
           return
         }
+        if (msg.type === "prior-tool") {
+          // A restarted bridge can reuse request IDs. Never match old work
+          // against this socket's pending calls or late results.
+          b.priorToolId = str(msg.priorToolId)
+          return
+        }
         if (msg.type === "tool-result" && msg.id) {
+          const started = b.late.get(msg.id)
+          if (started !== undefined) {
+            b.late.delete(msg.id)
+            log(
+              `${label(b)} late tool-result ${msg.id} after ${Date.now() - started} ms`,
+            )
+            return
+          }
           const entry = pending.get(msg.id)
-          if (!entry || entry.board !== b) return
+          if (!entry?.sent || entry.board !== b) return
           endTool(msg.id)
           clearTimeout(entry.timer)
           log(
@@ -2024,19 +2057,21 @@ export interface BridgeHandle {
 }
 
 export interface BridgeOptions {
+  /** Tool deadline including queue time. Default: 120 seconds. */
+  timeoutMs?: number
   /**
-   * The preferred port: default FIGJAM_BRIDGE_PORT, else 4150. When it is
+   * The preferred port: default MAXIMAL_FIGJAM_BRIDGE_PORT, else 4150. When it is
    * taken the bridge walks upward to the next free port (see `portAttempts`)
    * and reports the one it got as `BridgeHandle.port`. 0 picks any free port.
    */
   port?: number
   /** How many consecutive ports to try from `port` (default 64; 1 = no walking). */
   portAttempts?: number
-  /** Log development detail too. Default: FIGJAM_BRIDGE_DEBUG=1. */
+  /** Log development detail too. Default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1. */
   verbose?: boolean
   /** Default 127.0.0.1. */
   hostname?: string
-  /** Default $COPILOT_API_HOME, else the platform data dir. */
+  /** Default: `dataDir()` (data-dir.ts). */
   dataDir?: string
   /**
    * The relay key panels must present (`createRelayKey()`). Default: a fresh
@@ -2045,7 +2080,7 @@ export interface BridgeOptions {
    */
   relayKey?: string
   /** Seconds a pairing request waits for an answer. Default:
-   *  FIGJAM_PAIR_TTL_S, else 300. */
+   *  MAXIMAL_FIGJAM_PAIR_TTL_S, else 300. */
   pairTtlS?: number
   onEvent?: (event: BridgeEvent) => void
 }
@@ -2109,13 +2144,15 @@ export async function startBridge(
   running = true
   let server: Server<SocketData>
   const preferredPort = Number(
-    opts.port ?? process.env.FIGJAM_BRIDGE_PORT ?? 4150,
+    opts.port ?? process.env.MAXIMAL_FIGJAM_BRIDGE_PORT ?? 4150,
   )
   let chatsOpen = false
+  timeoutMs = opts.timeoutMs ?? 120_000
   PREFERRED_PORT = preferredPort
   try {
-    VERBOSE = opts.verbose ?? process.env.FIGJAM_BRIDGE_DEBUG === "1"
-    PAIR_TTL_S = opts.pairTtlS ?? Number(process.env.FIGJAM_PAIR_TTL_S ?? 300)
+    VERBOSE = opts.verbose ?? process.env.MAXIMAL_FIGJAM_BRIDGE_DEBUG === "1"
+    PAIR_TTL_S =
+      opts.pairTtlS ?? Number(process.env.MAXIMAL_FIGJAM_PAIR_TTL_S ?? 300)
     RELAY_KEY = Buffer.from(relayKey)
     DATA_DIR = opts.dataDir ?? defaultDataDir()
     EXPORT_DIR = path.join(DATA_DIR, "figjam", "exports")

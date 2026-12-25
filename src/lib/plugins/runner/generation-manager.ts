@@ -483,8 +483,13 @@ export class ProductionPluginGenerationManager {
     if (!token) return { status: "unavailable" }
     const previous = this.#active
     const resume = await this.#unfinishedCommit(token, previous)
-    if (!resume && token.generationId === previous.generationId)
+    if (
+      !resume
+      && token.generationId === previous.generationId
+      && previous.isServing()
+    ) {
       return { status: "unchanged", generationId: previous.generationId }
+    }
 
     const retries = this.#options.fenceRetries ?? DEFAULT_FENCE_RETRIES
     for (let attempt = 0; ; attempt += 1) {

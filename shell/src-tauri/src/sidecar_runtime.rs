@@ -15,12 +15,24 @@ use tauri::{
     ipc::{CapabilityBuilder, Channel},
     AppHandle, Manager, State,
 };
-use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
+
+#[cfg(target_os = "windows")]
+use crate::windows_job::KillOnCloseJob;
 
 const PRODUCTION_IDENTIFIER: &str = "co.stuffbucket.maximal";
 const PRODUCTION_PORT: u16 = 4141;
 pub(super) const LOOPBACK_HOST: &str = "127.0.0.1";
+
+/// The environment every sidecar invocation shares: bind to loopback and use
+/// the shell's resolved app folder.
+pub(super) fn sidecar_env(data_dir: &Path) -> [(&'static str, &std::ffi::OsStr); 2] {
+    [
+        ("MAXIMAL_HOST", std::ffi::OsStr::new(LOOPBACK_HOST)),
+        ("MAXIMAL_CONFIG_DIR", data_dir.as_os_str()),
+    ]
+}
 const READY_MARKER: &str = "@@MAXIMAL_READY@@";
 /// Prefix relayed to the splash by the parent presentation coordinator.
 /// MUST match `BOOT_STATUS_MARKER` in `src/start.ts`.
@@ -399,8 +411,9 @@ fn production_data_dir() -> tauri::Result<PathBuf> {
     }
 }
 
+/// An explicit `MAXIMAL_CONFIG_DIR` wins; an empty value counts as unset.
 pub(super) fn profile_data_override(profile: AppProfile) -> tauri::Result<Option<PathBuf>> {
-    if let Some(home) = std::env::var_os("COPILOT_API_HOME").filter(|value| !value.is_empty()) {
+    if let Some(home) = std::env::var_os("MAXIMAL_CONFIG_DIR").filter(|v| !v.is_empty()) {
         return absolute_env_path(home).map(Some);
     }
     match profile {
@@ -644,7 +657,63 @@ impl StdoutLines {
     }
 }
 
-/// Owns the sidecar's CommandChild for the lifetime of the app.
+/// A child whose whole process tree `kill()` ends. On Windows the tree also
+/// ends when this is dropped or the shell exits, however it exits.
+struct ContainedChild {
+    child: CommandChild,
+    #[cfg(target_os = "windows")]
+    _job: KillOnCloseJob,
+}
+
+impl ContainedChild {
+    fn spawn(
+        command: Command,
+    ) -> tauri::Result<(tauri::async_runtime::Receiver<CommandEvent>, Self)> {
+        // A POSIX process group, or a Job Object that only `kill()` ends.
+        let command = command.set_process_group(true);
+        #[cfg(target_os = "windows")]
+        let command = command.env("MAXIMAL_SIDECAR_AWAIT_CONTAINMENT", "1");
+        #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+        let (events, mut child) = command
+            .spawn()
+            .map_err(|e| tauri::Error::Anyhow(e.into()))?;
+
+        // The sidecar starts no process until it reads a byte from stdin
+        // (src/lib/start/containment.ts), so nothing it starts escapes the job.
+        #[cfg(target_os = "windows")]
+        let _job = match KillOnCloseJob::assign(child.pid())
+            .map_err(|e| tauri::Error::Anyhow(e.into()))
+            .and_then(|job| match child.write(b"\n") {
+                Ok(()) => Ok(job),
+                Err(e) => Err(tauri::Error::Anyhow(e.into())),
+            }) {
+            Ok(job) => job,
+            Err(err) => {
+                let _ = child.kill();
+                return Err(err);
+            }
+        };
+
+        Ok((
+            events,
+            Self {
+                child,
+                #[cfg(target_os = "windows")]
+                _job,
+            },
+        ))
+    }
+
+    fn pid(&self) -> u32 {
+        self.child.pid()
+    }
+
+    fn kill(self) {
+        let _ = self.child.kill();
+    }
+}
+
+/// Owns the sidecar process for the lifetime of the app.
 ///
 /// Wrapped in `Mutex<Option<...>>` because Tauri's managed-state
 /// API requires `Send + Sync`, and the child handle is consumed
@@ -652,7 +721,7 @@ impl StdoutLines {
 /// kill calls become harmless no-ops.
 struct RunningSidecar {
     generation: u64,
-    child: CommandChild,
+    child: ContainedChild,
 }
 
 pub(super) struct Sidecar(Mutex<Option<RunningSidecar>>);
@@ -662,7 +731,7 @@ impl Sidecar {
         Self(Mutex::new(None))
     }
 
-    fn set(&self, generation: u64, child: CommandChild) {
+    fn set(&self, generation: u64, child: ContainedChild) {
         *self.0.lock().expect("sidecar mutex poisoned") =
             Some(RunningSidecar { generation, child });
     }
@@ -685,7 +754,7 @@ impl Sidecar {
         }
     }
 
-    fn take(&self) -> Option<CommandChild> {
+    fn take(&self) -> Option<ContainedChild> {
         self.0
             .lock()
             .expect("sidecar mutex poisoned")
@@ -705,7 +774,7 @@ impl Drop for Sidecar {
         // don't leak a zombie.
         if let Ok(mut guard) = self.0.lock() {
             if let Some(sidecar) = guard.take() {
-                let _ = sidecar.child.kill();
+                sidecar.child.kill();
             }
         }
     }
@@ -1075,6 +1144,10 @@ impl SidecarRestarting {
             .expect("restart mutex poisoned")
             .remove(&generation)
     }
+
+    fn in_progress(&self) -> bool {
+        !self.0.lock().expect("restart mutex poisoned").is_empty()
+    }
 }
 
 /// Marks a child that the shell is stopping because startup already failed.
@@ -1309,15 +1382,10 @@ fn spawn_generation(app: &AppHandle, recovery: bool) -> tauri::Result<()> {
         .sidecar("maximal")
         .map_err(|e| tauri::Error::Anyhow(e.into()))?
         .args(args)
-        // Shell plugin 2.6+ contains ordinary descendants in a POSIX process
-        // group / Windows Job Object. Maximal's local plugin patch configures
-        // the Windows job as kill-on-close before this suspended child starts.
-        .set_process_group(true)
-        .env("HOST", LOOPBACK_HOST)
+        .envs(sidecar_env(&data_dir))
         .env("MAXIMAL_APP_PROFILE", profile.as_env())
         .env("MAXIMAL_INSTANCE_ID", &identifier)
-        .env("MAXIMAL_INSTANCE_NONCE", &spawn.nonce)
-        .env("COPILOT_API_HOME", data_dir.as_os_str());
+        .env("MAXIMAL_INSTANCE_NONCE", &spawn.nonce);
     if profile != AppProfile::Production {
         cmd = cmd.env("MAXIMAL_UPDATE_POLICY", "disabled");
     }
@@ -1336,12 +1404,9 @@ fn spawn_generation(app: &AppHandle, recovery: bool) -> tauri::Result<()> {
     // `get_shell_api_key` Tauri command and sends it on every
     // /settings/api/* request. Lets the user's own UI keep working
     // after they flip "Block unknown connections."
-    cmd = cmd.env(
-        "MAXIMAL_SHELL_KEY",
-        app.state::<ShellApiKey>().value().to_string(),
-    );
+    cmd = cmd.env("MAXIMAL_SHELL_KEY", app.state::<ShellApiKey>().value());
 
-    let (mut rx, child) = cmd.spawn().map_err(|e| tauri::Error::Anyhow(e.into()))?;
+    let (mut rx, child) = ContainedChild::spawn(cmd)?;
 
     app.state::<Sidecar>().set(spawn.generation, child);
 
@@ -1473,8 +1538,7 @@ fn handle_sidecar_exit(
         ExitKind::Replace => {
             eprintln!("[maximal] intentional restart — starting replacement");
             if let Err(err) = spawn_sidecar(handle) {
-                eprintln!("[shell] sidecar respawn failed: {err}");
-                send_event(handle, RuntimeEvent::State(SidecarState::Failed));
+                report_respawn_spawn_failure(handle, &err);
             }
         }
         // A clean exit signals an intentional shutdown: either kill_sidecar's
@@ -1496,13 +1560,11 @@ fn handle_sidecar_exit(
             );
             let interrupted = handle.state::<AppStatus>().get();
             let supervisor = handle.state::<CrashSupervisor>();
-            let decision = {
-                let mut history = supervisor.lock();
-                history.crashed_while(interrupted);
-                history.record_crash(now)
-            };
-            match decision {
+            let mut history = supervisor.lock();
+            history.crashed_while(interrupted);
+            match history.record_crash(now) {
                 CrashDecision::Restart { attempt, delay } => {
+                    drop(history);
                     eprintln!(
                         "[shell] sidecar stopped unexpectedly ({reason}); restart {attempt} in {delay:?}"
                     );
@@ -1513,6 +1575,17 @@ fn handle_sidecar_exit(
                     schedule_crash_restart(handle, spawn.generation, delay);
                 }
                 CrashDecision::GiveUp => {
+                    if !should_apply_give_up_effects(
+                        &history,
+                        &handle.state::<ManagedEndpoint>(),
+                        spawn.generation,
+                    ) {
+                        eprintln!(
+                            "[shell] stale crash give-up for generation {} ignored",
+                            spawn.generation
+                        );
+                        return;
+                    }
                     eprintln!("[shell] sidecar kept stopping ({reason}); not restarting it again");
                     reconcile_claude_code_revert(handle, RevertThen::Report);
                     send_event(handle, RuntimeEvent::State(SidecarState::Failed));
@@ -1572,6 +1645,38 @@ fn handle_sidecar_exit(
 /// has started a sidecar since (Retry, a deliberate restart) or the shell is
 /// quitting. The replacement goes through `spawn_generation` like every
 /// start, on the same selected port.
+fn respawn_spawn_failure_reason(err: &tauri::Error) -> String {
+    format!("could not restart the proxy: {err}")
+}
+
+fn record_respawn_spawn_failure(last_error: &LastSidecarError, err: &tauri::Error) -> String {
+    let reason = respawn_spawn_failure_reason(err);
+    last_error.set(Some(reason.clone()));
+    reason
+}
+
+fn report_respawn_spawn_failure(app: &AppHandle, err: &tauri::Error) {
+    let reason = record_respawn_spawn_failure(&app.state::<LastSidecarError>(), err);
+    eprintln!("[shell] {reason}");
+    reconcile_claude_code_revert(app, RevertThen::Report);
+    send_event(app, RuntimeEvent::State(SidecarState::Failed));
+}
+
+fn should_apply_give_up_effects(
+    _history_lock: &std::sync::MutexGuard<'_, CrashHistory>,
+    endpoint: &ManagedEndpoint,
+    crashed_generation: u64,
+) -> bool {
+    endpoint.is_latest(crashed_generation)
+}
+
+fn should_coalesce_respawn_request(
+    restarting: &SidecarRestarting,
+    stopping_generation: Option<u64>,
+) -> bool {
+    stopping_generation.is_none() && restarting.in_progress()
+}
+
 fn schedule_crash_restart(app: &AppHandle, crashed: u64, delay: Duration) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1588,12 +1693,8 @@ fn schedule_crash_restart(app: &AppHandle, crashed: u64, delay: Duration) {
             return;
         }
         if let Err(err) = spawn_generation(&app, true) {
-            let reason = format!("could not restart the proxy: {err}");
-            eprintln!("[shell] {reason}");
-            app.state::<LastSidecarError>().set(Some(reason));
+            report_respawn_spawn_failure(&app, &err);
             app.state::<CrashSupervisor>().lock().give_up();
-            reconcile_claude_code_revert(&app, RevertThen::Report);
-            send_event(&app, RuntimeEvent::State(SidecarState::Failed));
         }
     });
 }
@@ -1717,9 +1818,7 @@ fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
     let command = match (app.shell().sidecar("maximal"), app_data_dir(app)) {
         (Ok(c), Some(data_dir)) => c
             .args(["app", "claude-code", "--disable"])
-            .set_process_group(true)
-            .env("HOST", LOOPBACK_HOST)
-            .env("COPILOT_API_HOME", data_dir.as_os_str()),
+            .envs(sidecar_env(&data_dir)),
         (Ok(_), None) => {
             eprintln!("[shell] could not build claude-code revert command: the app-data directory is not resolved");
             finish(app, false);
@@ -1731,7 +1830,7 @@ fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
             return;
         }
     };
-    let (mut events, child) = match command.spawn() {
+    let (mut events, child) = match ContainedChild::spawn(command) {
         Ok(spawned) => spawned,
         Err(err) => {
             eprintln!("[shell] claude-code revert failed to start: {err}");
@@ -1769,7 +1868,7 @@ fn reconcile_claude_code_revert(app: &AppHandle, then: RevertThen) {
             }
             Err(_) => {
                 eprintln!("[shell] claude-code revert exceeded 5s; terminating it");
-                let _ = child.kill();
+                child.kill();
                 false
             }
         };
@@ -1860,12 +1959,12 @@ pub(super) fn kill_sidecar(app: &AppHandle) -> bool {
         // sidecar ~3s after a restart (the proxy would vanish from its port and
         // the whole UI would "Load failed" — the account-switch/sign-in/
         // sign-out reboot bug). Holding the specific old child here SIGKILLs
-        // only it. Dropping a CommandChild does NOT kill its process, so
+        // only it. On Unix dropping the child does NOT kill its process, so
         // leaving the slot empty until spawn_sidecar fills it is safe.
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(3));
             // No-op if the SIGTERM above already made it exit.
-            let _ = child.kill();
+            child.kill();
         });
     }
 
@@ -1901,7 +2000,7 @@ pub(super) fn kill_sidecar(app: &AppHandle) -> bool {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(3));
             // No-op if the graceful close above already made it exit.
-            let _ = child.kill();
+            child.kill();
         });
     }
     true
@@ -2174,11 +2273,20 @@ pub(super) fn respawn_sidecar(app: &AppHandle) {
     // respawn also fails before printing its own error).
     app.state::<LastSidecarError>().set(None);
 
+    // Serialize overlapping deliberate reboot requests: while one request has
+    // already begun replacing an older generation, another request with no
+    // current managed child coalesces into that in-flight replacement.
+    let restarting = app.state::<SidecarRestarting>();
+    let stopping_generation = app.state::<Sidecar>().generation();
+    if should_coalesce_respawn_request(&restarting, stopping_generation) {
+        eprintln!("[shell] sidecar respawn already in progress; coalescing request");
+        return;
+    }
+
     // Mark this exact generation as an intentional restart BEFORE SIGTERM, so
     // a replacement that exits first cannot consume the old process's handoff.
-    let stopping_generation = app.state::<Sidecar>().generation();
     if let Some(generation) = stopping_generation {
-        app.state::<SidecarRestarting>().begin(generation);
+        restarting.begin(generation);
     }
 
     // Reap the current child (healthy, hung, or mid-crash). Every replacement
@@ -2192,11 +2300,10 @@ pub(super) fn respawn_sidecar(app: &AppHandle) {
         return;
     }
     if let Some(generation) = stopping_generation {
-        app.state::<SidecarRestarting>().consume(generation);
+        restarting.consume(generation);
     }
     if let Err(err) = spawn_sidecar(app) {
-        eprintln!("[shell] sidecar respawn failed: {err}");
-        send_event(app, RuntimeEvent::State(SidecarState::Failed));
+        report_respawn_spawn_failure(app, &err);
     }
 
     // The replacement generation starts polling after its validated ready line.
@@ -2205,6 +2312,21 @@ pub(super) fn respawn_sidecar(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::extract_error_reason;
+
+    #[test]
+    fn sidecars_get_only_the_maximal_env_names() {
+        use std::ffi::OsStr;
+        use std::path::Path;
+
+        let env = super::sidecar_env(Path::new("/data/maximal"));
+        assert_eq!(
+            env,
+            [
+                ("MAXIMAL_HOST", OsStr::new("127.0.0.1")),
+                ("MAXIMAL_CONFIG_DIR", OsStr::new("/data/maximal")),
+            ]
+        );
+    }
 
     #[test]
     fn plugin_attention_becomes_one_tray_entry_per_action() {
@@ -2577,6 +2699,98 @@ mod tests {
         assert!(!failures.consume(6));
         assert!(failures.consume(7));
         assert!(!failures.consume(7));
+    }
+
+    #[test]
+    fn stale_crash_give_up_is_ignored_after_a_newer_generation_starts() {
+        use super::{should_apply_give_up_effects, AppProfile, CrashSupervisor, ManagedEndpoint};
+
+        let supervisor = CrashSupervisor::new();
+        let history = supervisor.lock();
+        let endpoints = ManagedEndpoint::new();
+        let crashed = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(
+            should_apply_give_up_effects(&history, &endpoints, crashed.generation),
+            "current generation still owns the give-up effects"
+        );
+
+        let replacement = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(replacement.generation > crashed.generation);
+        assert!(
+            !should_apply_give_up_effects(&history, &endpoints, crashed.generation),
+            "once a newer generation starts, the old crash give-up is stale"
+        );
+    }
+
+    #[test]
+    fn give_up_effects_hold_the_crash_lock_until_they_finish() {
+        use super::{should_apply_give_up_effects, AppProfile, CrashSupervisor, ManagedEndpoint};
+        use std::{sync::Arc, time::Duration};
+
+        let supervisor = Arc::new(CrashSupervisor::new());
+        let history = supervisor.lock();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let supervisor_for_reset = Arc::clone(&supervisor);
+        std::thread::spawn(move || {
+            let _ = ready_tx.send(());
+            supervisor_for_reset.reset();
+            let _ = done_tx.send(());
+        });
+
+        ready_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("reset thread started");
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(20)).is_err(),
+            "respawn reset must block while give-up work holds the crash lock"
+        );
+
+        let endpoints = ManagedEndpoint::new();
+        let crashed = endpoints.begin_generation(AppProfile::Test, false);
+        assert!(should_apply_give_up_effects(&history, &endpoints, crashed.generation));
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(20)).is_err(),
+            "lock is still held through the give-up generation check"
+        );
+
+        drop(history);
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("respawn reset unblocked once give-up finished");
+    }
+
+    #[test]
+    fn coalesces_overlapping_deliberate_respawn_requests() {
+        use super::{should_coalesce_respawn_request, SidecarRestarting};
+
+        let restarting = SidecarRestarting::new();
+        restarting.begin(41);
+
+        assert!(
+            should_coalesce_respawn_request(&restarting, None),
+            "no managed child + in-flight replacement => coalesce"
+        );
+        assert!(
+            !should_coalesce_respawn_request(&restarting, Some(41)),
+            "the request that owns generation 41 is not coalesced"
+        );
+
+        assert!(restarting.consume(41));
+        assert!(!should_coalesce_respawn_request(&restarting, None));
+    }
+
+    #[test]
+    fn deliberate_respawn_failures_record_last_sidecar_error() {
+        use super::{record_respawn_spawn_failure, LastSidecarError};
+
+        let last = LastSidecarError::new();
+        let error = tauri::Error::Anyhow(std::io::Error::other("spawn denied").into());
+        let reason = record_respawn_spawn_failure(&last, &error);
+        assert!(reason.starts_with("could not restart the proxy:"));
+        assert!(reason.contains("spawn denied"));
+        assert_eq!(last.get().as_deref(), Some(reason.as_str()));
     }
 
     #[test]

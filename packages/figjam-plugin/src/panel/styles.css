@@ -1,0 +1,377 @@
+  /* ---------- WCAG 2.2 AA contrast, measured (WCAG 2 relative luminance).
+     Surfaces and body text come from Figma's UI3 theme vars (themeColors)
+     with their documented values as fallbacks. Muted text, control borders,
+     brand fills, focus ring, danger and syntax colors are our own tokens
+     because the Figma ones fail; "was" = the failing value replaced.
+     Text needs 4.5:1; non-text UI (borders, icons, ring, chevron) 3:1.
+
+     LIGHT   bg #fff · bg-2 / bg-hover #f5f5f5 · bg-3 (drawer hover) #e6e6e6 · menu #1e1e1e
+       fg #1e1e1e (Figma rgba(0,0,0,.9))   bg 16.7 · bg-2 16.0 · bg-3 13.4
+       fg-2 #666 muted, placeholder, timestamps, hint line, chips, icons, chevrons
+                                           bg 5.74 · bg-2 5.27 · bg-3 4.60 · mark 5.09
+                                           was text-secondary rgba(0,0,0,.5) 3.95 / 3.62, tertiary #9a9a9a 2.8
+       accent-fg #0a6dc2 links             bg 5.28 · bg-2 4.84   was #0d99ff 2.99, #007be5 4.23
+       ring #0a6dc2 focus (non-text)       bg 5.28 · bg-2 4.84   was #0d99ff 2.99
+       on-accent #fff on accent #0a6dc2    5.28                  was on #0d99ff 2.99
+       danger #c22e0e                      bg 5.69 · bg-2 5.22   was #dc3412 4.24 on bg-2
+       placeholder #666 (fg-2, also when disabled: it carries status) on field bg 5.74
+       field focus border #0d99ff (Figma border-selected) vs bg 2.99
+       syntax on bg-2: key #0a6dc2 4.84 · str #0f7a3f 4.97 · num #7a3ce0 5.43 · lit #9a5200 5.38
+                                           was #14ae5c 2.66, #9747ff 4.13, #b86200 4.03
+       mark #fff1c2 behind fg 14.8
+     DARK    bg #2c2c2c · bg-2 / bg-hover #383838 · bg-3 #444
+       fg #fff                             bg 13.97 · bg-2 11.73 · bg-3 9.74
+       fg-2 #b3b3b3                        bg 6.66 · bg-2 5.59 · bg-3 4.65   was rgba(255,255,255,.4) 3.54
+       accent-fg / ring #7cc4f8            bg 7.39 · bg-2 6.20 · bg-3 5.15   was #0c8ce9 3.95
+       on-accent #fff on accent #0a6dc2    5.28                  was on #0c8ce9 3.53
+       danger #fca397                      bg 7.20 · bg-2 6.04
+       placeholder #b3b3b3 on field bg 6.66 · focus border #0c8ce9 vs bg 3.95
+       syntax on bg-2: #7cc4f8 6.20 · #79d297 6.41 · #c9a2ff 5.64 · #f3b562 6.48
+       mark #5a4a14 behind #fff 8.66
+     POPOVERS / MENUS (main ⋯ menu, model + Effort, chat-row ⋯, Settings) use
+       the panel surface in both themes, no inverted menus: fg / fg-2 / danger on
+       bg (rest) and bg-hover (hover); keyboard focus adds the ring — all pairs
+       are the bg / bg-2 columns above (light fg-2 on hover 5.27, danger 5.22;
+       dark fg-2 on hover 5.59, danger 6.04). Was #fff on #1e1e1e menus whose
+       selected row #0d99ff carried #fff at 2.99.
+     TEXT FIELDS — deliberate UI3-fidelity choice: rest borders use Figma's
+       own border var (#e6e6e6 light 1.25, #444 dark 1.43), below the 3:1
+       non-text guideline exactly as Figma's controls are. Fields stay
+       identifiable by placeholder, label and position; the 1px focus border is
+       the state indicator (light #0d99ff 2.99, a hair under 3:1; dark 3.95).
+       Disabled text uses text-disabled (#b3b3b3, exempt); the disabled
+       composer's placeholder keeps fg-2 because it carries the error.
+     Exempt: hairline dividers (--border, decorative), disabled controls.
+     Reconnect button: fg on bg-2 16.0 / 11.7; dots accent-fg on bg-2 4.84 / 6.20.
+     BRAND MARK (header; identity only, both themes): Maximal's mark, the
+       crimson rounded square with the Fraunces "m" (build/macos/app-icon.svg),
+       the "m" outlined from shell/maximal-wordmark.svg so no font is needed.
+       on-brand #f4ead4 on brand #c8334a 4.36. The square vs bg is light 5.21,
+       dark 2.68: a logo, exempt from the 3:1 non-text guideline. */
+  :root {
+    color-scheme: light;
+    --bg: var(--figma-color-bg, #ffffff);
+    --bg-2: var(--figma-color-bg-secondary, #f5f5f5);
+    --bg-3: var(--figma-color-bg-tertiary, #e6e6e6);
+    --bg-hover: var(--figma-color-bg-hover, #f5f5f5);
+    --fg: var(--figma-color-text, #1e1e1e);
+    --fg-2: #666666;
+    --border: var(--figma-color-border, #e6e6e6);
+    /* UI3 text fields (UI3Kit): rest / focus / disabled straight from the theme. */
+    --field-bg: var(--figma-color-bg, #ffffff);
+    --field-border: var(--figma-color-border, #e6e6e6);
+    --field-focus: var(--figma-color-border-selected, #0d99ff);
+    --fg-disabled: var(--figma-color-text-disabled, #b3b3b3);
+    --selection: var(--figma-color-bg-selected, #e5f4ff);
+    --accent: #0a6dc2;
+    --accent-fg: #0a6dc2;
+    --ring: #0a6dc2;
+    --on-accent: #ffffff;
+    --danger: #c22e0e;
+    --mark: #fff1c2;
+    --syn-key: #0a6dc2;
+    --syn-str: #0f7a3f;
+    --syn-num: #7a3ce0;
+    --syn-lit: #9a5200;
+    /* Maximal's brand: identity only (the header mark), never text or a
+       control, and the same in both themes. */
+    --brand: #c8334a;
+    --on-brand: #f4ead4;
+    --brand-mark: 20px;
+
+    /* type: system UI (SF Pro Text/Display picked optically on macOS).
+       rem so text zoom scales it: 11/16, 12/16, 14/20, 16/24 px at 100%. */
+    --font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    --text-xs: 0.6875rem/1rem;
+    --text-sm: 0.75rem/1rem;
+    --text-base: 0.875rem/1.25rem;
+    --text-lg: 1rem/1.5rem;
+
+    /* 4px grid */
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-field: 6px;
+    --control-h: 32px;
+    --row-h: 36px;
+    --header-h: 44px;
+    --ease-out: cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+  html.figma-dark {
+    color-scheme: dark;
+    --fg-2: #b3b3b3;
+    --accent-fg: #7cc4f8;
+    --ring: #7cc4f8;
+    --danger: #fca397;
+    --mark: #5a4a14;
+    --syn-key: #7cc4f8;
+    --syn-str: #79d297;
+    --syn-num: #c9a2ff;
+    --syn-lit: #f3b562;
+  }
+  /* Outside Figma (no theme class): follow the OS. */
+  @media (prefers-color-scheme: dark) {
+    html:not(.figma-light):not(.figma-dark) {
+      color-scheme: dark;
+      --bg: #2c2c2c; --bg-2: #383838; --bg-3: #444444; --bg-hover: #383838;
+      --fg: #ffffff; --border: #444444;
+      --fg-2: #b3b3b3; --accent-fg: #7cc4f8; --ring: #7cc4f8;
+      --field-bg: #2c2c2c; --field-border: #444444; --field-focus: #0c8ce9; --fg-disabled: #757575; --selection: #2b4a63;
+      --danger: #fca397; --mark: #5a4a14;
+      --syn-key: #7cc4f8; --syn-str: #79d297; --syn-num: #c9a2ff; --syn-lit: #f3b562;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
+  body { background: var(--bg); color: var(--fg); font: var(--text-base) var(--font-family); font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
+  button, input, textarea { font: inherit; font-optical-sizing: auto; color: inherit; }
+  ::placeholder { color: var(--fg-2); opacity: 1; }
+  .sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+  /* Text fields (UI3): theme bg + 1px theme border at rest; focus = 1px
+     selected-border (the one focus indicator, never an outline); disabled =
+     same border, disabled text. Placeholders stay fg-2 even when disabled
+     because they carry connection state. */
+  input:not([type="checkbox"]), textarea { background: var(--field-bg); color: var(--fg); border: 1px solid var(--field-border); border-radius: var(--r-field); padding: 0 var(--space-2); outline: none; }
+  input:not([type="checkbox"]):focus, textarea:focus { border-color: var(--field-focus); }
+  input:not([type="checkbox"]):focus-visible, textarea:focus-visible { outline: none; }
+  input:disabled, textarea:disabled { color: var(--fg-disabled); cursor: not-allowed; }
+  input::selection, textarea::selection { background: var(--selection); }
+  input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+
+  button { border: 0; background: none; border-radius: var(--r-sm); padding: 0 var(--space-2); cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  /* Keyboard ring for buttons, menu items, checkboxes, summaries. */
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  :focus:not(:focus-visible) { outline: none; }
+  [hidden] { display: none !important; }
+  svg { display: block; flex: none; }
+  .icon { width: var(--control-h); height: var(--control-h); padding: 0; display: inline-grid; place-items: center; color: var(--fg-2); }
+  .icon:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+  .round { width: var(--control-h); height: var(--control-h); padding: 0; border-radius: 50%; display: inline-grid; place-items: center; background: var(--accent); color: var(--on-accent); flex: none; }
+  .round:focus-visible { outline-offset: 2px; }
+  .round.stop { background: var(--fg); color: var(--bg); }
+  /* Maximal down: the send button becomes Reconnect (dots while retrying). */
+  .round.reconnect { background: var(--bg-2); color: var(--fg); }
+  .round.reconnect:hover { background: var(--bg-3); }
+  .round.reconnect[aria-disabled="true"] { cursor: progress; }
+  .spacer { flex: 1; }
+
+  /* ---------- layout: header / stage. The stage clips a stack (conversation
+     + composer, then the chats list) that slides up to reveal the chats. */
+  #app { position: relative; height: 100%; display: flex; flex-direction: column; }
+  #stage { flex: 1; min-height: 0; position: relative; overflow: hidden; overflow: clip; }
+  #stack { position: absolute; left: 0; right: 0; top: 0; height: 100%; }
+  #convo { height: 100%; display: flex; flex-direction: column; }
+
+  /* ---------- chats (below the fold) */
+  #chats { height: calc(100% - var(--composer-h, 160px)); display: flex; flex-direction: column; padding: var(--space-3) var(--space-4) 0; }
+  #search { flex: none; width: 100%; min-height: var(--control-h); }
+  .chats-label { color: var(--fg-2); font: var(--text-sm) var(--font-family); padding: var(--space-2) var(--space-2) 0; }
+  #chatList { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-1) 0 var(--space-2); }
+  .chat-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); }
+  .chat-row:last-child { border-bottom: 0; }
+  .chat-row:hover, .chat-row.active { background: var(--bg-hover); }
+  .chat-row.active .t { font-weight: 600; }
+  .chat-row .open { flex: 1; min-width: 0; min-height: var(--row-h); text-align: left; padding: var(--space-3) var(--space-2); display: flex; flex-direction: column; border-radius: 0; }
+  .chat-row .t { font: var(--text-base) var(--font-family); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat-row .s { color: var(--fg-2); font: var(--text-sm) var(--font-family); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .chat-row .s mark { background: var(--mark); color: inherit; border-radius: var(--r-sm); }
+  /* Hidden with opacity, not visibility, so it stays in the tab order. */
+  .chat-row .more { opacity: 0; width: 28px; height: 28px; margin: var(--space-1); }
+  .chat-row:hover .more, .chat-row:focus-within .more, .chat-row .more[aria-expanded="true"] { opacity: 1; }
+  .chat-row input { flex: 1; min-width: 0; margin: var(--space-1) 0; min-height: var(--control-h); }
+  .nav-empty { color: var(--fg-2); padding: var(--space-3) var(--space-2); }
+
+  /* Scrollbars: fixed gutter, thumb only while hovering or scrolling. No
+     scrollbar-color here: it turns off the ::-webkit-scrollbar styling. */
+  .scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroll::-webkit-scrollbar-track { background: transparent; }
+  .scroll::-webkit-scrollbar-thumb { background-color: transparent; border: 2px solid transparent; border-radius: 4px; background-clip: padding-box; }
+  .scroll:hover::-webkit-scrollbar-thumb, .scroll.scrolling::-webkit-scrollbar-thumb { background-color: rgba(128, 128, 128, 0.45); }
+
+  /* ---------- header */
+  header { min-height: var(--header-h); flex: none; display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2); border-bottom: 1px solid var(--border); }
+  /* Maximal's mark, once per window beside the title. Self-contained SVG
+     (no font, image or network); fills come from the brand tokens. */
+  .brand-mark { flex: none; display: block; width: var(--brand-mark); height: var(--brand-mark); margin: 0 var(--space-1); }
+  .brand-mark rect { fill: var(--brand); }
+  .brand-mark path { fill: var(--on-brand); }
+  #chatTitle { flex: 1; min-width: 0; display: block; min-height: var(--control-h); padding: 0 var(--space-2); font: var(--text-base) var(--font-family); font-weight: 500; color: var(--fg); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: text; }
+  #chatTitle:hover { background: var(--bg-hover); }
+  #titleInput { flex: 1; min-width: 0; min-height: var(--control-h); font-weight: 500; }
+
+  /* ---------- popovers / menus */
+  .pop { position: absolute; z-index: 30; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: var(--r-lg); padding: var(--space-2) 0; box-shadow: 0 4px 16px rgba(0,0,0,0.2), 0 2px 8px rgba(0,0,0,0.15); min-width: 160px; max-width: calc(100vw - var(--space-4)); }
+  .pop .item { display: flex; align-items: center; gap: var(--space-2); width: calc(100% - var(--space-4)); min-height: var(--row-h); margin: 0 var(--space-2); padding: var(--space-1) var(--space-2); text-align: left; color: var(--fg); border-radius: var(--r-sm); overflow-wrap: anywhere; }
+  .pop .item:hover, .pop .item:focus { background: var(--bg-hover); }
+  .pop .item .check { width: 12px; flex: none; }
+  .pop .item .sub { margin-left: auto; color: var(--fg-2); font: var(--text-sm) var(--font-family); white-space: nowrap; }
+  .pop .item.danger { color: var(--danger); }
+  .pop .sep { height: 1px; margin: var(--space-2) 0; background: var(--border); }
+  .pop .label { padding: var(--space-1) var(--space-4); color: var(--fg-2); font: var(--text-sm) var(--font-family); }
+  #settingsPop { left: var(--space-2); top: var(--header-h); width: min(320px, calc(100% - var(--space-4))); max-height: calc(100% - var(--header-h) - var(--space-2)); overflow-y: auto; padding: var(--space-5); }
+  #settingsPop h2 { font: var(--text-base) var(--font-family); font-weight: 600; margin: 0; }
+  /* Labels sit above their fields so they reflow at any text size. */
+  .field { display: grid; gap: var(--space-1); margin-top: var(--space-4); }
+  .field input { min-width: 0; min-height: var(--control-h); }
+  .check-row { display: flex; gap: var(--space-2); align-items: flex-start; margin-top: var(--space-4); cursor: pointer; }
+  .check-row input { margin: var(--space-1) 0 0; }
+  .check-row small { display: block; color: var(--fg-2); font: var(--text-sm) var(--font-family); }
+  .bridge-row { margin: var(--space-2) 0 0 var(--space-6); }
+  /* Figma access token: write-only field + Save/Clear; status and help in fg-2 (5.74 / 6.66), link accent-fg (5.28 / 7.39), error danger. */
+  .token-row { display: flex; gap: var(--space-2); }
+  .token-row input { flex: 1; }
+  .field small { color: var(--fg-2); font: var(--text-sm) var(--font-family); }
+  .field small.error { color: var(--danger); }
+  .field a { justify-self: start; color: var(--accent-fg); font: var(--text-sm) var(--font-family); text-decoration: underline; text-underline-offset: 2px; border-radius: var(--r-sm); }
+  .field a:focus-visible { outline-offset: 2px; }
+  .pop-foot { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-5); }
+  .btn { display: inline-flex; align-items: center; min-height: var(--control-h); border: 1px solid var(--field-border); padding: var(--space-1) var(--space-3); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn:focus-visible { outline-offset: 2px; }
+
+  /* ---------- transcript */
+  #log { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-4) var(--space-2) var(--space-4) var(--space-4); display: flex; flex-direction: column; gap: var(--space-6); }
+  .msg { white-space: pre-wrap; word-wrap: break-word; }
+  .msg.user { align-self: flex-end; max-width: 85%; background: var(--bg-2); border-radius: var(--r-lg); padding: var(--space-2) var(--space-3); }
+  .msg.user.queued { opacity: 0.7; }
+  .queued-tag { display: block; margin-top: var(--space-1); color: var(--fg-2); font: var(--text-sm) var(--font-family); }
+  .msg.note { color: var(--fg-2); }
+  /* Errors: icon + "Error:" (screen readers) + color, never color alone. */
+  .msg.error { color: var(--danger); display: flex; align-items: flex-start; gap: var(--space-2); }
+  .msg.error > svg { margin-top: var(--space-1); }
+  .hint { color: var(--fg-2); margin: auto 0; text-align: center; padding: var(--space-4) var(--space-2); }
+  .dots { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; }
+  .dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent-fg); animation: dot 1.2s ease-in-out infinite; }
+  .dots i:nth-child(2) { animation-delay: 0.16s; }
+  .dots i:nth-child(3) { animation-delay: 0.32s; }
+  @keyframes dot { 0%, 70%, 100% { opacity: 0.3; transform: scale(0.8); } 35% { opacity: 1; transform: scale(1); } }
+  .live { display: flex; align-items: center; gap: var(--space-2); min-height: 24px; padding: 0 var(--space-1); color: var(--fg-2); font: var(--text-sm) var(--font-family); }
+  .live-label, .dz-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .live-t, .dz-t { flex: none; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+  .live-hint { flex: none; color: var(--fg-2); }
+  .dz { display: flex; flex-direction: column; align-items: flex-start; }
+  .dz-head { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; min-height: 24px; padding: var(--space-2) var(--space-1); color: var(--fg-2); font: var(--text-sm) var(--font-family); text-align: left; }
+  .dz-head:hover { background: var(--bg-hover); color: var(--fg); }
+  .dz-head .dots { margin-left: var(--space-1); }
+  #log .caret { flex: none; color: var(--fg-2); transition: transform 180ms var(--ease-out); }
+  .dz.open > .dz-head .caret, .thought.open .caret { transform: rotate(90deg); }
+  .dz-err { flex: none; color: var(--danger); }
+  .dz.failed > .dz-head .dz-label { color: var(--danger); }
+  .dz.pending > .dz-head { font-style: italic; }
+  .dz-body { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; margin: 0 0 0 var(--space-2); padding-left: var(--space-2); border-left: 1px solid var(--border); }
+  .dz-body[hidden] { display: none; }
+  .call > .dz-body { align-items: stretch; padding-bottom: var(--space-2); }
+  .thought { display: flex; align-items: flex-start; gap: var(--space-1); max-width: 100%; min-height: 24px; padding: var(--space-1); color: var(--fg-2); font: var(--text-sm) var(--font-family); text-align: left; }
+  .thought:hover { background: var(--bg-hover); }
+  .thought-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: text; }
+  .thought-wrap { display: flex; align-items: flex-start; gap: var(--space-1); max-width: 100%; }
+  .thought-wrap.open .thought-text { display: none; }
+  .thought-md { flex: 1; min-width: 0; padding: var(--space-1); color: var(--fg-2); font: var(--text-sm) var(--font-family); }
+  .thought-md :is(h3, h4) { font: 600 var(--text-sm) var(--font-family); }
+  .thought-md[hidden] { display: none; }
+
+  /* ---------- markdown */
+  .msg.md { white-space: normal; }
+  .md { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+  .md :where(p, h3, h4, ul, ol, li, blockquote, hr, pre, table) { margin: 0; }
+  .md > * + *, .md blockquote > * + *, .md li > * + * { margin-top: var(--space-2); }
+  .md > * + :is(h3, h4) { margin-top: var(--space-3); }
+  .md h3 { font: 600 var(--text-lg) var(--font-family); }
+  .md h4 { font: 600 var(--text-base) var(--font-family); }
+  .md :is(ul, ol) { padding-left: var(--space-5); }
+  .md li + li, .md li > :is(ul, ol) { margin-top: var(--space-1); }
+  .md a { color: var(--accent-fg); text-decoration: underline; text-underline-offset: 2px; }
+  .md code { font-family: var(--font-mono); font-size: 0.75rem; background: var(--bg-2); border-radius: var(--r-sm); padding: 0 var(--space-1); }
+  .md blockquote { border-left: 2px solid var(--border); padding-left: var(--space-3); color: var(--fg-2); }
+  .md hr { border: 0; border-top: 1px solid var(--border); }
+  .md-code { position: relative; }
+  .md-code pre { overflow-x: auto; background: var(--bg-2); border-radius: var(--r-md); padding: var(--space-2) var(--space-3); font: var(--text-sm) var(--font-mono); white-space: pre; overflow-wrap: normal; }
+  .md-code pre code { background: none; padding: 0; font-size: inherit; }
+  .md-copy { position: absolute; top: var(--space-1); right: var(--space-1); width: 24px; height: 24px; padding: 0; display: inline-grid; place-items: center; background: var(--bg); color: var(--fg-2); border: 1px solid var(--border); opacity: 0; }
+  .md-code:hover .md-copy, .md-copy:focus-visible, .md-code pre:focus-visible + .md-copy { opacity: 1; }
+  .md-copy:hover { color: var(--fg); }
+  @media (hover: none) { .md-copy { opacity: 1; } }
+  .md-table { overflow-x: auto; }
+  .md table { border-collapse: collapse; overflow-wrap: normal; }
+  .md :is(th, td) { border: 1px solid var(--border); padding: var(--space-1) var(--space-2); text-align: left; vertical-align: top; }
+  .md th { font-weight: 600; background: var(--bg-2); }
+  .thought .caret { margin-top: var(--space-1); }
+  .io { display: flex; flex-direction: column; gap: var(--space-1); padding-top: var(--space-1); }
+  .io-title { color: var(--fg-2); font: var(--text-xs) var(--font-family); font-weight: 500; }
+  .io pre { margin: 0; max-height: 320px; overflow: auto; padding: var(--space-2); background: var(--bg-2); border-radius: var(--r-md); font: var(--text-xs) var(--font-mono); white-space: pre-wrap; word-break: break-word; }
+  .io .more { align-self: flex-start; min-height: 24px; padding: 0 var(--space-1); color: var(--accent-fg); font: var(--text-sm) var(--font-family); }
+  .io .more:hover { background: var(--bg-hover); }
+  .io img { display: block; align-self: flex-start; max-width: 100%; max-height: 160px; object-fit: contain; background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--r-md); }
+  .j-k { color: var(--syn-key); }
+  .j-s { color: var(--syn-str); }
+  .j-n { color: var(--syn-num); }
+  .j-b { color: var(--syn-lit); }
+  .answer { display: flex; flex-direction: column; gap: var(--space-1); }
+  .msg-foot { display: flex; align-items: center; gap: var(--space-1); color: var(--fg-2); font: var(--text-xs) var(--font-family); }
+  .msg-foot button { width: 24px; height: 24px; padding: 0; display: inline-grid; place-items: center; color: var(--fg-2); margin-left: calc(-1 * var(--space-1)); }
+  .msg-foot button:hover { background: var(--bg-hover); color: var(--fg); }
+  .spin { width: 12px; height: 12px; border: 2px solid var(--fg-2); border-top-color: transparent; border-radius: 50%; animation: rot 0.7s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+
+  /* ---------- composer: the box is the single focus indicator for the textarea */
+  .composer { flex: none; padding: 0 var(--space-4); background: var(--bg); }
+  /* Hint line: only when it says something; otherwise it folds to 0 (the
+     top margin stays as the gap above the box). Height eases, no jump. */
+  .ctx { display: flex; align-items: center; gap: var(--space-1); height: 1.5rem; min-height: 24px; overflow: hidden; margin: var(--space-2) 0; padding: 0 var(--space-1) 0 var(--space-2); color: var(--fg-2); font: var(--text-sm) var(--font-family); transition: height 180ms var(--ease-out), min-height 180ms var(--ease-out), margin-bottom 180ms var(--ease-out), opacity 140ms var(--ease-out); }
+  .ctx.empty { height: 0; min-height: 0; margin-bottom: 0; opacity: 0; }
+  .ctx.on { color: var(--fg); }
+  #ctx { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ctxX { width: 24px; height: 24px; padding: 0; display: inline-grid; place-items: center; color: var(--fg-2); flex: none; }
+  #ctxX:hover { background: var(--bg-hover); color: var(--fg); }
+  .box { border: 1px solid var(--field-border); border-radius: var(--r-field); background: var(--field-bg); display: flex; flex-direction: column; }
+  .box:has(#prompt:focus) { border-color: var(--field-focus); }
+  .box:has(#prompt:disabled) { cursor: not-allowed; }
+  #prompt { border: 0; border-radius: var(--r-field) var(--r-field) 0 0; resize: none; min-height: 48px; max-height: 160px; padding: var(--space-3) var(--space-4) var(--space-2); background: transparent; }
+  #prompt:focus, #prompt:focus-visible { border: 0; outline: none; }
+  .box-row { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2) var(--space-2) var(--space-3); min-width: 0; }
+  /* Model chip: full label, or (idle) a sparkles icon button. The spacer to
+     its left absorbs the width change, so its right edge and Send stay put. */
+  #modelBtn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: flex-end; min-height: var(--control-h); color: var(--fg-2); font: var(--text-sm) var(--font-family); padding: 0 var(--space-2); min-width: 0; white-space: nowrap; }
+  #modelBtn .chip-text { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+  #modelBtn #modelLabel { overflow: hidden; text-overflow: ellipsis; }
+  #modelBtn .chip-icon { position: absolute; right: var(--space-2); top: 50%; margin-top: -8px; opacity: 0; pointer-events: none; }
+  #modelBtn.iconic { width: var(--control-h); flex: none; }
+  #modelBtn.iconic .chip-text { opacity: 0; }
+  #modelBtn.iconic .chip-icon { opacity: 1; }
+  #modelBtn:hover { background: var(--bg-hover); color: var(--fg); }
+  /* UI3 bottom drawer handle: full-bleed bar on the panel's bottom edge while
+     the chats are closed (chevron up); the drawer's top edge once open (down). */
+  .drawer { display: grid; place-items: center; width: calc(100% + 2 * var(--space-4)); height: 24px; margin: var(--space-3) calc(-1 * var(--space-4)) 0; padding: 0; background: var(--bg-2); color: var(--fg-2); border-top: 1px solid var(--border); border-radius: 0 0 var(--r-lg) var(--r-lg); }
+  .drawer[aria-expanded="true"] { border-radius: 0; border-bottom: 1px solid var(--border); }
+  .drawer:hover { background: var(--bg-3); color: var(--fg); }
+  .drawer svg { transition: transform 160ms var(--ease-out); }
+  .drawer[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+  /* ---------- compact bar (48px; 32px controls leave 8px above/below) */
+  #compact { display: none; height: 100%; align-items: center; gap: var(--space-2); padding: 0 var(--space-2) 0 var(--space-3); }
+  body.compact #app { display: none; }
+  body.compact #compact { display: flex; }
+  #cprompt { flex: 1; min-width: 0; height: var(--control-h); }
+  #cactivity { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg-2); }
+  /* Unread: something happened while collapsed (non-color cue: the dot + label). */
+  #expand { position: relative; }
+  #expand.unread::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-fg); }
+
+  /* Pointer-only resize corner (24px target). Keyboard users have Collapse /
+     Expand; Figma's own window frame also resizes. */
+  #grip { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; display: grid; place-items: center; cursor: nwse-resize; z-index: 25; color: var(--fg-2); touch-action: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+    .dots i { opacity: 0.7; }
+  }

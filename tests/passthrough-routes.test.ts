@@ -25,7 +25,7 @@ import { tokenUsageRoute } from "~/routes/token-usage/route"
 
 import { startTestGateway, type TestGateway } from "./helpers/plugins"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 
 const originalFetch = globalThis.fetch
 const originalState = {

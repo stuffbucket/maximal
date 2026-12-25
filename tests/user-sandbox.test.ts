@@ -32,7 +32,7 @@ describe("test user sandbox", () => {
       "const names = [",
       '  "HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME",',
       '  "XDG_CACHE_HOME", "XDG_STATE_HOME", "APPDATA", "LOCALAPPDATA",',
-      '  "COPILOT_API_HOME", "CLAUDE_CONFIG_DIR", "MISE_CONFIG_DIR",',
+      '  "MAXIMAL_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "MISE_CONFIG_DIR",',
       '  "MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR",',
       '  "TMPDIR", "TMP", "TEMP",',
       "]",

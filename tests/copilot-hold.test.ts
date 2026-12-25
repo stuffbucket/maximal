@@ -175,7 +175,7 @@ describe("a request that can't connect to Copilot", () => {
         startTime: started,
         userAgent: "",
         sessionAffinity: undefined,
-        parentSessionId: undefined,
+        clientHeaders: new Headers(),
         usage: {},
         // The gate already held this request for most of its window.
         copilotHoldDeadlineMs: started + 50,

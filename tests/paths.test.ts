@@ -1,6 +1,6 @@
 /**
  * Unit coverage for the app-data root resolver. Drives the pure
- * `resolveAppDir({ platform, homedir, copilotApiHome, appData })` overload so
+ * `resolveAppDir({ platform, homedir, configDir, appData })` overload so
  * the tests assert the win32 / POSIX / override convention deterministically on
  * any host without mutating `process.platform` or `process.env`.
  */
@@ -49,32 +49,32 @@ describe("resolveAppDir", () => {
     ).toBe(path.join(WIN_HOME, "AppData", "Roaming", "maximal"))
   })
 
-  it("COPILOT_API_HOME overrides on win32", () => {
+  it("MAXIMAL_CONFIG_DIR overrides on win32", () => {
     const override = String.raw`D:\custom\maximal-home`
     expect(
       resolveAppDir({
         platform: "win32",
         homedir: WIN_HOME,
         appData: WIN_APPDATA,
-        copilotApiHome: override,
+        configDir: override,
       }),
     ).toBe(override)
   })
 
-  it("COPILOT_API_HOME overrides on POSIX", () => {
+  it("MAXIMAL_CONFIG_DIR overrides on POSIX", () => {
     const override = "/srv/maximal-home"
     expect(
       resolveAppDir({
         platform: "linux",
         homedir: HOME,
-        copilotApiHome: override,
+        configDir: override,
       }),
     ).toBe(override)
   })
 
-  it("ignores a blank/whitespace COPILOT_API_HOME (falls through to default)", () => {
+  it("ignores a blank/whitespace MAXIMAL_CONFIG_DIR (falls through to default)", () => {
     expect(
-      resolveAppDir({ platform: "linux", homedir: HOME, copilotApiHome: "  " }),
+      resolveAppDir({ platform: "linux", homedir: HOME, configDir: "  " }),
     ).toBe(path.join(HOME, ".local", "share", "maximal"))
   })
 

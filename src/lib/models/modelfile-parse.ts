@@ -97,7 +97,7 @@ export function modelfileName(file: string): string | null {
 }
 
 /** One instruction: its 1-based first line, its word, and the rest of it
- *  (a `"""` value may span lines). */
+ *  (a quoted value may span lines). */
 interface Instruction {
   line: number
   word: string
@@ -105,8 +105,41 @@ interface Instruction {
 }
 
 const TRIPLE = '"""'
+const QUOTE = '"'
 
-/** Splits `text` into instructions, joining `"""` values that span lines.
+/** `rest` split into its first word and the rest. */
+function splitFirst(rest: string): [string, string] {
+  const text = rest.trimStart()
+  const space = text.search(/\s/)
+  return space === -1 ?
+      [text, ""]
+    : [text.slice(0, space), text.slice(space).trimStart()]
+}
+
+/** The quote an instruction's first line opens and leaves open: a `"""`
+ *  anywhere in it, or a `"` that starts its value without ending it. As in
+ *  Ollama, a `"` value then runs to the first line that ends with `"`. */
+function openQuote(word: string, rest: string): string | null {
+  const opens = rest.indexOf(TRIPLE)
+  if (opens !== -1) {
+    return rest.includes(TRIPLE, opens + TRIPLE.length) ? null : TRIPLE
+  }
+  // A PARAMETER's value follows its name, and a MESSAGE's its role.
+  const value =
+    word === "PARAMETER" || word === "MESSAGE" ? splitFirst(rest)[1] : rest
+  const open =
+    value.startsWith(QUOTE) && (value.length === 1 || !value.endsWith(QUOTE))
+  return open ? QUOTE : null
+}
+
+/** Whether `line` closes a value opened with `quote`. */
+function closesQuote(quote: string, line: string): boolean {
+  return quote === TRIPLE ?
+      line.includes(TRIPLE)
+    : line.trimEnd().endsWith(QUOTE)
+}
+
+/** Splits `text` into instructions, joining quoted values that span lines.
  *  On failure, `before` holds the instructions read before the bad one. */
 function instructionsOf(
   lines: ReadonlyArray<string>,
@@ -121,22 +154,26 @@ function instructionsOf(
     const word = (space === -1 ? raw : raw.slice(0, space)).toUpperCase()
     let rest = space === -1 ? "" : raw.slice(space).trim()
     const line = index + 1
-    const opens = rest.indexOf(TRIPLE)
-    if (opens !== -1 && !rest.slice(opens + TRIPLE.length).includes(TRIPLE)) {
-      // A """ value that continues on the following lines.
+    const quote = openQuote(word, rest)
+    if (quote !== null) {
+      // A quoted value that continues on the following lines.
       const parts = [rest]
       let closed = false
       while (index + 1 < lines.length) {
         index += 1
         const next = lines[index] ?? ""
         parts.push(next)
-        if (next.includes(TRIPLE)) {
+        if (closesQuote(quote, next)) {
           closed = true
           break
         }
       }
       if (!closed) {
-        return { line, message: `${word}'s """ is never closed`, before: out }
+        return {
+          line,
+          message: `${word}'s ${quote} is never closed`,
+          before: out,
+        }
       }
       rest = parts.join("\n")
     }
@@ -157,28 +194,28 @@ function instructionsOf(
   return out
 }
 
-/** A value without its `"""` or `"` quotes. */
-function unquote(value: string): string {
-  const text = value.trim()
-  if (text.startsWith(TRIPLE) && text.endsWith(TRIPLE) && text.length >= 6) {
-    return text
-      .slice(3, -3)
-      .replace(/^\r?\n/, "")
-      .replace(/\r?\n$/, "")
+/** The quote around all of `text`, if any. */
+function quoteAround(text: string): string | null {
+  if (text.length >= 6 && text.startsWith(TRIPLE) && text.endsWith(TRIPLE)) {
+    return TRIPLE
   }
-  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
-    return text.slice(1, -1)
+  if (text.length >= 2 && text.startsWith(QUOTE) && text.endsWith(QUOTE)) {
+    return QUOTE
   }
-  return text
+  return null
 }
 
-/** `rest` split into its first word and the rest. */
-function splitFirst(rest: string): [string, string] {
-  const text = rest.trimStart()
-  const space = text.search(/\s/)
-  return space === -1 ?
-      [text, ""]
-    : [text.slice(0, space), text.slice(space).trimStart()]
+/** A value without its `"""` or `"` quotes, and without the line break
+ *  just inside each quote. A backslash is kept as written: like Ollama,
+ *  Modelfiles have no escapes. */
+function unquote(value: string): string {
+  const text = value.trim()
+  const quote = quoteAround(text)
+  if (quote === null) return text
+  return text
+    .slice(quote.length, -quote.length)
+    .replace(/^\r?\n/, "")
+    .replace(/\r?\n$/, "")
 }
 
 interface Draft {
@@ -452,7 +489,7 @@ function applyInstruction(
 }
 
 /** Every name an `ALIAS` instruction gives that is a valid name. Reads
- *  instructions, not raw lines, so text inside a `"""` value claims nothing. */
+ *  instructions, not raw lines, so text inside a quoted value claims nothing. */
 function aliasesIn(instructions: ReadonlyArray<Instruction>): Array<string> {
   const aliases: Array<string> = []
   for (const { word, rest } of instructions) {

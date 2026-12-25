@@ -379,13 +379,14 @@ export type ResponsesStream = ReturnType<typeof events>
 export type CreateResponsesReturn = ResponsesResult | ResponsesStream
 
 interface ResponsesRequestOptions extends CopilotCallOptions {
+  onSerialized?: (bytes: number) => void
   vision: boolean
   initiator: Initiator
 }
 
 export const createResponses = async (
   payload: ResponsesPayload,
-  { vision, initiator, ...callOptions }: ResponsesRequestOptions,
+  { vision, initiator, onSerialized, ...callOptions }: ResponsesRequestOptions,
 ): Promise<CreateResponsesReturn> => {
   requireCopilotToken()
 
@@ -400,12 +401,18 @@ export const createResponses = async (
 
   consola.log(`<-- model: ${payload.model}`)
 
+  function serialize(value: unknown) {
+    const body = JSON.stringify(value)
+    onSerialized?.(Buffer.byteLength(body))
+    return body
+  }
+
   let response = await sendCopilotRequest(
     `${copilotBaseUrl(state)}/responses`,
     {
       method: "POST",
       headers,
-      body: JSON.stringify(payload),
+      body: serialize(payload),
     },
   )
 
@@ -431,7 +438,7 @@ export const createResponses = async (
         {
           method: "POST",
           headers,
-          body: JSON.stringify(payload),
+          body: serialize(payload),
         },
       )
     }
@@ -441,7 +448,7 @@ export const createResponses = async (
     sendCopilotRequest(`${copilotBaseUrl(state)}/responses`, {
       method: "POST",
       headers,
-      body: JSON.stringify(body),
+      body: serialize(body),
     }),
   )
 

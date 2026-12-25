@@ -1,23 +1,23 @@
 {
-  "version": "0.6.0-rc.1",
-  "notes": "https://github.com/stuffbucket/maximal/releases/tag/v0.6.0-rc.1",
-  "pub_date": "2026-11-18T21:12:34Z",
+  "version": "0.6.0-rc.2",
+  "notes": "https://github.com/stuffbucket/maximal/releases/tag/v0.6.0-rc.2",
+  "pub_date": "2026-12-15T13:04:46Z",
   "platforms": {
     "windows-x86_64-nsis": {
-      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.1/maximal-v0.6.0-rc.1-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNkMwSjhnaCtiNlFHZkxXejViVTRoUUttU0JCei9LZFRZblAyRDBOSUFpVk1aaVo4dmtKUHZHaVhJYkVVVkRtMDlybzA3cGw0UW13M1RLTXFvV2VKWkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MDM0ODU0CWZpbGU6TWF4aW1hbF8wLjYuMC1yYy4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjYuMC1yYy4xCmFyV1VwU2o0eWpYeU1tbHBLWlo1KzdXSjJnRHZ3SlRnMWZ2OW4zUEVOdHBhRGRFM1VTV1pobW5OamgwU0VYc0F0ZEkxcmtEYjgra0dwMFlBMzZqckF3PT0K"
+      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.2/maximal-v0.6.0-rc.2-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNkE0bjFWdXNZRHN6S0MrSC8vRU1DNkZJZGE5OHU0OTNGS1FXd1ppQTBXTG5TeFp3dlowR3VYK21qWjI5MGlqM09aUmlNYllvaVJCMFZqRExvUDNobUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzM5NzExCWZpbGU6TWF4aW1hbF8wLjYuMC1yYy4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjYuMC1yYy4yCk5DYzRyVk5nbkFUcEhpYnVZWVpIVEZWTUhZVmtLb0grUkNhbjdLQWNLVnhtd1V6OGkwSjR6U1hYc2srTnAyYzE5NEs2ZVZhSDRhYWxISHVyVGkxY0JnPT0K"
     },
     "windows-x86_64": {
-      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.1/maximal-v0.6.0-rc.1-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNkMwSjhnaCtiNlFHZkxXejViVTRoUUttU0JCei9LZFRZblAyRDBOSUFpVk1aaVo4dmtKUHZHaVhJYkVVVkRtMDlybzA3cGw0UW13M1RLTXFvV2VKWkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MDM0ODU0CWZpbGU6TWF4aW1hbF8wLjYuMC1yYy4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjYuMC1yYy4xCmFyV1VwU2o0eWpYeU1tbHBLWlo1KzdXSjJnRHZ3SlRnMWZ2OW4zUEVOdHBhRGRFM1VTV1pobW5OamgwU0VYc0F0ZEkxcmtEYjgra0dwMFlBMzZqckF3PT0K"
+      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.2/maximal-v0.6.0-rc.2-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNkE0bjFWdXNZRHN6S0MrSC8vRU1DNkZJZGE5OHU0OTNGS1FXd1ppQTBXTG5TeFp3dlowR3VYK21qWjI5MGlqM09aUmlNYllvaVJCMFZqRExvUDNobUFZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzM5NzExCWZpbGU6TWF4aW1hbF8wLjYuMC1yYy4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjYuMC1yYy4yCk5DYzRyVk5nbkFUcEhpYnVZWVpIVEZWTUhZVmtLb0grUkNhbjdLQWNLVnhtd1V6OGkwSjR6U1hYc2srTnAyYzE5NEs2ZVZhSDRhYWxISHVyVGkxY0JnPT0K"
     },
     "darwin-aarch64-app": {
-      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.1/maximal-v0.6.0-rc.1-darwin-arm64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNktBZFIvVEdQSEVOQnhaNzRHRXo5NHhiOWlZczEvZ3h0UHg2QlRVNjViMlBzSGFWcUhGV3M5UHgzb01aZnFxR3daU3pwYWVNWHZWaFNlMlhsVm56NFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MDM0NjU3CWZpbGU6bWF4aW1hbC12MC42LjAtcmMuMS1kYXJ3aW4tYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuNi4wLXJjLjEKd3dTd1BLY3V3N3VGanpadWo4S2JJaEttK3ZibTJuVTNEL2IrbGtnVTNmNjBKc1VuZWFrZWlRL2xPZHloTUVMd3FJZWNzZmVWc2VkK0xoUEJZTHlCRHc9PQo="
+      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.2/maximal-v0.6.0-rc.2-darwin-arm64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNlBhNUpLblVEMnQ0S0M5Zk8rZXQ1OElXWDVUMVNabS9nQjNCTitNWkVvaHdMMXFkV29zVGdwc2czSUhvTlFickRWVHBuUWgzVUhSTzdkYlgwVWFqdUFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzM5NjAxCWZpbGU6bWF4aW1hbC12MC42LjAtcmMuMi1kYXJ3aW4tYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuNi4wLXJjLjIKRUtlTHNxT0NKVTROd2Z5dktlSDZ1UVJza1NBTTlHSUN4ZWFYU1BNbGdNWjBiK0FIa1pjM3JVVVRpTG1JUU15T3F4L3Z5QTRzUFdEcnJaeVQ4UUswRGc9PQo="
     },
     "darwin-aarch64": {
-      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.1/maximal-v0.6.0-rc.1-darwin-arm64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNktBZFIvVEdQSEVOQnhaNzRHRXo5NHhiOWlZczEvZ3h0UHg2QlRVNjViMlBzSGFWcUhGV3M5UHgzb01aZnFxR3daU3pwYWVNWHZWaFNlMlhsVm56NFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MDM0NjU3CWZpbGU6bWF4aW1hbC12MC42LjAtcmMuMS1kYXJ3aW4tYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuNi4wLXJjLjEKd3dTd1BLY3V3N3VGanpadWo4S2JJaEttK3ZibTJuVTNEL2IrbGtnVTNmNjBKc1VuZWFrZWlRL2xPZHloTUVMd3FJZWNzZmVWc2VkK0xoUEJZTHlCRHc9PQo="
+      "url": "https://github.com/stuffbucket/maximal/releases/download/v0.6.0-rc.2/maximal-v0.6.0-rc.2-darwin-arm64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVURTFyRXVucmZhNlBhNUpLblVEMnQ0S0M5Zk8rZXQ1OElXWDVUMVNabS9nQjNCTitNWkVvaHdMMXFkV29zVGdwc2czSUhvTlFickRWVHBuUWgzVUhSTzdkYlgwVWFqdUFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MzM5NjAxCWZpbGU6bWF4aW1hbC12MC42LjAtcmMuMi1kYXJ3aW4tYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjAuNi4wLXJjLjIKRUtlTHNxT0NKVTROd2Z5dktlSDZ1UVJza1NBTTlHSUN4ZWFYU1BNbGdNWjBiK0FIa1pjM3JVVVRpTG1JUU15T3F4L3Z5QTRzUFdEcnJaeVQ4UUswRGc9PQo="
     }
   }
 }

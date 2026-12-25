@@ -9,7 +9,7 @@
 # Usage:
 #   MAXIMAL_API_KEY=... bash capture-fixture.sh [--port 4141] \
 #     [--path /settings/api/models] --out <file>
-#   bash capture-fixture.sh --out shell/tests/fixtures/models.json
+#   bash capture-fixture.sh --out tests/fixtures/models.json
 set -euo pipefail
 
 PORT=4141

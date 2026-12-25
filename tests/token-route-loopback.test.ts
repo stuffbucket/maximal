@@ -12,7 +12,7 @@
  * read the secret: the route is gone, so the request 404s. Merely
  * adding `/token` to `loopbackOnlyPaths` would NOT have blocked such a
  * caller (that list only *relaxes* auth for loopback callers — see
- * src/lib/request-auth.ts), which is why deletion is the correct fix.
+ * src/lib/auth/request-auth.ts), which is why deletion is the correct fix.
  *
  * In-process `server.request(...)` carries no socket, so
  * `defaultGetRequestIp` resolves to null → the caller is treated as

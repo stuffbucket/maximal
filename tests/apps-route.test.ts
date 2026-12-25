@@ -3,7 +3,7 @@
  *
  * Config comes from the REAL `~/lib/config/config`, which the global preload
  * (tests/test-setup.ts) has already redirected to a throwaway
- * COPILOT_API_HOME temp dir — so getConfig/writeConfig round-trip through a
+ * MAXIMAL_CONFIG_DIR temp dir — so getConfig/writeConfig round-trip through a
  * temp `config.json`, never the user's real config.
  *
  * Path isolation without leak-prone module mocks:

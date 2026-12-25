@@ -6,6 +6,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+import { readMaximalEnv } from "~/lib/platform/maximal-env"
+
 const WORKTREE_ID_FILE = "maximal-worktree-id"
 const WORKTREE_ID_PATTERN = /^[a-f0-9]{12}$/
 const SESSION_SENTINEL_FILE = "session-running"
@@ -167,7 +169,7 @@ export function resolveDevProfile(
   // A D-Bus service-name component cannot start with a digit. Prefix the
   // random hexadecimal worktree ID so Linux's single-instance plugin accepts it.
   const identifier = `co.stuffbucket.maximal.dev.maximal-${worktreeId}`
-  const explicitHome = env.COPILOT_API_HOME?.trim()
+  const explicitHome = readMaximalEnv("MAXIMAL_CONFIG_DIR", env)
   return {
     home: explicitHome || resolveTauriAppDataDir(identifier, system),
     identifier,
@@ -235,7 +237,7 @@ export function discoverRunningAppDev(
   }
 
   const profile = resolveDevProfile(env, worktreeId)
-  const explicitHome = env.COPILOT_API_HOME?.trim()
+  const explicitHome = readMaximalEnv("MAXIMAL_CONFIG_DIR", env)
   const home = explicitHome ? path.resolve(repoRoot, explicitHome) : profile.home
   const session = readPriorSession(home, profile.identifier)
   if (!session || !isAlive(session.pid)) return undefined
@@ -325,7 +327,7 @@ export function prepareAppDev(
   repoRoot: string,
 ): PreparedAppDev {
   const profile = resolveDevProfile(env, resolveWorktreeId(repoRoot))
-  const explicitHome = env.COPILOT_API_HOME?.trim()
+  const explicitHome = readMaximalEnv("MAXIMAL_CONFIG_DIR", env)
   const home = explicitHome ? path.resolve(repoRoot, explicitHome) : profile.home
   const configPath = path.join(repoRoot, DEV_CONFIG_RELATIVE_PATH)
   mkdirSync(path.dirname(configPath), { recursive: true })
@@ -338,11 +340,8 @@ export function prepareAppDev(
     ...profile,
     home,
     configPath,
-    // Do not manufacture a default COPILOT_API_HOME. Tauri and the shell own
+    // Do not manufacture a default MAXIMAL_CONFIG_DIR. Tauri and the shell own
     // that location; an explicit relative override is made launch-independent.
-    env:
-      explicitHome ?
-        { ...env, COPILOT_API_HOME: home }
-      : { ...env },
+    env: explicitHome ? { ...env, MAXIMAL_CONFIG_DIR: home } : { ...env },
   }
 }

@@ -7,7 +7,7 @@
  * account). The old behaviour ran signOut()+unlink; these tests guard that a
  * rejection can never delete the saved credential.
  *
- * Registry/token paths are isolated to a temp COPILOT_API_HOME by the global
+ * Registry/token paths are isolated to a temp MAXIMAL_CONFIG_DIR by the global
  * test preload (tests/test-setup.ts), so the real registry is never touched. We
  * still stub fs.unlink so an assertion can prove it is never called on the
  * token path.

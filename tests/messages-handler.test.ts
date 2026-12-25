@@ -554,3 +554,119 @@ afterAll(async () => {
   await mock.module("~/lib/platform/utils", () => actualUtilsModule)
   await mock.module("~/routes/messages/api-flows", () => actualApiFlowsModule)
 })
+
+// An Anthropic `file` image source names an upload on Anthropic's Files API,
+// which no upstream behind a translated transport can read. The handler
+// refuses it with a plain 400 before a hold is taken or a stream starts. Native
+// Messages forwards the block untouched, so it is not refused there.
+const FILE_SOURCE = { type: "file", file_id: "file_abc" }
+const URL_SOURCE = { type: "url", url: "https://example.com/shot.png" }
+
+const withImage = (source: unknown, extra: object = {}) =>
+  createPayload({
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "what is this?" },
+          { type: "image", source },
+        ],
+      },
+    ],
+    ...extra,
+  } as Partial<AnthropicMessagesPayload>)
+
+const postPayload = (body: unknown) =>
+  createApp().request("/", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
+
+const expectFileRefused = async (response: Response) => {
+  expect(response.status).toBe(400)
+  const body = (await response.json()) as {
+    type: string
+    error: { type: string; message: string }
+  }
+  expect(body.type).toBe("error")
+  expect(body.error.type).toBe("invalid_request_error")
+  expect(body.error.message).toContain("file_abc")
+  expect(handleWithMessagesApi).not.toHaveBeenCalled()
+  expect(handleWithResponsesApi).not.toHaveBeenCalled()
+  expect(handleWithChatCompletions).not.toHaveBeenCalled()
+}
+
+describe("Anthropic file image sources", () => {
+  test("refuses a file source on the Responses transport", async () => {
+    selectedModel = {
+      id: "responses-model",
+      supported_endpoints: ["/responses"],
+    }
+    await expectFileRefused(await postPayload(withImage(FILE_SOURCE)))
+  })
+
+  test("refuses a file source on the Chat Completions transport", async () => {
+    selectedModel = { id: "chat-model", supported_endpoints: [] }
+    await expectFileRefused(await postPayload(withImage(FILE_SOURCE)))
+  })
+
+  test("refuses a file source inside a tool result", async () => {
+    selectedModel = {
+      id: "responses-model",
+      supported_endpoints: ["/responses"],
+    }
+    const body = createPayload({
+      messages: [
+        {
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "call_1", name: "screenshot", input: {} },
+          ],
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "call_1",
+              content: [{ type: "image", source: FILE_SOURCE }],
+            },
+          ],
+        },
+      ],
+    } as Partial<AnthropicMessagesPayload>)
+    await expectFileRefused(await postPayload(body))
+  })
+
+  test("refuses it before the server-tool loop starts", async () => {
+    selectedModel = { id: "chat-model", supported_endpoints: [] }
+    await expectFileRefused(
+      await postPayload(
+        withImage(FILE_SOURCE, {
+          tools: [{ type: "web_search_20250305", name: "web_search" }],
+        }),
+      ),
+    )
+  })
+
+  test("forwards a file source untouched on native Messages", async () => {
+    selectedModel = {
+      id: "messages-model",
+      supported_endpoints: ["/v1/messages"],
+    }
+    const response = await postPayload(withImage(FILE_SOURCE))
+    expect(response.status).toBe(200)
+    expect(handleWithMessagesApi).toHaveBeenCalledTimes(1)
+  })
+
+  test("does not refuse a url source on a translated transport", async () => {
+    selectedModel = {
+      id: "responses-model",
+      supported_endpoints: ["/responses"],
+    }
+    const response = await postPayload(withImage(URL_SOURCE))
+    expect(response.status).toBe(200)
+    expect(handleWithResponsesApi).toHaveBeenCalledTimes(1)
+  })
+})

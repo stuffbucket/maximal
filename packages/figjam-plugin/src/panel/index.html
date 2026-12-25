@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Agent</title>
+<style>
+/* styles */
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <button class="icon" id="menuBtn" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="mainMenu"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg></button>
+    <svg class="brand-mark" viewBox="0 0 1024 1024" role="img" aria-label="Maximal" focusable="false"><rect width="1024" height="1024" rx="230"/><path transform="translate(132.34 695.55) scale(0.37031 -0.37031)" d="M569.87109375 904.0V204.5439453125Q569.87109375 165.539306640625 575.907958984375 149.7236328125Q581.94482421875 133.907958984375 596.834228515625 126.09228515625L617.497802734375 115.202880859375Q649.64990234375 96.82958984375 649.64990234375 61.935546875Q649.64990234375 0.0 575.046142578125 0.0H130.4609375Q91.71435546875 0.0 74.267333984375 15.5023193359375Q56.8203125 31.004638671875 56.8203125 58.0830078125Q56.8203125 77.456298828125 66.59912109375 92.013916015625Q76.3779296875 106.571533203125 98.751220703125 116.23974609375L121.267333984375 126.166015625Q136.23046875 133.0185546875 142.193603515625 149.2236328125Q148.15673828125 165.4287109375 148.15673828125 204.396484375V683.3916015625Q148.15673828125 714.543701171875 139.841064453125 727.748779296875Q131.525390625 740.953857421875 114.8203125 745.76953125L92.00927734375 752.511474609375Q71.635986328125 759.25341796875 62.3756103515625 771.8663330078125Q53.115234375 784.479248046875 53.115234375 803.8525390625Q53.115234375 827.078369140625 65.74658203125 840.6728515625Q78.3779296875 854.267333984375 113.27197265625 867.7880859375L341.0966796875 954.525390625Q390.54833984375 973.898681640625 421.08984375 982.5853271484375Q451.63134765625 991.27197265625 480.74658203125 991.27197265625Q524.382568359375 991.27197265625 547.1268310546875 966.5277099609375Q569.87109375 941.783447265625 569.87109375 904.0ZM534.166015625 660.66357421875 475.86181640625 722.74658203125 506.15673828125 751.04150390625Q645.940185546875 884.824951171875 747.218994140625 937.9747314453125Q848.497802734375 991.12451171875 934.981689453125 991.12451171875Q1067.433349609375 991.12451171875 1146.1038818359375 903.8226318359375Q1224.7744140625 816.520751953125 1224.7744140625 674.1474609375V204.1015625Q1224.7744140625 165.1337890625 1230.7191162109375 149.50244140625Q1236.663818359375 133.87109375 1251.442626953125 126.09228515625L1271.590087890625 115.276611328125Q1303.81591796875 96.82958984375 1303.81591796875 61.935546875Q1303.81591796875 0.0 1229.064697265625 0.0H798.253662109375Q723.79736328125 0.0 723.79736328125 61.935546875Q723.79736328125 96.82958984375 755.949462890625 115.202880859375L776.170654296875 126.0185546875Q791.28125 133.907958984375 797.28125 149.79736328125Q803.28125 165.686767578125 803.28125 204.91259765625V614.884765625Q803.28125 678.479248046875 776.28125 710.5345458984375Q749.28125 742.58984375 696.686767578125 742.58984375Q663.576171875 742.58984375 630.3157958984375 729.6451416015625Q597.055419921875 716.700439453125 569.202880859375 691.774169921875ZM1189.14306640625 660.66357421875 1130.8388671875 722.74658203125 1160.91259765625 751.2626953125Q1297.295166015625 879.7880859375 1394.131591796875 935.456298828125Q1490.968017578125 991.12451171875 1573.07861328125 991.12451171875Q1701.60400390625 991.12451171875 1774.772216796875 903.341064453125Q1847.9404296875 815.5576171875 1860.9404296875 674.07373046875L1906.788330078125 204.2490234375Q1910.714599609375 165.170654296875 1914.7698974609375 149.0208740234375Q1918.8251953125 132.87109375 1933.60400390625 126.0185546875L1955.60400390625 116.166015625Q1977.9404296875 106.497802734375 1987.6639404296875 91.97705078125Q1997.387451171875 77.456298828125 1997.387451171875 58.0830078125Q1997.387451171875 30.9677734375 1979.9588623046875 15.48388671875Q1962.5302734375 0.0 1923.820556640625 0.0H1474.788330078125Q1400.33203125 0.0 1400.33203125 61.935546875Q1400.33203125 96.82958984375 1432.484130859375 115.202880859375L1452.705322265625 126.0185546875Q1467.81591796875 133.907958984375 1475.779052734375 149.834228515625Q1483.7421875 165.760498046875 1479.81591796875 205.06005859375L1441.37353515625 614.884765625Q1435.447265625 678.479248046875 1410.8919677734375 710.5345458984375Q1386.336669921875 742.58984375 1335.5947265625 742.58984375Q1307.7421875 742.58984375 1278.6292724609375 728.700439453125Q1249.516357421875 714.81103515625 1223.958740234375 691.995361328125Z"/></svg>
+    <button id="chatTitle" title="Rename chat">New chat</button>
+    <button class="icon" id="collapse" title="Collapse to a bar" aria-label="Collapse to a bar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5L7 7M7 3v4H3M13.5 13.5L9 9M9 13V9h4"/></svg></button>
+  </header>
+  <div id="stage">
+    <div id="stack">
+      <div id="convo">
+        <div id="log" class="scroll" role="log" aria-live="polite" aria-label="Conversation"></div>
+        <footer class="composer" id="composer">
+          <div class="ctx empty" id="ctxRow"><span id="ctx"></span><button type="button" id="ctxX" hidden></button></div>
+          <div class="box">
+            <textarea id="prompt" rows="2" aria-label="Message" placeholder="Ask the agent to work on this board…"></textarea>
+            <div class="box-row">
+              <span class="spacer"></span>
+              <button id="modelBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="modelMenu" aria-label="Model: none"><span class="chip-text" aria-hidden="true"><span id="modelLabel">No model</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3.5 5l2.5 2.5L8.5 5"/></svg></span><svg class="chip-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6.5 4.5Q7.1 8.9 11.5 9.5Q7.1 10.1 6.5 14.5Q5.9 10.1 1.5 9.5Q5.9 8.9 6.5 4.5Z"/><path d="M12 1.25Q12.33 3.67 14.75 4Q12.33 4.33 12 6.75Q11.67 4.33 9.25 4Q11.67 3.67 12 1.25Z"/><path d="M13 10.75Q13.21 12.29 14.75 12.5Q13.21 12.71 13 14.25Q12.79 12.71 11.25 12.5Q12.79 12.29 13 10.75Z"/></svg></button>
+              <button class="round" id="go" title="Send (↩)" aria-label="Send"></button>
+            </div>
+          </div>
+          <button type="button" class="drawer" id="chatsHandle" aria-expanded="false" aria-controls="chats" aria-label="Show chats" title="Chats"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5l3-3 3 3"/></svg></button>
+        </footer>
+      </div>
+      <section id="chats" aria-label="Chats" inert>
+        <input id="search" type="search" placeholder="Search this board's chats" spellcheck="false" aria-label="Search chats" />
+        <div class="chats-label" id="navLabel" hidden></div>
+        <div id="chatList" class="scroll"></div>
+      </section>
+    </div>
+  </div>
+  <div id="mainMenu" class="pop" hidden role="menu">
+    <button class="item" id="newChat" role="menuitem">New chat</button>
+    <button class="item" id="menuChats" role="menuitem">Chats</button>
+    <button class="item" id="menuSettings" role="menuitem">Settings…</button>
+    <div class="sep" id="versionSep" role="separator" hidden></div>
+    <div class="label" id="version" role="none" hidden></div>
+  </div>
+  <div id="settingsPop" class="pop" hidden role="dialog" aria-modal="false" aria-labelledby="settingsTitle">
+    <h2 id="settingsTitle">Settings</h2>
+    <label class="field"><span>Maximal</span><input id="baseUrl" spellcheck="false" /></label>
+    <label class="field"><span>API key</span><input id="apiKey" type="password" placeholder="Only if required" spellcheck="false" /></label>
+    <label class="check-row"><input type="checkbox" id="remote" /><span>Let Claude Code drive this board<small id="bridgeStatus">Connects to the bridge Maximal reports</small></span></label>
+    <div class="bridge-row"><button type="button" class="btn" id="bridgeAct" hidden></button></div>
+    <label class="check-row"><input type="checkbox" id="allowRunCode" /><span>Allow run_code<small>Agents may run arbitrary Plugin API code on this board</small></span></label>
+    <div class="field" role="group" aria-labelledby="figmaTokenLabel">
+      <label id="figmaTokenLabel" for="figmaToken">Figma access token</label>
+      <div class="token-row">
+        <input id="figmaToken" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a token" aria-describedby="figmaTokenStatus figmaTokenHelp" />
+        <button type="button" class="btn" id="figmaTokenSave">Save</button>
+        <button type="button" class="btn" id="figmaTokenClear" hidden>Clear</button>
+      </div>
+      <small id="figmaTokenStatus" role="status">No token saved</small>
+      <small id="figmaTokenHelp">For comments. Grant file_comments:read, file_comments:write and file_content:read; the token stays on this computer in Figma's plugin storage.</small>
+      <a id="figmaTokenLink" href="https://www.figma.com/settings" title="Opens Figma's settings: Security → Personal access tokens">Create a token in Figma</a>
+    </div>
+    <div class="pop-foot"><span class="spacer"></span><button type="button" class="btn primary" id="saveSettings">Save and reconnect</button></div>
+  </div>
+  <div id="modelMenu" class="pop" hidden role="menu"></div>
+  <div id="rowMenu" class="pop" hidden role="menu">
+    <button class="item" id="rowRename" role="menuitem">Rename</button>
+    <button class="item danger" id="rowDelete" role="menuitem">Delete</button>
+  </div>
+  <div id="grip" title="Resize (drag)" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor"><path d="M12 5L5 12M12 9L9 12"/></svg></div>
+</div>
+<div id="netLive" class="sr" role="status" aria-live="polite"></div>
+<div id="compact">
+  <input id="cprompt" placeholder="Ask the agent…" spellcheck="false" aria-label="Prompt" />
+  <span id="cactivity" hidden></span>
+  <button class="round" id="cgo" title="Send" aria-label="Send"></button>
+  <button class="icon" id="expand" title="Expand" aria-label="Expand"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7L2.5 2.5M2.5 6.5v-4h4M9 9l4.5 4.5M13.5 9.5v4h-4"/></svg></button>
+</div>
+
+<script>
+/* scripts */
+</script>
+</body>
+</html>

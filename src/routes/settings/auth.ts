@@ -1,13 +1,13 @@
 /**
  * GitHub auth endpoints — /settings/api/auth/github/*.
  *
- * Thin HTTP wrappers over src/lib/auth-controller.ts. Lives under the
+ * Thin HTTP wrappers over src/lib/auth/auth-controller.ts. Lives under the
  * /settings/api prefix and inherits its auth gate (createAuthMiddleware
  * requires x-api-key / Bearer; the prefix is NOT in the unauth allowlist).
  *
  * No browser-opening, no clipboard, no blocking. The shell calls
  * /start, renders the user_code itself, then watches /status (live via
- * SSE, see ADR-0007) until the state flips to authenticated (or error).
+ * SSE) until the state flips to authenticated (or error).
  *
  * /cancel aborts an in-flight device flow WITHOUT signing out — it returns
  * to the prior signed-in account if there was one, else signed-out. /start

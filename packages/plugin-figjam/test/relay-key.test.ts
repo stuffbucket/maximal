@@ -87,6 +87,18 @@ describe("relay key lifetime", () => {
     expect(restarted[FIGJAM_RELAY_KEY_ENV]).toBe(first)
   })
 
+  test("the default profile folder is MAXIMAL_CONFIG_DIR", () => {
+    const saved = process.env.MAXIMAL_CONFIG_DIR
+    try {
+      process.env.MAXIMAL_CONFIG_DIR = root
+      expect(relayKeyPath()).toBe(path.join(root, "figjam", "relay-key"))
+    } finally {
+      if (saved === undefined)
+        Reflect.deleteProperty(process.env, "MAXIMAL_CONFIG_DIR")
+      else process.env.MAXIMAL_CONFIG_DIR = saved
+    }
+  })
+
   test("each profile has its own key", () => {
     const a = initializeFigjamRelayKey({}, { dataDir: path.join(root, "a") })
     const b = initializeFigjamRelayKey({}, { dataDir: path.join(root, "b") })

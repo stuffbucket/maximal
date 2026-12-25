@@ -73,13 +73,12 @@ const ACTIVITY_RENDER_MS = 250
  *  to the person only when no new request follows within this long. */
 const PAIR_REASK_GRACE_MS = 5000
 
-// One relay key per owning Maximal process, in memory only (see relay-key.ts).
-// Every bridge this generation starts uses it, so a Retry, a config reload or
-// a resumed handoff keeps the panels already written working, and the next
-// generation (a plugin inventory or settings reload) inherits the same key
-// from the parent. Only a new owning process (Maximal restarted) makes a new
-// key and rewrites the plugin. The copy stamped into the plugin folder opens
-// nothing once that process ends.
+// One relay key per Maximal profile, kept at `<data>/figjam/relay-key` (see
+// relay-key.ts). The owning process loads it once and every plugin generation
+// inherits it through the environment, so a Retry, a config reload, a resumed
+// handoff or a Maximal restart keeps the panels already written working. Only
+// deleting that file and restarting Maximal makes a new key. A generation
+// started without that parent falls back to a key of its own.
 let processRelayKey: string | undefined
 const relayKey = (): string => (processRelayKey ??= generationRelayKey())
 

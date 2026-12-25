@@ -106,6 +106,39 @@ afterAll(() => {
   writeConfig(originalConfig)
 })
 
+describe("GET /v1/models — input limits", () => {
+  for (const protocol of ["openai", "anthropic"]) {
+    test.each([
+      [
+        { max_prompt_tokens: 272_000, max_context_window_tokens: 400_000 },
+        272_000,
+      ],
+      [
+        { max_prompt_tokens: 400_000, max_context_window_tokens: 400_000 },
+        400_000,
+      ],
+      [{ max_context_window_tokens: 400_000 }, 400_000],
+      [{ max_prompt_tokens: 272_000 }, 272_000],
+      [{}, 0],
+    ] as const)(
+      `${protocol} reports %j as %i input tokens`,
+      async (limits, expected) => {
+        const model = richModel()
+        model.capabilities.limits = { ...limits, max_output_tokens: 32_000 }
+        setModels({ object: "list", data: [model] })
+        const res = await buildApp().request("/v1/models", {
+          headers: { "user-agent": `${protocol}/test` },
+        })
+        const { data } = (await res.json()) as { data: Array<Entry> }
+        const discriminator = protocol === "anthropic" ? "type" : "object"
+        expect(data[0]).toHaveProperty(discriminator, "model")
+        expect(data[0].max_input_tokens).toBe(expected)
+        expect(data[0].max_tokens).toBe(32_000)
+      },
+    )
+  }
+})
+
 describe("GET /v1/models — OpenAI default (no protocol signal)", () => {
   test("returns the OpenAI list shape with only OpenAI + gateway discovery fields", async () => {
     const res = await buildApp().request("/v1/models")
@@ -233,7 +266,7 @@ describe("GET /v1/models — Anthropic shape on signal", () => {
     expect(bodyBeta.data[0].type).toBe("model")
   })
 
-  test("falls back to max_prompt_tokens when max_context_window_tokens is absent and forwards description", async () => {
+  test("reports a prompt-only limit and forwards description in both formats", async () => {
     setModels({
       object: "list",
       data: [

@@ -5,7 +5,7 @@
  * suggestion is sized from the sessions it was asked about.
  *
  * Real config and usage store (the preload gives each run a temp
- * `COPILOT_API_HOME`); nothing is module-mocked.
+ * `MAXIMAL_CONFIG_DIR`); nothing is module-mocked.
  */
 
 import {
@@ -40,7 +40,7 @@ import { getNanoAiuSpend } from "~/lib/token-usage/spend"
 import { getSessionRows } from "~/lib/token-usage/store"
 import { budgetRoutes } from "~/routes/settings/budget"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const AIU = 1_000_000_000
 const at = (...parts: [number, number, number, number?, number?]): number =>
   Date.UTC(parts[0], parts[1] - 1, parts[2], parts[3] ?? 0, parts[4] ?? 0)
@@ -74,7 +74,7 @@ function recordAt(
       startTime: ms - (startedBeforeMs ?? 0),
       userAgent: "",
       sessionAffinity: undefined,
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       usage: { apiKeyLabel: label ?? null },
     },
     () => {

@@ -14,7 +14,7 @@ Put them in `<app dir>/models`, next to `config.json`. The app dir is:
 | --- | --- |
 | macOS, Linux | `~/.local/share/maximal` |
 | Windows | `%APPDATA%\maximal` |
-| Any | `COPILOT_API_HOME`, when set |
+| Any | `MAXIMAL_CONFIG_DIR`, when set |
 
 Maximal creates the folder when it starts, and watches it: a new, changed or
 removed file takes effect within a moment, without a restart. It also
@@ -48,7 +48,14 @@ names, so it blocks them too.
 The format is Ollama's, plus two things of Maximal's: `ALIAS` and
 `PARAMETER reasoning_effort` / `on_unsupported`. Instructions are
 case-insensitive, a line starting with `#` is a comment, and blank lines are
-ignored. A value may be quoted with `"` or, across lines, with `"""`.
+ignored, except inside a quoted value.
+
+A value may be quoted with `"` or `"""`, and either may span lines. A `"""`
+value ends at the next `"""`. A `"` value ends at the first line that ends
+with `"`, as in Ollama, so a `"` inside a line is part of the value. The
+quotes are removed, and so is a line break just inside either quote (Ollama
+keeps it). There are no escapes: a `\` is kept as written. A quote that is
+never closed is an error naming the line it opens on.
 
 | Instruction | Meaning |
 | --- | --- |
@@ -100,7 +107,8 @@ A file written for Ollama loads, but its `FROM` names an Ollama model, so it
 is `unavailable` until `FROM` names a Copilot model. A file exported by
 `ollama show --modelfile` starts with a `FROM` that is the path of a weights
 file, and Maximal names that line:
-`FROM "<path>" is a file path; FROM names a Copilot model id`.
+`FROM "<path>" is a file path; FROM names a Copilot model id`. With that line
+replaced by a Copilot model id, the rest of the export loads.
 
 ## Settings
 

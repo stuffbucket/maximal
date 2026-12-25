@@ -979,7 +979,7 @@ export type FigjamStage =
   | "port-in-use"
 
 const FIGJAM_PORT = 4150
-const FIGJAM_MANIFEST_PATH = "~/.local/share/copilot-api/plugins/figjam/figma-plugin/manifest.json"
+const FIGJAM_MANIFEST_PATH = "~/.local/share/maximal/plugins/figjam/figma-plugin/manifest.json"
 const FIGJAM_IMPORT_INSTRUCTIONS =
   "In the Figma desktop app: Plugins → Development → Import plugin from manifest…, then choose this file."
 /** Panels waiting to pair. `suffix` is what `pairActionIds(name)` yields. */
@@ -2094,7 +2094,7 @@ export const SCENARIOS = {
     connectors: [
       workiqDetail({
         failed:
-          "~/.local/share/copilot-api/plugins/workiq/settings.json isn’t valid JSON (Unexpected token } at line 9). Maximal left the file as it is.",
+          "~/.local/share/maximal/plugins/workiq/settings.json isn’t valid JSON (Unexpected token } at line 9). Maximal left the file as it is.",
         cached: true,
         config: null,
       }),

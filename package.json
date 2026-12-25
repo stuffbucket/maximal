@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@stuffbucket/maximal",
-  "version": "0.6.0-rc.1",
+  "version": "0.6.0-rc.2",
   "description": "Local proxy that exposes GitHub Copilot as OpenAI- and Anthropic-compatible HTTP endpoints.",
   "keywords": [
     "proxy",
@@ -36,8 +36,7 @@
     "packages/plugin-systemone",
     "packages/plugin-images",
     "packages/figjam-plugin",
-    "packages/figjam-bridge",
-    "packages/figjam-layout"
+    "packages/figjam-bridge"
   ],
   "scripts": {
     "app:build": "MAXIMAL_FORCE_SIDECAR=1 bun run app:sidecar && bun run scripts/predmg-cleanup.ts && cd shell && bun run tauri build --bundles app,dmg",
@@ -55,7 +54,8 @@
     "build:plugin-builtins": "bun run scripts/build-plugin-builtins.ts",
     "build:ui": "bun run scripts/build-ui.ts",
     "casts": "bun run scripts/find-casts.ts",
-    "casts:check": "bun run scripts/find-casts.ts --check",
+    "casts:check": "bun run scripts/find-casts.ts --check --baseline casts-baseline.json && bun run scripts/find-casts.ts --check --ratchet-only /tests/ --baseline casts-baseline.tests.json",
+    "casts:ratchet": "bun run scripts/find-casts.ts --update --baseline casts-baseline.json && bun run scripts/find-casts.ts --update --ratchet-only /tests/ --baseline casts-baseline.tests.json",
     "check:deep": "bun run check:fast && bun test && bun run plugins:test && bun run figjam:test && bun run knip",
     "check:fast": "bun run ensure:ui-embed && bun run lint:fast && bun run typecheck && bun run plugins:typecheck && bun run figjam:typecheck && bun run lint:all && bun run casts:check && bun run deps:check && bun run check:tokens",
     "check:tokens": "bun scripts/check-design-tokens.ts",
@@ -80,7 +80,6 @@
     "plugins:typecheck": "bun run --filter './packages/plugin-*' --filter './packages/connector-kit' typecheck",
     "prepare": "bun run ensure:ui-embed && simple-git-hooks && cd shell && bun install",
     "release:manual": "bumpp",
-    "render-formula": "bun scripts/sync-homebrew-formula.ts",
     "sbom": "bun scripts/sbom.ts",
     "scan:secrets": "trufflehog filesystem . --no-verification --fail --no-update --exclude-paths .trufflehog-exclude",
     "shell:test": "bun scripts/shell-test.ts",
@@ -94,8 +93,7 @@
     "test:e2e:plugins": "bun test tests/e2e-plugin-lifecycle.test.ts",
     "tokens:generate": "bun scripts/generate-css-tokens.ts",
     "typecheck": "tsc && tsc -p .claude/skills/ui-layout-verification/tsconfig.json && tsc -p .claude/skills/live-operation-smoke/tsconfig.json",
-    "ui:harness": "bun run build:ui && bun run scripts/ui-harness.ts",
-    "verify:build": "bun scripts/dev/verify-build.ts"
+    "ui:harness": "bun run build:ui && bun run scripts/ui-harness.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "bunx lint-staged",

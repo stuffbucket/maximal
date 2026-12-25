@@ -1,6 +1,6 @@
 /**
- * Settings event bus (ADR-0007) — the producer side of the shell's live
- * update channel. Replaces the shell's per-section poll loops: instead of
+ * Settings event bus — the producer side of the shell's live
+ * update channel. Instead of
  * the Tauri webview re-fetching `/settings/api/*` every couple of seconds,
  * the sidecar pushes a typed event the instant observable state changes and
  * the shell renders it.
@@ -13,7 +13,7 @@
  *
  * Initial scope is `auth.changed` (the sign-in smoothness win). The map is
  * shaped to grow — accounts.changed, apps.changed, clients.changed,
- * upstream.rejection, boot.state — per ADR-0007's event list, each payload
+ * upstream.rejection, boot.state — each payload
  * being the same shape its corresponding GET endpoint returns.
  */
 

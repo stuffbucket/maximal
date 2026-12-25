@@ -38,7 +38,9 @@ export function AppsPanel(): JSX.Element {
                   <th scope="col">{t("apps-col-harness")}</th>
                   <th scope="col">{t("apps-col-type")}</th>
                   <th scope="col" className="harnesses__status-heading">
-                    {t("apps-col-status")}
+                    <span className="harnesses__status-label">
+                      {t("apps-col-status")}
+                    </span>
                   </th>
                 </tr>
               </thead>

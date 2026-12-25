@@ -40,6 +40,7 @@ import {
   relayKeyMatches,
 } from "~/lib/figjam/relay-key"
 import { getPluginGateway } from "~/lib/plugins/gateway"
+import { productionGenerationManagerOf } from "~/lib/plugins/runner/generation-manager"
 import { currentProxyPort } from "~/lib/start/proxy-port"
 import { BUILD_VERSION } from "~/lib/update/build-info"
 
@@ -49,11 +50,13 @@ export const FIGJAM_PANEL_PATH = "/figjam/plugin"
 /** The marker the panel looks for, so it knows it reached Maximal's FigJam. */
 export const FIGJAM_DISCOVERY_SERVICE = "maximal-figjam-bridge"
 
+type BridgeUnavailableReason = "disabled" | "unavailable" | "starting" | "error"
+
 export type BridgeAvailability =
   | { available: true; port: number }
   | {
       available: false
-      reason: "disabled" | "unavailable" | "starting" | "error"
+      reason: BridgeUnavailableReason
     }
 
 const PLUGIN_ID = "figjam"
@@ -61,25 +64,82 @@ const PLUGIN_ID = "figjam"
 /** The label of the plugin status fact that carries the bridge's port (`BRIDGE_PORT_FACT` in plugin-figjam's status.ts; a test pins them equal). */
 export const BRIDGE_PORT_FACT = "Port"
 
+/** Why the parent generation runner can not currently serve plugin traffic. */
+function runnerAvailabilityReason(
+  availability: string | undefined,
+): BridgeUnavailableReason | undefined {
+  if (!availability || availability === "active") return undefined
+  switch (availability) {
+    case "starting":
+    case "backing-off": {
+      return "starting"
+    }
+    case "unavailable": {
+      return "unavailable"
+    }
+    case "circuit-open":
+    case "shutting-down":
+    case "stopped": {
+      return "error"
+    }
+    default: {
+      return "unavailable"
+    }
+  }
+}
+
+function activeRunnerAvailability(gateway: PluginGateway): string | undefined {
+  const manager = productionGenerationManagerOf(gateway)
+  if (!manager) return undefined
+  return manager.diagnostics().generations.find((entry) => entry.active)
+    ?.availability
+}
+
+function pluginUnavailableReason(snapshot: {
+  enabled?: boolean
+  lifecycle?: string
+}): BridgeUnavailableReason | undefined {
+  if (!snapshot.enabled) return "disabled"
+  if (snapshot.lifecycle === "failed") return "error"
+  if (snapshot.lifecycle !== "active") return "starting"
+  return undefined
+}
+
+function statusPort(
+  status:
+    | { state?: string; facts?: Array<{ label: string; value: string }> }
+    | undefined,
+): number | undefined {
+  if (status?.state === "error") return undefined
+  const fact = status?.facts?.find((item) => item.label === BRIDGE_PORT_FACT)
+  const port = Number(fact?.value)
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return undefined
+  return port
+}
+
 /** What the FigJam plugin currently serves, read fresh from its status. */
 export function bridgeAvailability(
   gateway: PluginGateway | undefined,
+  runnerAvailability?: string,
 ): BridgeAvailability {
   const snapshot = gateway?.list().find((entry) => entry.id === PLUGIN_ID)
   if (!snapshot) return { available: false, reason: "unavailable" }
-  if (!snapshot.enabled) return { available: false, reason: "disabled" }
-  if (snapshot.lifecycle === "failed") {
-    return { available: false, reason: "error" }
-  }
-  if (snapshot.lifecycle !== "active") {
-    return { available: false, reason: "starting" }
-  }
-  const status = snapshot.status
-  if (status?.state === "error") return { available: false, reason: "error" }
-  const fact = status?.facts?.find((item) => item.label === BRIDGE_PORT_FACT)
-  const port = Number(fact?.value)
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    return { available: false, reason: "starting" }
+
+  const pluginReason = pluginUnavailableReason(snapshot)
+  if (pluginReason) return { available: false, reason: pluginReason }
+
+  const runtimeReason = runnerAvailabilityReason(
+    runnerAvailability
+      ?? (gateway ? activeRunnerAvailability(gateway) : undefined),
+  )
+  if (runtimeReason) return { available: false, reason: runtimeReason }
+
+  const port = statusPort(snapshot.status)
+  if (port === undefined) {
+    return {
+      available: false,
+      reason: snapshot.status?.state === "error" ? "error" : "starting",
+    }
   }
   return { available: true, port }
 }

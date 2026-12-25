@@ -310,8 +310,18 @@ export function syncPluginClient(
   const ids = connectorIds()
   if (!ids) return false
   let config = getConfig()
-  let desired =
-    configurator.available() ? desiredEntriesFor(configurator, config, ids) : []
+  const available = configurator.available()
+  const legacy = legacyNames(configurator.clientId, config)
+  // An untouched profile has no claim on the shared .claude.json. Explicit
+  // disable and recorded legacy entries still need their cleanup pass.
+  if (
+    !available
+    && configurator.clientId === "claude-code"
+    && config.apps?.claudeCode?.enabled === undefined
+    && legacy.length === 0
+  )
+    return false
+  let desired = available ? desiredEntriesFor(configurator, config, ids) : []
   // Connectors need the app's key for App Permissions; Maximal's own read-only
   // endpoint takes the key when there is one but never makes Maximal mint one.
   if (desired.some((entry) => !entry.apiKey && entry.id !== MAXIMAL_MCP_ID)) {
@@ -319,7 +329,7 @@ export function syncPluginClient(
     config = getConfig()
     desired = desiredEntriesFor(configurator, config, ids)
   }
-  return run(configurator, desired, legacyNames(configurator.clientId, config))
+  return run(configurator, desired, legacy)
 }
 
 /** Remove every entry Maximal wrote (uninstall). Works without a gateway. */

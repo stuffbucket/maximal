@@ -21,7 +21,7 @@ path. Every consumer — the marketing site and the desktop updater — reads
 
 ## The data contract
 
-`schema: 2`; the pure builder is `site/src/lib/updates-manifest.ts` (one
+`schema: 2`; the pure builder is `scripts/updates-manifest.ts` (one
 source of truth for the shape). Additive over schema 1: schema-1 desktop
 clients read only `channels.<channel>.version`, which is unchanged.
 
@@ -131,10 +131,9 @@ Tauri's static JSON format: `https://mxml.sh/updates/desktop/<channel>.json`
   Neither that header nor a query string bypasses the CDN's own `max-age`,
   so the client adds no cache-busting query.
 - The source-of-truth file is the committed
-  `site/public/updates/manifest.json`. Astro serves `site/public/**`
-  verbatim, and a public file wins over the fallback route
-  `site/src/pages/updates/manifest.json.ts` (which re-emits the same
-  committed manifest if the file were ever absent).
+  `site/public/updates/manifest.json`. `deploy-pages.yml` copies
+  `site/public/updates/**` over the pages build, so `/updates` always comes
+  from this repository.
 - **The generated manifest PR is the only repository write path.** After a
   release publishes, release.yml's `manifest` job runs
   `scripts/write-updates-manifest.ts --tag <tag>` (read-modify-write, so a
@@ -145,13 +144,12 @@ Tauri's static JSON format: `https://mxml.sh/updates/desktop/<channel>.json`
   It dispatches `ci.yml` against that PR's SHA because
   `GITHUB_TOKEN`-created PRs do not trigger `pull_request` workflows. A
   maintainer merge to `main` then triggers exactly one Pages deploy.
-- The site build is offline and deterministic: `site/src/lib/version.ts`
-  reads the committed manifest at build time to bake the fail-closed
-  fallback, and the site's runtime hydration
-  (`site/src/lib/hydrate-manifest.ts`, `hydrate-downloads.ts`) fetches the
-  live manifest and rewrites download hrefs and the version pill. Runtime
-  hydration can advertise a published release while its manifest PR awaits
-  merge; the baked fallback advances only through protected `main`.
+- The pages are built in stuffbucket/maximal-site from this repository's
+  committed manifest, which bakes the fail-closed fallback; their runtime
+  hydration fetches the live manifest and rewrites download hrefs and the
+  version pill. Runtime hydration can advertise a published release while its
+  manifest PR awaits merge; the baked fallback advances only through
+  protected `main`.
 
 ## Pages deploy operations
 

@@ -119,7 +119,7 @@ const mintCopilotToken = () => {
 const applyCopilotApiUrl = (api: string | undefined) => {
   if (!api) return
   // Validate + brand at the boundary: only a well-formed https origin reaches
-  // the completion-host slot (boundary D1 — see auth-types.ts).
+  // the completion-host slot (see auth-types.ts).
   const host = toCopilotHost(api)
   if (!host) {
     log.warn(`Ignoring malformed Copilot API host from discovery: ${api}`)
@@ -196,6 +196,10 @@ export const setupCopilotToken = async (opts?: {
     noteCopilotUnreachable()
     throw error
   }
+  // The sign-in ended or changed while GitHub was answering (sign-out, account
+  // switch): the bearer belongs to a credential that is no longer active.
+  if (state.githubToken !== githubToken) return
+
   setCopilotToken(token)
   copilotTokenMintedAtMs = Date.now()
   clearActiveNeedsReauth()
@@ -548,9 +552,7 @@ export async function logUser(): Promise<string | undefined> {
   // setupCopilotToken's /copilot_internal/v2/token mint (the authoritative
   // endpoints.api the bearer is valid against — see applyCopilotApiUrl), which
   // runs right after this on every boot/sign-in and self-heals on refresh.
-  // logUser previously also fetched /copilot_internal/user just to re-apply a
-  // second, weaker copy of endpoints.api — a redundant round-trip whose value
-  // was immediately overwritten by the mint. logUser now owns identity only.
+  // logUser owns identity only.
   // Hand the avatar URL back so the cold-boot path can pass it to markSignedIn.
   return user.avatar_url
 }

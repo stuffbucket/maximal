@@ -89,7 +89,8 @@ class FakeSocket {
   static OPEN = 1
   readyState = 0
   constructor(url, protocols) { this.url = url; this.protocols = protocols; sockets.push(this) }
-  send() {}
+  sent = []
+  send(text) { this.sent.push(JSON.parse(text)) }
   close() {}
 }
 
@@ -179,6 +180,18 @@ if (!relayKey) {
   assert.ok(allowed.includes(new URL(sockets[0].url).origin.replace(/^http/, "ws")))
   assert.deepEqual(sockets[0].protocols, [relayKey])
   assert.equal(status(), `Connecting to the bridge on localhost:${bridgePort}…`)
+  // Retire the failed socket so further scenarios start with the live one.
+  const failed = sockets.shift()
+  failed.readyState = 3
+  failed.onclose({ code: 1006 })
+  assert.match(status(), /standalone bridge/i)
+  assert.match(status(), /Integrations/)
+  assert.doesNotMatch(status(), /retrying/)
+  vm.runInContext("retryNow()", context)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(sockets.length, 1, "manual retry opens one fresh standalone socket")
+  assert.notEqual(sockets[0], failed)
+  assert.equal(sockets[0].url, failed.url)
 } else if (discovery === "ok") {
   // Through Maximal: one discovery request carrying the key, then the socket on
   // Maximal's own origin (never a bridge port), offering the same key.
@@ -225,6 +238,37 @@ assert.equal(elements.baseUrl.value, `http://localhost:${maximalPort}`)
 
 // The static markup carries no port, so nothing wrong shows before the script runs.
 assert.ok(!/localhost:\d+/.test(html.replace(script, "")), "ui.html markup must not hard-code a port")
+
+if (relayKey && bridgePort > 0) {
+  const send = (ws, message) => ws.onmessage({ data: JSON.stringify(message) })
+  const first = sockets[0]
+  first.readyState = FakeSocket.OPEN
+  first.onopen()
+  await send(first, { type: "paired" })
+  const call = send(first, { type: "tool", id: "r42", name: "list_pages" })
+  const other = send(first, { type: "tool", id: "r43", name: "get_board" })
+  const tools = posted.filter(m => m.pluginMessage.type === "tool")
+  const finish = (index) => win.onmessage({ source: win.parent, data: { pluginMessage: {
+    type: "tool-result", id: tools[index].pluginMessage.id, ok: true, result: {},
+  } } })
+  first.readyState = 3
+  first.onclose({ code: 1006 })
+  vm.runInContext("retryBridge()", context)
+  await new Promise(resolve => setImmediate(resolve))
+  const next = sockets[1]
+  next.readyState = FakeSocket.OPEN
+  next.onopen()
+  assert.equal(next.sent[0].priorToolId, "r42")
+  // Finishing during pairing must not leave a stale block or replay old data.
+  finish(0)
+  await call
+  await send(next, { type: "paired" })
+  assert.ok(next.sent.some(m => m.type === "prior-tool" && m.priorToolId === "r43"))
+  finish(1)
+  await other
+  assert.deepEqual(next.sent.at(-1), { type: "prior-tool", priorToolId: null })
+  assert.ok(!next.sent.some(m => m.type === "tool-result"))
+}
 
 console.log(`panel ports ${maximalPort}/${bridgePort} ${relayKey ? "keyed" : "unkeyed"} ${discovery} ok`)
 process.exit(0)

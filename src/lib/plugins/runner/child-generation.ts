@@ -17,6 +17,7 @@ import {
 } from "@stuffbucket/maximal-plugin-sdk"
 import path from "node:path"
 
+import { createTeeLogger } from "~/lib/platform/logger"
 import { PATHS } from "~/lib/platform/paths"
 
 import type { DurableExclusiveResourceManager } from "../exclusive-resource-cutover"
@@ -59,6 +60,7 @@ import { PluginRunnerSupervisor } from "./supervisor"
 
 const RESOURCE_PLUGIN_ID = "runner-generation"
 const ADOPT_DEADLINE_MS = 10_000
+const supervisorLog = createTeeLogger("plugins-supervisor")
 
 function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(abortError(signal))
@@ -336,6 +338,10 @@ export class ChildGeneration implements GenerationRunner<
       ...(deps.onRunnerCrash === undefined ?
         {}
       : { onCrash: deps.onRunnerCrash }),
+      logger: {
+        info: (...args) => supervisorLog.info(...args),
+        warn: (...args) => supervisorLog.warn(...args),
+      },
       stateAuthority: {
         // Dynamic: the control plane may have advanced since this selection.
         currentControlEpoch: () => deps.state.cachedEpoch(),
@@ -346,7 +352,13 @@ export class ChildGeneration implements GenerationRunner<
       rpcFactory: (process, nonce) => {
         const transport = new BunIpcTransport(
           new RunnerProcessIpcPort(process),
-          { role: "parent", generation: this.generationId, nonce },
+          {
+            role: "parent",
+            generation: this.generationId,
+            nonce,
+            onProtocolError: (error) =>
+              this.#handleTransportProtocolError(process, error),
+          },
         )
         const rpc = new DuplexRpcDispatcher(transport, "parent", {
           onStateEvent: (event) => this.#gateway?.handleStateEvent(event),
@@ -372,6 +384,32 @@ export class ChildGeneration implements GenerationRunner<
         }
       },
     })
+  }
+
+  #handleTransportProtocolError(
+    process: { pid: number; kill(signal?: string): void },
+    error: Error,
+  ): void {
+    if (
+      this.#shutdown !== undefined
+      || this.#supervisor.diagnostics().availability === "shutting-down"
+      || this.#supervisor.diagnostics().availability === "stopped"
+    ) {
+      return
+    }
+    supervisorLog.warn(
+      "Runner IPC transport failed; restarting generation runner",
+      {
+        generationId: this.generationId,
+        pid: process.pid,
+        error: error.message,
+      },
+    )
+    try {
+      process.kill("SIGKILL")
+    } catch {
+      // wait() path still finalizes teardown.
+    }
   }
 
   get gateway(): TransportPluginGateway {

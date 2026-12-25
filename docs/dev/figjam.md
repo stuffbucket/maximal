@@ -9,14 +9,23 @@ read and change the board through the same tools.
 
 | Package | What it holds |
 |---|---|
-| `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/legacy/code.js`), the panel (`src/legacy/ui.html`), and `scripts/build.ts`, which writes an importable plugin folder. |
+| `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/sandbox/`), the panel (`src/panel/`), and `scripts/build.ts`, which writes an importable plugin folder. |
 | `packages/figjam-bridge` | The bridge (`src/server.ts`, HTTP and WebSocket, preferred port 4150, walking upward when it is taken; `src/bridge.ts` is its CLI entry), the chat store (`src/chats-store.ts`, SQLite with FTS5) and the `figjam` CLI (`src/cli.ts`). |
 | `packages/plugin-figjam` | The built-in Maximal plugin (an `extension`, off by default) that runs the bridge in-process, writes the Figma development plugin and approves panels from Integrations. |
-| `packages/figjam-layout` | Layout and edge routing for boards. The recommended pipeline is plain TypeScript; the older baseline strategies use elkjs and libavoid-js. |
 
-The sandbox and panel are still the single-file sources they started as. The
-build embeds them (text imports, so a compiled Maximal can write the plugin without the source tree), stamps `PLUGIN_VERSION` from
-`packages/figjam-plugin/package.json`, and writes `manifest.json`.
+The plugin still ships as `code.js`, `ui.html` and `manifest.json`. The host
+embeds all inputs as text so a compiled Maximal needs no source tree. The build
+stamps `PLUGIN_VERSION` from `packages/figjam-plugin/package.json`.
+
+- `scripts/sandbox-sources.ts` orders the classic scripts. Register each tool
+  beside its schema. Keep registration order stable: it is the panel's tool list.
+  Use sandbox-compatible syntax (see `src/sandbox/startup.js`).
+- `src/panel/index.html` is the frame. `scripts/panel.ts` inlines the CSS and
+  orders the panel scripts for both Storybook and Maximal. Add new files to the
+  host's static imports in `scripts/panel-sources.ts` too.
+- Keep private helpers and mutable state in the owning closure. Shared primitives
+  such as sandbox geometry and panel state stay in their runtime's common scope.
+  Register listeners after their dependencies and keep panel initialization last.
 
 ## Use it from Maximal
 
@@ -218,7 +227,7 @@ printed, and sends the rest to the debug level. Nothing logged contains a
 token, a pairing code, a relay key, a credential or a board's content.
 
 - The bridge: which port it bound and which were taken; with `verbose` (or
-  `FIGJAM_BRIDGE_DEBUG=1`) also refused browser callers, missing or wrong admin
+  `MAXIMAL_FIGJAM_BRIDGE_DEBUG=1`) also refused browser callers, missing or wrong admin
   tokens, and a `hello` carrying a token this bridge doesn't know (the panel was
   paired with another profile's bridge, or its pairing was forgotten).
 - The plugin: bind and port moves, why the Figma folder is stale and when it was
@@ -310,7 +319,9 @@ Figma's REST API can't resolve comments, and there are no delete tools.
 
 ## The bridge
 
-Developers can run the bridge without Maximal's plugin. It's then reachable
+For ordinary development use `bun run app:dev` and set up FigJam in that
+profile’s Settings → Integrations. To work on the bridge by itself, explicitly
+start `bun run figjam:bridge` in a foreground terminal. It's then reachable
 only by the CLI and agents, and by the panel of the plugin it writes (see "How
 the panel reaches the bridge"). Running both is fine: whichever starts second
 walks upward from 4150 to a free port, so point the CLI at the one you mean
@@ -318,23 +329,27 @@ with `--port` (Maximal's status shows its **Port**). `startBridge` allows one
 bridge per process.
 
 ```sh
-bun run figjam:bridge                 # serves :4150 (FIGJAM_BRIDGE_PORT overrides)
+bun run figjam:bridge                 # serves :4150 (MAXIMAL_FIGJAM_BRIDGE_PORT overrides)
 bun run figjam -- status              # connected boards
 bun run figjam -- approve <name>      # approve a panel that asked to connect
 bun run figjam -- tools               # tool schemas, as the plugin reports them
 bun run figjam -- get_board '{}' --board <name>
 ```
 
-`bun run figjam:bridge` also writes the development plugin for this run into
-`packages/figjam-plugin/dist/dev` (`FIGJAM_PLUGIN_OUT` overrides), stamped
-with the bridge's port (so its manifest allows that socket) and relay key. Import that `manifest.json`; after
-restarting the bridge, run the plugin again.
+The terminal prints the standalone PID, owner (parent PID), port and manifest
+path. **Ctrl+C in that terminal** stops only this bridge, even with open boards.
+Close your panels first to avoid interrupting calls. The bridge also stops after
+30 minutes without connected boards or pending approvals. If the parent exits
+or the terminal hangs up, it stops at the next check (every two seconds) with
+no boards or pending approvals. A connected board keeps it alive even when
+nobody is making calls. These limits do not apply to the app.
 
-`bun run figjam:build` writes to the same `dist/dev` by default, without a
-key. Whichever ran last wins: a `figjam:build` (or `--watch` rebuild) after
-starting the bridge leaves a panel that can't connect, and starting the
-bridge overwrites an unkeyed build. Run `figjam:build` with `--out`, or the
-bridge with `FIGJAM_PLUGIN_OUT`, to keep them apart.
+Import `packages/figjam-plugin/dist/standalone/<port>/manifest.json` from the
+printed path. A restart changes the key: run the plugin again, or import the
+new manifest if the port changed. To switch back, import the app profile’s
+manifest instead. `figjam:build` and watch builds still use `dist/dev` and
+cannot overwrite this panel by default. If you set `MAXIMAL_FIGJAM_PLUGIN_OUT`,
+choose a directory dedicated to that bridge.
 
 ### Who can connect
 
@@ -375,7 +390,7 @@ the bridge holds the request until someone approves that name (in Maximal's
 Integrations page, or with `figjam approve <name>` from the CLI), or denies it. An approved panel gets a token of its
 own and reconnects without asking again (it still needs the relay key: the
 token doesn't stand in for it). Requests expire after five minutes
-(`FIGJAM_PAIR_TTL_S`).
+(`MAXIMAL_FIGJAM_PAIR_TTL_S`).
 
 HTTP callers (the CLI, scripts) authenticate with the admin token. Browser
 origins are refused.
@@ -389,8 +404,26 @@ Files live under Maximal's data directory, `<data>/figjam/`:
 | `pairing-token` | The admin token for HTTP callers (mode 0600) |
 | `exports/` | Images written by `export_png` |
 
-`<data>` is `COPILOT_API_HOME` when set; otherwise `%APPDATA%\maximal` on
-Windows, `$XDG_DATA_HOME/maximal`, or `~/.local/share/maximal`.
+`<data>` is Maximal's app folder, resolved as the core resolves it:
+`MAXIMAL_CONFIG_DIR` when set; otherwise `%APPDATA%\maximal` on Windows, or
+`~/.local/share/maximal`. `XDG_DATA_HOME` is ignored.
+
+### Environment variables
+
+The bridge and its CLI read these:
+
+| Variable | Read by |
+|---|---|
+| `MAXIMAL_CONFIG_DIR` | `dataDir()`: everything under `<data>` |
+| `MAXIMAL_FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI (default 4150) |
+| `MAXIMAL_FIGJAM_BOARD` | CLI default for `--board` |
+| `MAXIMAL_FIGJAM_AGENT` | CLI default for `--agent` (`cli`) |
+| `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
+| `MAXIMAL_FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
+| `MAXIMAL_FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
+
+The CLI's `--port`, `--board` and `--agent` flags beat the environment.
+Maximal sets `MAXIMAL_FIGJAM_RELAY_KEY` (see "Who can connect").
 
 ### Embedding
 
@@ -400,13 +433,14 @@ both thin wrappers around it.
 
 ```ts
 const bridge = await startBridge({
-  port: 0, // preferred: default FIGJAM_BRIDGE_PORT, else 4150; 0 picks any free port
+  port: 0, // preferred: default MAXIMAL_FIGJAM_BRIDGE_PORT, else 4150; 0 picks any free port
+  timeoutMs: 120_000, // tool deadline in ms, including queue time
   portAttempts: 64, // ports tried upward from `port` when it's taken (1 = never walk)
-  verbose: false, // development logging (default: FIGJAM_BRIDGE_DEBUG=1)
+  verbose: false, // development logging (default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1)
   hostname: "127.0.0.1",
   dataDir, // default: the data directory described below
   relayKey, // default: createRelayKey(), new for this start
-  pairTtlS: 300, // seconds a pairing request waits (default: FIGJAM_PAIR_TTL_S, else 300)
+  pairTtlS: 300, // seconds a pairing request waits (default: MAXIMAL_FIGJAM_PAIR_TTL_S, else 300)
   onEvent: (e) => { /* BridgeEvent */ },
 })
 bridge.port // the port actually bound
@@ -428,6 +462,17 @@ status it would carry), so a miss reads `{ ok: false, status: 404, error }`.
 `status().activity`, which the plugin passes on as `PluginStatus.activity` for
 the Sessions view). State is module-level, so one bridge
 per process: a second `startBridge` before `stop()` throws.
+
+The bridge counts queued writes in `inFlight`. A timeout (504) does not
+cancel a tool already sent to the plugin. Until its late reply arrives,
+writes to that board return 409 `busy` with the outstanding call ID. Reads
+can still run. On reconnect, the panel reports the oldest unfinished call
+from earlier sockets in `hello.priorToolId`. It updates that ID with
+`prior-tool` messages until none remain (`null`), without replaying results.
+A new plugin run starts with no outstanding calls. Older panels that omit
+this field lose the block on disconnect. The plugin limits waits for the
+page lock to 20 seconds; a waiter that times out never runs, and an active
+tool keeps its page until it finishes.
 
 ## Tests
 
@@ -497,19 +542,3 @@ bun run figjam:typecheck   # CI runs this in quality; check:fast includes it
   pairs a panel through the relay while a keyless socket can't create a pairing
   request. It also pins that the routes' and the plugin's names for the key, the
   status port fact and the profile agree, and the relay's flow control.
-- `figjam-layout` runs the recommended pipeline on the capability-map fixture
-  (about 10s): every hard check must pass, and its crossings, wire length and
-  name-tag counts are pinned, so a routing change shows up as a deliberate
-  update. It also covers `board_tree` conversion, the build gate, and the
-  bridge client against a stand-in bridge.
-
-## Layout engine
-
-```sh
-cd packages/figjam-layout
-bun src/cli.ts map <layout.json> [outDir] [--policy A|B]   # the recommended pipeline only
-bun src/cli.ts plan <layout.json> [outDir]                 # every strategy, scored side by side
-```
-
-See `packages/figjam-layout/README.md`. Plans and previews go to `out/`,
-which git ignores.

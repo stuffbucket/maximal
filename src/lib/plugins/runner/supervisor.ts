@@ -44,6 +44,7 @@ export interface PluginRunnerSupervisorConfig {
   readonly circuitFailures: number
   readonly circuitWindowMs: number
   readonly circuitResetMs: number
+  readonly sleepWakeGraceMs: number
 }
 
 const DEFAULT_CONFIG: PluginRunnerSupervisorConfig = Object.freeze({
@@ -57,6 +58,7 @@ const DEFAULT_CONFIG: PluginRunnerSupervisorConfig = Object.freeze({
   circuitFailures: 5,
   circuitWindowMs: 60_000,
   circuitResetMs: 60_000,
+  sleepWakeGraceMs: 5_000,
 })
 
 const realScheduler: RunnerScheduler = Object.freeze({
@@ -112,6 +114,16 @@ export interface SupervisorRpcClient {
   dispose(reason?: string): void
 }
 
+interface SupervisorLogger {
+  info(...args: Array<unknown>): void
+  warn(...args: Array<unknown>): void
+}
+
+const noopLogger: SupervisorLogger = Object.freeze({
+  info() {},
+  warn() {},
+})
+
 export interface PluginRunnerSupervisorOptions {
   readonly selection: GenerationSelection
   readonly command: RunnerCommandEnvironment
@@ -140,6 +152,8 @@ export interface PluginRunnerSupervisorOptions {
     nonce: string,
   ) => SupervisorRpcClient
   readonly scheduler?: RunnerScheduler
+  readonly monotonicNow?: () => number
+  readonly logger?: SupervisorLogger
   readonly nonce?: () => string
   readonly config?: Partial<PluginRunnerSupervisorConfig>
   /**
@@ -198,6 +212,9 @@ interface CurrentRunner {
   unsubscribeClose: () => void
   cancelStartupTimer: () => void
   cancelHeartbeatTimer?: () => void
+  heartbeatArmedAtWallMs?: number
+  heartbeatArmedAtMonotonicMs?: number
+  heartbeatGraceArmed: boolean
   cancelForceTimer?: () => void
   treeTermination?: Promise<void>
   failure?: PluginRunnerUnavailableError
@@ -212,7 +229,7 @@ function crashPhase(current: CurrentRunner): RunnerCrashDiagnostic["phase"] {
   return "startup"
 }
 
-/** Validate every Phase 5 readiness fence without performing a cutover. */
+/** Validate every readiness fence without performing a cutover. */
 export function validatePreparedRunnerSnapshot(
   snapshot: PreparedRunnerSnapshot,
   selection: GenerationSelection,
@@ -248,7 +265,9 @@ export class PluginRunnerSupervisor {
   readonly #options: PluginRunnerSupervisorOptions
   readonly #config: PluginRunnerSupervisorConfig
   readonly #scheduler: RunnerScheduler
+  readonly #monotonicNow: () => number
   readonly #containment: RunnerContainmentHooks
+  readonly #logger: SupervisorLogger
   readonly #nonce: () => string
   readonly #unregisterGenerationLifecycle: () => void
   readonly #pending = new Map<string, PendingInvocation>()
@@ -279,7 +298,9 @@ export class PluginRunnerSupervisor {
     this.#options = options
     this.#config = Object.freeze({ ...DEFAULT_CONFIG, ...options.config })
     this.#scheduler = options.scheduler ?? realScheduler
+    this.#monotonicNow = options.monotonicNow ?? (() => performance.now())
     this.#containment = options.containment
+    this.#logger = options.logger ?? noopLogger
     this.#nonce = options.nonce ?? (() => randomBytes(24).toString("base64url"))
     this.#unregisterGenerationLifecycle = (
       options.lifecycle ?? pluginGenerationLifecycle
@@ -627,6 +648,7 @@ export class PluginRunnerSupervisor {
       unsubscribe: () => {},
       unsubscribeClose: () => {},
       cancelStartupTimer: () => {},
+      heartbeatGraceArmed: false,
       intentionalStop: false,
     }
     this.#current = current
@@ -740,6 +762,7 @@ export class PluginRunnerSupervisor {
         current.cancelStartupTimer()
         this.#availability = "active"
         this.#activeSince = this.#scheduler.now()
+        this.#lastHeartbeatAt = this.#scheduler.now()
         current.startup.resolve(undefined)
         this.#armHeartbeat(current)
       }
@@ -749,6 +772,7 @@ export class PluginRunnerSupervisor {
       if (current.machine.state !== "active")
         throw new Error("Runner heartbeat arrived before activation.")
       this.#lastHeartbeatAt = this.#scheduler.now()
+      current.heartbeatGraceArmed = false
       this.#armHeartbeat(current)
       return
     }
@@ -781,15 +805,64 @@ export class PluginRunnerSupervisor {
 
   #armHeartbeat(current: CurrentRunner): void {
     current.cancelHeartbeatTimer?.()
+    current.heartbeatArmedAtWallMs = this.#scheduler.now()
+    current.heartbeatArmedAtMonotonicMs = this.#monotonicNow()
     current.cancelHeartbeatTimer = this.#scheduler.setTimeout(() => {
-      this.#failCurrent(
-        current,
-        this.#unavailable(
-          "heartbeat-lost",
-          "Plugin runner heartbeat was lost.",
-        ),
-      )
+      this.#handleHeartbeatTimeout(current)
     }, this.#config.heartbeatTimeoutMs)
+  }
+
+  #handleHeartbeatTimeout(current: CurrentRunner): void {
+    const armedAtWall = current.heartbeatArmedAtWallMs
+    const armedAtMono = current.heartbeatArmedAtMonotonicMs
+    const nowWall = this.#scheduler.now()
+    const nowMono = this.#monotonicNow()
+    const wallElapsed =
+      armedAtWall === undefined ?
+        this.#config.heartbeatTimeoutMs
+      : nowWall - armedAtWall
+    const monoElapsed =
+      armedAtMono === undefined ?
+        this.#config.heartbeatTimeoutMs
+      : nowMono - armedAtMono
+    const clockGap = wallElapsed - monoElapsed
+    if (
+      !current.heartbeatGraceArmed
+      && clockGap >= this.#sleepGapThresholdMs()
+      && wallElapsed >= this.#config.heartbeatTimeoutMs
+    ) {
+      current.heartbeatGraceArmed = true
+      this.#logger.warn(
+        "Plugin runner heartbeat deadline was exceeded after a large clock gap; treating it as sleep/wake and granting one grace window",
+        {
+          pid: current.process.pid,
+          wallElapsedMs: wallElapsed,
+          monotonicElapsedMs: monoElapsed,
+          clockGapMs: clockGap,
+          timeoutMs: this.#config.heartbeatTimeoutMs,
+          graceMs: this.#config.sleepWakeGraceMs,
+        },
+      )
+      current.cancelHeartbeatTimer?.()
+      current.cancelHeartbeatTimer = this.#scheduler.setTimeout(() => {
+        this.#failCurrent(
+          current,
+          this.#unavailable(
+            "heartbeat-lost",
+            "Plugin runner heartbeat was lost.",
+          ),
+        )
+      }, this.#config.sleepWakeGraceMs)
+      return
+    }
+    this.#failCurrent(
+      current,
+      this.#unavailable("heartbeat-lost", "Plugin runner heartbeat was lost."),
+    )
+  }
+
+  #sleepGapThresholdMs(): number {
+    return Math.max(250, this.#config.heartbeatTimeoutMs)
   }
 
   #failCurrent(
@@ -801,6 +874,11 @@ export class PluginRunnerSupervisor {
     this.#availability = "unavailable"
     current.cancelStartupTimer()
     current.cancelHeartbeatTimer?.()
+    this.#logger.warn("Plugin runner marked failed; killing process", {
+      pid: current.process.pid,
+      reason: failure.reason,
+      message: failure.message,
+    })
     current.startup.reject(failure)
     if (this.#options.deferActivation) this.#candidatePrepared.reject(failure)
     try {
@@ -892,8 +970,7 @@ export class PluginRunnerSupervisor {
   #afterCrash(crash: RunnerCrashDiagnostic, cleanupFailed: boolean): void {
     if (cleanupFailed) {
       // Never overlap a replacement with a process tree we could not prove dead.
-      this.#availability = "circuit-open"
-      this.#circuitOpenUntil = undefined
+      this.#openCircuit("cleanup-failed", this.#config.circuitResetMs)
     } else this.#scheduleRestart()
     try {
       this.#options.onCrash?.(crash, this.#availability === "circuit-open")
@@ -928,18 +1005,14 @@ export class PluginRunnerSupervisor {
     if (this.#shutdownRequested) return
     if (this.#options.shouldRestart?.() === false) {
       this.#availability = "unavailable"
+      this.#logger.info(
+        "Plugin runner crash will not be restarted for this generation",
+      )
       return
     }
     const failures = this.#recentFailures().length
     if (failures >= this.#config.circuitFailures) {
-      this.#availability = "circuit-open"
-      this.#circuitOpenUntil =
-        this.#scheduler.now() + this.#config.circuitResetMs
-      this.#cancelRestart = this.#scheduler.setTimeout(() => {
-        this.#circuitOpenUntil = undefined
-        this.#availability = "unavailable"
-        void this.start().catch(() => {})
-      }, this.#config.circuitResetMs)
+      this.#openCircuit("too-many-failures", this.#config.circuitResetMs)
       return
     }
     const delay = Math.min(
@@ -948,11 +1021,45 @@ export class PluginRunnerSupervisor {
     )
     this.#availability = "backing-off"
     this.#backoffUntil = this.#scheduler.now() + delay
+    this.#logger.info("Plugin runner crash backoff armed", {
+      delayMs: delay,
+      failures,
+      restartAt: this.#backoffUntil,
+    })
     this.#cancelRestart = this.#scheduler.setTimeout(() => {
       this.#backoffUntil = undefined
       this.#availability = "unavailable"
+      this.#logger.info(
+        "Plugin runner crash backoff elapsed; attempting restart",
+      )
       void this.start().catch(() => {})
     }, delay)
+  }
+
+  #openCircuit(
+    reason: "too-many-failures" | "cleanup-failed",
+    resetMs: number,
+  ): void {
+    this.#cancelRestart?.()
+    const reopenAt = this.#scheduler.now() + Math.max(0, resetMs)
+    this.#availability = "circuit-open"
+    this.#circuitOpenUntil = reopenAt
+    this.#logger.warn("Plugin runner circuit opened", {
+      reason,
+      reopenAt,
+      resetMs,
+    })
+    this.#cancelRestart = this.#scheduler.setTimeout(
+      () => {
+        this.#circuitOpenUntil = undefined
+        this.#availability = "unavailable"
+        this.#logger.info("Plugin runner circuit closed; attempting restart", {
+          reason,
+        })
+        void this.start().catch(() => {})
+      },
+      Math.max(0, resetMs),
+    )
   }
 
   #recentFailures(): Array<number> {

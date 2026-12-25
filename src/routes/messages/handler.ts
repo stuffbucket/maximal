@@ -4,6 +4,7 @@ import type { Model } from "~/services/copilot/get-models"
 
 import { admitChat, gateChat } from "~/lib/budget/runtime"
 import { anthropicMessagesConfig, getConfig } from "~/lib/config/config"
+import { anthropicErrorBody } from "~/lib/errors/anthropic-error"
 import { awaitApproval } from "~/lib/http/approval"
 import { checkRateLimit } from "~/lib/http/rate-limit"
 import { requestContext, setRequestUsage } from "~/lib/http/request-context"
@@ -59,6 +60,7 @@ import {
   shouldUseMessagesApi,
   shouldUseResponsesApi,
 } from "./endpoint-selection"
+import { fileImageRefusal, findFileImageSource } from "./image-source"
 import {
   getCompactType,
   mergeToolResultForClaude,
@@ -206,6 +208,52 @@ function messagesTransport(
   return shouldUseResponsesApi(selectedModel) ? "responses" : "chat"
 }
 
+/**
+ * The 400 for a request that can't be served, or `undefined`. Runs before a
+ * budget hold is taken or a stream starts, so a refusal costs nothing; it
+ * releases the server-tool plan. Two causes: the Modelfile refuses the
+ * request, or it carries an Anthropic `file` image source (an upload on
+ * Anthropic's Files API) on a translated transport, where no upstream can
+ * read it. Native Messages forwards the block as it is.
+ */
+function refuseBeforeUpstream(
+  c: Context,
+  input: {
+    loop: ServerToolLoop
+    payload: AnthropicMessagesPayload
+    selectedModel: Model | undefined
+    modelfile: Modelfile | undefined
+  },
+): Response | undefined {
+  const { loop, payload, selectedModel, modelfile } = input
+  if (modelfile && selectedModel) {
+    const refusal = applyModelfileToMessages(payload, {
+      modelfile,
+      model: selectedModel,
+      wire: messagesWire(messagesTransport(loop, selectedModel)),
+    })
+    if (refusal) {
+      loop.plan.release()
+      return c.json(
+        { error: { message: refusal, type: "invalid_request_error" } },
+        400,
+      )
+    }
+  }
+
+  const translated =
+    loop.active ?
+      loop.transport !== "messages"
+    : !shouldUseMessagesApi(selectedModel)
+  const fileId = translated ? findFileImageSource(payload) : undefined
+  if (fileId === undefined) return undefined
+  loop.plan.release()
+  return c.json(
+    anthropicErrorBody("invalid_request_error", fileImageRefusal(fileId)),
+    400,
+  )
+}
+
 /** How a request's server tools take it through the loop. */
 interface ServerToolLoop {
   plan: ServerToolPlan
@@ -319,7 +367,6 @@ export async function handleCompletion(c: Context) {
 
   const anthropicPayload = await c.req.json<AnthropicMessagesPayload>()
   stripUnsupportedTopLevelAnthropicFields(anthropicPayload)
-  debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
   // A new client session (a new conversation, or one after /clear) picks up
   // Modelfile changes before its first request is resolved.
@@ -415,20 +462,13 @@ export async function handleCompletion(c: Context) {
   // The Modelfile's other settings go in after the request has been
   // classified (session, subagent, compaction), which reads the client's own
   // system prompt and first message.
-  if (modelfile && selectedModel) {
-    const refusal = applyModelfileToMessages(anthropicPayload, {
-      modelfile,
-      model: selectedModel,
-      wire: messagesWire(messagesTransport(loop, selectedModel)),
-    })
-    if (refusal) {
-      loop.plan.release()
-      return c.json(
-        { error: { message: refusal, type: "invalid_request_error" } },
-        400,
-      )
-    }
-  }
+  const refusal = refuseBeforeUpstream(c, {
+    loop,
+    payload: anthropicPayload,
+    selectedModel,
+    modelfile,
+  })
+  if (refusal) return refusal
 
   const budgetRequest = {
     model: anthropicPayload.model,

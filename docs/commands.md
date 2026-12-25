@@ -16,7 +16,8 @@ bun run lint:all     # ESLint on entire project
 bun run lint:fast    # oxlint — mechanical pass, ~10ms full repo
 bun run typecheck    # tsc type check only (no emit)
 bun run casts        # inventory TypeScript assertions by source/target safety
-bun run casts:check  # fail on unexplained any→concrete boundary assertions
+bun run casts:check  # fail on unexplained any→concrete assertions, and on any per-file rise in DOUBLE / AS any / AS never / FROM any / from unknown counts vs casts-baseline.json, and the same ratchet over tests/ vs casts-baseline.tests.json (fetch stubs excluded)
+bun run casts:ratchet # lower casts-baseline.json after removing casts (refuses a rise in any category total; moves between files are fine, so review the baseline diff; never edit the file by hand; `bun scripts/find-casts.ts --init --baseline <file>` re-seeds it when categories change, so review that diff)
 bun test             # Run all tests (root suite under tests/)
 bun test tests/foo.test.ts  # Run a single test file
 bun run plugins:typecheck   # tsc in every packages/plugin-* workspace
@@ -53,8 +54,8 @@ bun run app:dev      # build sidecar (if stale) + tauri dev
                      # Each worktree gets a persisted random app identifier,
                      # that identifier's platform-native Tauri app-data profile,
                      # and an OS-selected loopback port that is persisted for a
-                     # stable webview origin. An explicit COPILOT_API_HOME is
-                     # resolved and used instead of the default.
+                     # stable webview origin. An explicit MAXIMAL_CONFIG_DIR
+                     # is resolved and used instead of the default.
 bun run app:ui       # UI-only iteration: `bun run build:ui --watch` — rebuilds the
                      # settings + dashboard bundles into shell/dist on every save.
                      # Run `bun run dev` in another terminal so the sidecar serves
@@ -69,9 +70,13 @@ bun run app:windows:build # stage a Windows VM payload under dist-windows/
 ```
 
 `bun run start`, `bun run dev` and `maximal start` listen on `127.0.0.1` unless
-`HOST` is set. To serve other machines, set `HOST=0.0.0.0` (every interface) or
-`HOST=::`; `src/lib/start/listen-host.ts` owns the default. Request auth lets
-every caller through by default, so expose it only on a trusted network.
+`MAXIMAL_HOST` is set. To serve other machines, set `MAXIMAL_HOST=0.0.0.0`
+(every interface) or `MAXIMAL_HOST=::`; `src/lib/start/listen-host.ts` owns the
+default. `HOST` is not read: one set for another tool (a dev server, say) leaves
+Maximal on `127.0.0.1` and logs one warning naming the `MAXIMAL_HOST` value to
+set instead. Request auth lets every caller through by default, so expose it
+only on a trusted network. Every variable is listed in the README's
+[Environment variables](../README.md#environment-variables).
 
 Installing a released Maximal on Debian or Ubuntu (apt, the user service,
 updates) is covered in [Maximal on Linux](linux.md). The Linux packages are

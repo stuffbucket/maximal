@@ -1511,8 +1511,7 @@ jobs:
           fi
           echo "Published $TAG"
 
-  # Propose the schema-2 updates manifest after publication without rebuilding
-  # Astro. The generator consumes this release's immutable tag and assets and
+  # Propose the schema-2 updates manifest after publication. The generator consumes this release's immutable tag and assets and
   # preserves sibling channels. A rolling PR keeps protected `main` as the
   # source of truth; a maintainer merge triggers the existing site/** Pages
   # deployment. GITHUB_TOKEN-created PRs do not trigger CI, so this job also
@@ -1600,7 +1599,6 @@ jobs:
               tests/write-updates-manifest.test.ts \
               tests/site-committed-manifest.test.ts \
               tests/updates-manifest.test.ts \
-              tests/hydrate-manifest.test.ts \
               tests/update-check.test.ts
             git add -A -- site/public/updates
             if ! git diff --cached --quiet -- site/public/updates; then

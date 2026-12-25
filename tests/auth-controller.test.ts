@@ -1,5 +1,5 @@
 /**
- * Direct unit tests against src/lib/auth-controller.ts to cover the
+ * Direct unit tests against src/lib/auth/auth-controller.ts to cover the
  * polling state machine and cleanup paths that the higher-level
  * settings-api route tests can't reach. All upstream device-flow calls,
  * GitHub user lookups, and on-disk token writes are mocked.
@@ -87,7 +87,8 @@ await mock.module("~/lib/auth/token", () => ({
   // Spread the real module so the ~9 exports this test doesn't override
   // (setupGitHubToken, logUser, GITHUB_TOKEN_PATH, getRefreshDeadlineMs, …)
   // stay intact for sibling files while the mock is active — not only after
-  // the afterAll restore. See ADR-0011 (forwarding faithfulness).
+  // the afterAll restore. See
+  // docs/architecture.md → Testing gotchas.
   ...realTokenModule,
   setupCopilotToken: () => {
     harness.setupCopilotTokenCalls++
@@ -216,7 +217,7 @@ afterEach(() => {
 
 describe("getAuthStatus", () => {
   test("returns { state: 'authenticated' } with the login passed to markSignedIn", () => {
-    // ADR-0006 (post-carve-out resolution): markSignedIn requires a real
+    // markSignedIn requires a real
     // login string — there is no "unknown" sentinel. An unknown identity
     // is an error state, not an authenticated one. Cold-boot callers
     // resolve the login via logUser() first.
@@ -576,7 +577,7 @@ describe("runPoller (driven by startDeviceFlow)", () => {
   })
 
   test("getGitHubUser failure surfaces error state, does NOT persist or claim authenticated", async () => {
-    // ADR-0006 (post-carve-out resolution): a token we can't tie to a real
+    // A token we can't tie to a real
     // GitHub login is not "authenticated" — it's an unverifiable session.
     // The controller must surface an error so the user retries the device
     // flow rather than ending up with an `unknown@github.com` row in the

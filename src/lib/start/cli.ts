@@ -94,7 +94,7 @@ export const start = defineCommand({
       port: Number.parseInt(args.port, 10),
       verbose: args.verbose,
       // Fail closed on an invalid account type rather than constructing a
-      // bogus host from a typo (boundary D1).
+      // bogus host from a typo.
       accountType: parseAccountType(args["account-type"]),
       manual: args.manual,
       rateLimit,

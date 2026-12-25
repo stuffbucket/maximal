@@ -41,6 +41,7 @@ import {
 } from "./access"
 import { pluginClientDriver } from "./clients/drivers"
 import { type PluginClientConfigurator, pluginMcpUrl } from "./clients/sync"
+import { productionGenerationManagerOf } from "./runner/generation-manager"
 import {
   pluginClientPermission,
   pluginClients,
@@ -163,6 +164,32 @@ function toolView(tool: GatewayToolView): PluginToolView {
 interface ViewContext {
   config: AppConfig
   clients: Array<ClientAvailability>
+  runnerWaitingReason?: string
+}
+
+function runnerWaitingReason(gateway: PluginGateway): string | undefined {
+  const manager = productionGenerationManagerOf(gateway)
+  if (!manager) return undefined
+  const availability = manager
+    .diagnostics()
+    .generations.find((g) => g.active)?.availability
+  if (!availability || availability === "active") return undefined
+  switch (availability) {
+    case "starting":
+    case "backing-off": {
+      return "Plugin runtime is restarting."
+    }
+    case "circuit-open": {
+      return "Plugin runtime stopped and needs restart."
+    }
+    case "shutting-down":
+    case "stopped": {
+      return "Plugin runtime is stopped."
+    }
+    default: {
+      return "Plugin runtime is unavailable."
+    }
+  }
 }
 
 function appUnavailableReason(
@@ -238,15 +265,53 @@ function accessViews(
   return [...apps, ...connections]
 }
 
+function viewLifecycle(
+  snapshot: PluginSnapshot,
+  runnerWaitingReason: string | undefined,
+): {
+  lifecycle: PluginView["lifecycle"]
+  runtimeWaitingReason: string | undefined
+} {
+  const runtimeWaitingReason =
+    snapshot.enabled && snapshot.lifecycle === "active" ?
+      runnerWaitingReason
+    : undefined
+  return {
+    lifecycle: runtimeWaitingReason ? "waiting" : snapshot.lifecycle,
+    runtimeWaitingReason,
+  }
+}
+
+function waitingFields(
+  snapshot: PluginSnapshot,
+  lifecycle: PluginView["lifecycle"],
+  runtimeWaitingReason: string | undefined,
+): Pick<PluginView, "waitingForServices" | "waitingReason"> {
+  if (runtimeWaitingReason) return { waitingReason: runtimeWaitingReason }
+  if (lifecycle !== "waiting") return {}
+  return {
+    ...(snapshot.waitingForServices === undefined ?
+      {}
+    : { waitingForServices: [...snapshot.waitingForServices] }),
+    ...(snapshot.waitingReason === undefined ?
+      {}
+    : { waitingReason: snapshot.waitingReason }),
+  }
+}
+
 function toView(
   snapshot: PluginSnapshot,
   tools: ReadonlyArray<GatewayToolView>,
-  { config, clients }: ViewContext,
+  { config, clients, runnerWaitingReason }: ViewContext,
 ): PluginView {
   // Only connectors are served over MCP (`/mcp/<id>`), so only they have an
   // endpoint and client connections.
   const isConnector = snapshot.kind === "connector"
   const selected = pluginClients(config, snapshot.id)
+  const { lifecycle, runtimeWaitingReason } = viewLifecycle(
+    snapshot,
+    runnerWaitingReason,
+  )
   return {
     id: snapshot.id,
     kind: snapshot.kind,
@@ -257,22 +322,14 @@ function toView(
     ...(snapshot.homepage === undefined ? {} : { homepage: snapshot.homepage }),
     manifest: manifestView(snapshot),
     enabled: snapshot.enabled,
-    lifecycle: snapshot.lifecycle,
+    lifecycle,
     ...(snapshot.lifecycle === "failed" && snapshot.error !== undefined ?
       { error: snapshot.error }
     : {}),
-    ...((
-      snapshot.lifecycle === "waiting"
-      && snapshot.waitingForServices !== undefined
-    ) ?
-      { waitingForServices: [...snapshot.waitingForServices] }
-    : {}),
-    ...((
-      snapshot.lifecycle === "waiting" && snapshot.waitingReason !== undefined
-    ) ?
-      { waitingReason: snapshot.waitingReason }
-    : {}),
-    ...(snapshot.status === undefined ? {} : { status: snapshot.status }),
+    ...waitingFields(snapshot, lifecycle, runtimeWaitingReason),
+    ...(snapshot.status === undefined || runtimeWaitingReason ?
+      {}
+    : { status: snapshot.status }),
     toolCounts: toolCounts(tools),
     toolsSource: snapshot.toolsSource,
     clients:
@@ -339,11 +396,15 @@ export function listPluginViews(
 ): Promise<PluginsListResponse> {
   const clients = clientAvailability(gateway)
   const config = getConfig()
+  const runtimeWaitingReason = runnerWaitingReason(gateway)
   return Promise.resolve({
     plugins: gateway.list().map((snapshot) =>
       toView(snapshot, safeToolViews(gateway, snapshot.id), {
         config,
         clients,
+        ...(runtimeWaitingReason === undefined ?
+          {}
+        : { runnerWaitingReason: runtimeWaitingReason }),
       }),
     ),
   })
@@ -357,11 +418,18 @@ export function pluginDetailView(
   const snapshot = gateway.get(id)
   if (!snapshot) return Promise.resolve(undefined)
   const tools = safeToolViews(gateway, id)
+  const runtimeWaitingReason = runnerWaitingReason(gateway)
   return Promise.resolve(
     toDetail(
       snapshot,
       tools,
-      toView(snapshot, tools, { config: getConfig(), clients }),
+      toView(snapshot, tools, {
+        config: getConfig(),
+        clients,
+        ...(runtimeWaitingReason === undefined ?
+          {}
+        : { runnerWaitingReason: runtimeWaitingReason }),
+      }),
     ),
   )
 }

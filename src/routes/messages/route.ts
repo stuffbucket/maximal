@@ -2,7 +2,10 @@ import { Hono } from "hono"
 
 import { awaitCopilotAccess } from "~/lib/auth/request-auth"
 import { withPause } from "~/lib/budget/pause-hold"
-import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
+import {
+  anthropicRouteNotFound,
+  proxyErrorHandler,
+} from "~/lib/errors/proxy-errors"
 
 import { handleCountTokens } from "./count-tokens-handler"
 import { handleCompletion } from "./handler"
@@ -25,3 +28,7 @@ messageRoutes.post(
 )
 
 messageRoutes.post("/count_tokens", (c) => handleCountTokens(c))
+
+// Registered last, so the routes above win. Any other subpath (Claude Code
+// sends some under `/v1/messages/` from 2027-01-05) gets Anthropic's 404.
+messageRoutes.all("*", anthropicRouteNotFound)

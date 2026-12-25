@@ -2,22 +2,25 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 
-const AUTH_APP = process.env.COPILOT_API_OAUTH_APP?.trim() || ""
-const ENTERPRISE_PREFIX = process.env.COPILOT_API_ENTERPRISE_URL ? "ent_" : ""
+import { readMaximalEnv } from "~/lib/platform/maximal-env"
+
+const AUTH_APP = readMaximalEnv("MAXIMAL_GITHUB_OAUTH_APP") ?? ""
+const ENTERPRISE_PREFIX =
+  readMaximalEnv("MAXIMAL_GITHUB_ENTERPRISE_URL") ? "ent_" : ""
 
 /** Inputs to {@link resolveAppDir}, injected so the resolver is pure/testable. */
 export interface AppDirEnv {
   platform: NodeJS.Platform
   homedir: string
-  /** `COPILOT_API_HOME` override (highest precedence on every platform). */
-  copilotApiHome?: string
+  /** `MAXIMAL_CONFIG_DIR` override (highest precedence on every platform). */
+  configDir?: string
   /** `%APPDATA%` (win32 only); falls back to `<home>\AppData\Roaming`. */
   appData?: string
 }
 
 /**
  * Resolve the single app-data root, per the cross-platform convention:
- *   - `COPILOT_API_HOME` overrides everywhere (highest precedence).
+ *   - `MAXIMAL_CONFIG_DIR` overrides everywhere (highest precedence).
  *   - win32:  `%APPDATA%\maximal`  (fallback `<home>\AppData\Roaming\maximal`).
  *   - else:   `<home>/.local/share/maximal`  (macOS + Linux, unchanged).
  *
@@ -25,7 +28,7 @@ export interface AppDirEnv {
  * this single root, so there is exactly one place the convention is encoded.
  */
 export function resolveAppDir(env: AppDirEnv): string {
-  const override = env.copilotApiHome?.trim()
+  const override = env.configDir?.trim()
   if (override) {
     return override
   }
@@ -40,7 +43,7 @@ export function resolveAppDir(env: AppDirEnv): string {
 const APP_DIR = resolveAppDir({
   platform: process.platform,
   homedir: os.homedir(),
-  copilotApiHome: process.env.COPILOT_API_HOME,
+  configDir: readMaximalEnv("MAXIMAL_CONFIG_DIR"),
   appData: process.env.APPDATA,
 })
 

@@ -36,7 +36,7 @@ import { pluginsRoutes } from "~/routes/settings/plugins"
 
 import { useShellTakingNotices } from "./helpers/shell-notices"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const AIU = 1_000_000_000
 const NOON = new Date("2026-11-11T12:00:00.000Z")
 const HOUR = 3_600_000

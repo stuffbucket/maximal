@@ -30,7 +30,7 @@ import { startTestGateway, type TestGateway } from "./helpers/plugins"
 // provider), the real budget service on an in-memory usage database and a
 // stubbed `fetch` as the only upstream (Messages turns and the images API).
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const IMAGE_MODEL = "gpt-image-2.5-flare"
 const AIU = 1_000_000_000
 const APPROVE_ACTION = "allow-image-tools"

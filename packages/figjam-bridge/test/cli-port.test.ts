@@ -5,8 +5,21 @@ import path from "node:path"
 
 // The CLI puts the port into the 127.0.0.1 URL that carries the pairing
 // token, so anything but a bare port number must stop it before a request.
+// It also reads its defaults from MAXIMAL_FIGJAM_* (old FIGJAM_* names still
+// work, warning on stderr only: agents parse stdout), and flags beat both.
 const CLI = path.join(import.meta.dir, "..", "src", "cli.ts")
 let home: string
+
+type Env = Record<string, string | undefined>
+
+// The caller's FigJam and app-folder variables never leak into a run.
+function baseEnv(): Env {
+  const env: Env = {}
+  for (const [k, v] of Object.entries(process.env))
+    if (!/^(?:MAXIMAL_)?FIGJAM_|^MAXIMAL_CONFIG_DIR$/.test(k)) env[k] = v
+  env.MAXIMAL_CONFIG_DIR = home
+  return env
+}
 
 beforeAll(async () => {
   home = await mkdtemp(path.join(os.tmpdir(), "figjam-cli-"))
@@ -16,15 +29,9 @@ afterAll(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-function run(args: Array<string>, port?: string) {
-  const env: Record<string, string | undefined> = {
-    ...process.env,
-    COPILOT_API_HOME: home,
-  }
-  if (port === undefined) delete env.FIGJAM_BRIDGE_PORT
-  else env.FIGJAM_BRIDGE_PORT = port
+function run(args: Array<string>, extra: Env = {}) {
   const result = Bun.spawnSync([process.execPath, CLI, ...args], {
-    env,
+    env: { ...baseEnv(), ...extra },
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -41,8 +48,10 @@ describe("bridge port", () => {
     "0x50",
     "",
   ]) {
-    test(`refuses FIGJAM_BRIDGE_PORT=${JSON.stringify(bad)}`, () => {
-      const { code, stderr } = run(["status"], bad)
+    test(`refuses MAXIMAL_FIGJAM_BRIDGE_PORT=${JSON.stringify(bad)}`, () => {
+      const { code, stderr } = run(["status"], {
+        MAXIMAL_FIGJAM_BRIDGE_PORT: bad,
+      })
       expect(code).toBe(2)
       expect(stderr).toContain(
         "The bridge port must be a number from 1 to 65535",
@@ -62,8 +71,75 @@ describe("bridge port", () => {
 
   test("accepts a port number and goes on to call the bridge", () => {
     // Nothing listens on the discard port, so the call itself fails.
-    const { code, stderr } = run(["status"], "9")
+    const { code, stderr } = run(["status"], {
+      MAXIMAL_FIGJAM_BRIDGE_PORT: "9",
+    })
     expect(code).toBe(1)
     expect(stderr).toContain("http://127.0.0.1:9")
+  })
+})
+
+describe("board, agent and port defaults", () => {
+  const seen: Array<unknown> = []
+  const bridge = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      seen.push(await req.json())
+      return Response.json({ ok: true, result: "done" })
+    },
+  })
+
+  afterAll(async () => {
+    await bridge.stop(true)
+  })
+
+  // Async: a synchronous spawn would block the stand-in bridge's replies.
+  async function call(args: Array<string>, extra: Env) {
+    seen.length = 0
+    const child = Bun.spawn([process.execPath, CLI, ...args], {
+      env: { ...baseEnv(), ...extra },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    return { code, stdout, stderr, sent: seen[0] }
+  }
+
+  test("come from MAXIMAL_FIGJAM_*", async () => {
+    const r = await call(["get_node", "{}"], {
+      MAXIMAL_FIGJAM_BRIDGE_PORT: String(bridge.port),
+      MAXIMAL_FIGJAM_BOARD: "env-board",
+      MAXIMAL_FIGJAM_AGENT: "env-agent",
+    })
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.stderr).toBe("")
+    expect(r.sent).toMatchObject({ board: "env-board", agent: "env-agent" })
+  })
+
+  test("--port, --board and --agent beat the environment", async () => {
+    const r = await call(
+      [
+        "get_node",
+        "{}",
+        "--port",
+        String(bridge.port),
+        "--board",
+        "flag-board",
+        "--agent",
+        "flag-agent",
+      ],
+      {
+        MAXIMAL_FIGJAM_BRIDGE_PORT: "9",
+        MAXIMAL_FIGJAM_BOARD: "env-board",
+        MAXIMAL_FIGJAM_AGENT: "env-agent",
+      },
+    )
+    expect(r.code, r.stderr).toBe(0)
+    expect(r.sent).toMatchObject({ board: "flag-board", agent: "flag-agent" })
   })
 })

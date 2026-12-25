@@ -1,7 +1,7 @@
 /**
- * Narrowing helpers for AuthStatus tests (ADR-0006). AuthStatus is a
- * discriminated union on `state`; tests that previously read optional
- * fields directly off the union now narrow with these one-line asserts.
+ * Narrowing helpers for AuthStatus tests. AuthStatus is a
+ * discriminated union on `state`; tests narrow it with these one-line
+ * asserts.
  *
  * Each helper:
  *  1. asserts the union member matches via `expect()` (so a mismatch

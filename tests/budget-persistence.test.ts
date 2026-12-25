@@ -1,6 +1,6 @@
 /**
  * The budget across a restart: spend and holds live in the token-usage
- * database under the test sandbox's temp `COPILOT_API_HOME`, so a service
+ * database under the test sandbox's temp `MAXIMAL_CONFIG_DIR`, so a service
  * built after the usage store is closed and reopened sees what the first one
  * did. Also the migration that adds `budget_holds` to a pre-budget database.
  */
@@ -28,7 +28,7 @@ import {
 } from "~/lib/token-usage"
 import { getNanoAiuSpend } from "~/lib/token-usage/spend"
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 const AIU = 1_000_000_000
 const NOON = Date.UTC(2026, 10, 11, 12, 0, 0)
 

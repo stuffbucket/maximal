@@ -18,18 +18,22 @@ afterAll(() => {
   fs.rmSync(tmpHome, { recursive: true, force: true })
 })
 const decoder = new TextDecoder()
+// Start each run with Maximal's variables unset.
 const baseEnv = {
   ...process.env,
-  COPILOT_API_HOME: "",
-  COPILOT_API_OAUTH_APP: "",
-  COPILOT_API_ENTERPRISE_URL: "",
+  MAXIMAL_CONFIG_DIR: "",
+  MAXIMAL_GITHUB_OAUTH_APP: "",
+  MAXIMAL_GITHUB_ENTERPRISE_URL: "",
 }
 
-const runDebugJson = (...args: Array<string>): DebugInfo => {
+const runDebug = (
+  args: Array<string>,
+  env: Record<string, string> = {},
+): DebugInfo => {
   const result = Bun.spawnSync({
     cmd: [process.execPath, "run", "./src/main.ts", ...args, "debug", "--json"],
     cwd,
-    env: baseEnv,
+    env: { ...baseEnv, ...env },
   })
   const stdout = decoder.decode(result.stdout)
   const stderr = decoder.decode(result.stderr)
@@ -44,8 +48,8 @@ const runDebugJson = (...args: Array<string>): DebugInfo => {
 }
 
 describe("root-level global CLI options", () => {
-  test("supports --api-home=value before the subcommand", () => {
-    const info = runDebugJson(`--api-home=${tmpHome}`)
+  test("supports --config-dir=value before the subcommand", () => {
+    const info = runDebug([`--config-dir=${tmpHome}`])
 
     expect(info.paths.APP_DIR).toBe(tmpHome)
     expect(info.paths.GITHUB_TOKEN_PATH).toBe(
@@ -53,8 +57,16 @@ describe("root-level global CLI options", () => {
     )
   })
 
+  test("--config-dir outranks MAXIMAL_CONFIG_DIR", () => {
+    const info = runDebug([`--config-dir=${tmpHome}`], {
+      MAXIMAL_CONFIG_DIR: path.join(tmpHome, "env"),
+    })
+
+    expect(info.paths.APP_DIR).toBe(tmpHome)
+  })
+
   test("supports --oauth-app=value before the subcommand", () => {
-    const info = runDebugJson("--oauth-app=opencode")
+    const info = runDebug(["--oauth-app=opencode"])
 
     expect(path.basename(path.dirname(info.paths.GITHUB_TOKEN_PATH))).toBe(
       "opencode",
@@ -63,19 +75,33 @@ describe("root-level global CLI options", () => {
   })
 
   test("supports --enterprise-url=value before the subcommand", () => {
-    const info = runDebugJson("--enterprise-url=ghe.example.com")
+    const info = runDebug(["--enterprise-url=ghe.example.com"])
 
     expect(path.basename(info.paths.GITHUB_TOKEN_PATH)).toBe("ent_github_token")
   })
 
   test("supports combining root-level global CLI options", () => {
-    const info = runDebugJson(
-      `--api-home=${tmpHome}`,
+    const info = runDebug([
+      `--config-dir=${tmpHome}`,
       "--oauth-app=myapp",
       "--enterprise-url=ghe.example.com",
-    )
+    ])
 
     expect(info.paths.APP_DIR).toBe(tmpHome)
+    expect(info.paths.GITHUB_TOKEN_PATH).toBe(
+      path.join(tmpHome, "myapp", "ent_github_token"),
+    )
+  })
+})
+
+describe("environment variables", () => {
+  test("MAXIMAL_* names set the app folder, OAuth app and enterprise host", () => {
+    const info = runDebug([], {
+      MAXIMAL_CONFIG_DIR: tmpHome,
+      MAXIMAL_GITHUB_OAUTH_APP: "myapp",
+      MAXIMAL_GITHUB_ENTERPRISE_URL: "ghe.example.com",
+    })
+
     expect(info.paths.GITHUB_TOKEN_PATH).toBe(
       path.join(tmpHome, "myapp", "ent_github_token"),
     )

@@ -467,7 +467,7 @@ function record(at: number, nanoAiu: number, label?: string): void {
   setSystemTime(new Date(at))
   requestContext.run(
     {
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       sessionAffinity: undefined,
       startTime: at,
       traceId: `trace-${at}`,
@@ -499,7 +499,7 @@ const heldFor = (id: string, createdAtMs: number) => ({
 })
 
 describe("rolling spend in the usage database", () => {
-  const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+  const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 
   beforeEach(async () => {
     process.env[DB_PATH_ENV] = ":memory:"

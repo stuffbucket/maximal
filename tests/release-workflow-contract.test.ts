@@ -584,12 +584,19 @@ describe("Windows desktop lifecycle smoke", () => {
     expect(workflow).toContain(
       "cargo test --release --manifest-path shell/src-tauri/Cargo.toml",
     )
+    // The test preload replaces the generated UI manifest with an empty stub.
+    const lastTest = workflow.lastIndexOf("bun test ")
+    const embed = workflow.indexOf("bun run scripts/gen-ui-embed.ts")
+    const compile = workflow.indexOf("bun run scripts/build-sidecar.ts")
+    expect(lastTest).toBeGreaterThan(-1)
+    expect(lastTest).toBeLessThan(embed)
+    expect(embed).toBeLessThan(compile)
     expect(workflow).toContain("name: Launch installed app and verify sidecar")
     expect(
       workflow.match(/\$deadline = \(Get-Date\)\.AddSeconds\(60\)/gu),
     ).toHaveLength(4)
     expect(workflow).toContain("name: Seed isolated app integration fixtures")
-    expect(workflow).toContain("COPILOT_API_HOME=$maximalHome")
+    expect(workflow).toContain("MAXIMAL_CONFIG_DIR=$maximalHome")
     expect(workflow).toContain("CLAUDE_CONFIG_DIR=$claudeHome")
     expect(workflow).toContain("CODEX_HOME=$codexHome")
     expect(workflow).toContain(

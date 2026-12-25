@@ -1,7 +1,10 @@
 import { Hono } from "hono"
 
 import { awaitCopilotAccess } from "~/lib/auth/request-auth"
-import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
+import {
+  anthropicRouteNotFound,
+  proxyErrorHandler,
+} from "~/lib/errors/proxy-errors"
 
 import { handleProviderCountTokens } from "./count-tokens-handler"
 import { handleProviderMessages } from "./handler"
@@ -15,3 +18,6 @@ providerMessageRoutes.use(awaitCopilotAccess)
 providerMessageRoutes.post("/", (c) => handleProviderMessages(c))
 
 providerMessageRoutes.post("/count_tokens", (c) => handleProviderCountTokens(c))
+
+// Registered last, so the routes above win; see `routes/messages/route.ts`.
+providerMessageRoutes.all("*", anthropicRouteNotFound)

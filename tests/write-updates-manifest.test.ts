@@ -2,34 +2,31 @@
  * Publish-time update-manifest writer (scripts/write-updates-manifest.ts).
  *
  * Guards the invariants that make the release-workflow write step safe:
- *   1. Byte-parity with the Astro route: for the SAME inputs, the script's
- *      serialize(mergeChannel(...)) is identical to the route's
- *      serialize(buildManifest(...)) — one source of truth, two writers.
+ *   1. Byte-parity with buildManifest: for the SAME inputs, the script's
+ *      serialize(mergeChannel(...)) is identical to
+ *      serialize(buildManifest(...)) — one source of truth.
  *   2. Read-modify-write: a `beta` publish updates only `channels.beta` and
  *      never clobbers `channels.stable` (and vice-versa).
  *   3. Channel classification mirrors release.yml's "Detect pre-release" step.
  *
- * Lives under tests/ (root bun test root); imports the script + the shared site
- * builder by relative path (neither has a test runner of its own).
  */
 
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 
 import {
+  buildDesktopManifest,
+  buildManifest,
+  type ManifestAsset,
+} from "../scripts/updates-manifest"
+import {
   channelForTag,
   desktopManifestPath,
   mergeChannel,
   serializeManifest,
 } from "../scripts/write-updates-manifest"
-import {
-  buildDesktopManifest,
-  buildManifest,
-  type ManifestAsset,
-} from "../site/src/lib/updates-manifest"
 
-// Same serialization the Astro route (site/src/pages/updates/manifest.json.ts)
-// uses, inlined so this test proves parity without importing the .astro route.
+// The canonical serialization, inlined so this test proves the script matches.
 const routeSerialize = (m: unknown): string => `${JSON.stringify(m, null, 2)}\n`
 
 const dmgArm: ManifestAsset = {
@@ -59,7 +56,7 @@ describe("channelForTag", () => {
   })
 })
 
-describe("mergeChannel byte-parity with the Astro route", () => {
+describe("mergeChannel byte-parity with buildManifest", () => {
   test("a single fresh stable channel is byte-identical to buildManifest", () => {
     const input = { tag: "v0.4.39", assets: [dmgArm, winSetup] }
     // Route: build the whole document from resolved releases.

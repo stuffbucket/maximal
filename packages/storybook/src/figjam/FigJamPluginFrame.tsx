@@ -1,6 +1,15 @@
 import { useEffect, useRef } from "react";
 
-import panelSource from "../../../figjam-plugin/src/legacy/ui.html?raw";
+import { assemblePanel } from "../../../figjam-plugin/scripts/panel";
+
+const panelFiles = import.meta.glob<string>("../../../figjam-plugin/src/panel/*", {
+  eager: true, query: "?raw", import: "default",
+});
+const panelSource = assemblePanel((name) => {
+  const source = panelFiles[`../../../figjam-plugin/src/panel/${name}`];
+  if (source === undefined) throw new Error(`Missing FigJam panel file: ${name}`);
+  return source;
+});
 
 export type FigJamPanelState =
   | "conversation"

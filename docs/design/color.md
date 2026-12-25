@@ -101,8 +101,8 @@ label beside it says what:
   the label and five-minute share sit beside each, so identity never
   depends on color. The adjacent token metrics name all four categories
   directly, so the graph needs no separate dot legend and the session
-  table needs no decorative color column. `bun scripts/check-series-contrast.ts`
-  checks the series contrast and hue clearance in both themes.
+  table needs no decorative color column. The contrast audit checks the series
+  colors in both themes; keep their hues clear of the status colors by eye.
 - **Context meters** (session table): the same meter as the quotas,
   filled against the window or Copilot's ceiling, whichever is lower:
   `--accent` below 75%, `--status-warning` from 75%, `--status-error`

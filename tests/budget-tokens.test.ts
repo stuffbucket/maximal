@@ -297,7 +297,7 @@ describe("the sentences", () => {
   })
 })
 
-const DB_PATH_ENV = "COPILOT_API_SQLITE_DB_PATH"
+const DB_PATH_ENV = "MAXIMAL_TEST_USAGE_DB_PATH"
 
 interface Row {
   at?: number
@@ -315,7 +315,7 @@ function record(row: Row): void {
   setSystemTime(new Date(at))
   requestContext.run(
     {
-      parentSessionId: undefined,
+      clientHeaders: new Headers(),
       sessionAffinity: undefined,
       startTime: at,
       traceId: `trace-${at}-${row.input ?? 0}-${row.output ?? 0}`,

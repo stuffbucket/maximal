@@ -14,6 +14,13 @@ upstream headers, and the error contract live there.
 | `POST` | `/v1/messages/count_tokens` | `handleCountTokens()` in `src/routes/messages/count-tokens-handler.ts` |
 | `POST` | `/:provider/v1/messages` | `handleProviderMessages()` in `src/routes/provider/messages/handler.ts` |
 | `POST` | `/:provider/v1/messages/count_tokens` | `handleProviderCountTokens()` in `src/routes/provider/messages/count-tokens-handler.ts` |
+| any | any other path under either prefix | `anthropicRouteNotFound()` in `src/lib/errors/proxy-errors.ts` |
+
+Any other method or subpath under either prefix (`/v1/messages/batches`,
+`/v1/messages/evaluate_safeguards`, a trailing slash, `GET /v1/messages`)
+answers `404` with Anthropic's `not_found_error` envelope and
+`x-should-retry: false`, after the Copilot sign-in gate. Nothing is forwarded
+upstream.
 
 The `:provider` form forwards to a configured passthrough provider
 (e.g. real Anthropic) rather than Copilot; see *Provider-scoped* below.
@@ -32,8 +39,14 @@ Body is an `AnthropicMessagesPayload` (`src/lib/models/anthropic-types.ts`):
 Headers read:
 
 - `x-api-key` (via auth middleware).
-- `anthropic-beta` — forwarded upstream, used as a warmup signal, and
-  `context-1m-2025-08-07` selects a long-context model variant.
+- `anthropic-beta` — used as a warmup signal, and `context-1m-2025-08-07`
+  selects a long-context model variant. Copilot's native `/v1/messages`
+  receives only the values Copilot honors (`allowedAnthropicBetaFamilies` in
+  `src/services/copilot/create-messages.ts`): `interleaved-thinking`,
+  `context-management`, `advanced-tool-use`, `per-turn-control` and
+  `thinking-display-updates`, with any date suffix, each only when the
+  client sent it. It also receives the client's `anthropic-version`, or
+  `2023-06-01` when the client sent none.
 - `anthropic-version` — used only when forwarding `count_tokens` to real
   Anthropic.
 - Optional Claude Code hint headers: `x-claude-code-request-class` and
@@ -168,6 +181,13 @@ else                            ──▶ handleWithChatCompletions (Copilot /ch
   (default `true`) **and** `supported_endpoints` ∋ `/v1/messages`.
 - `shouldUseResponsesApi` requires `supported_endpoints` ∋ `/responses`.
 - Everything else falls back to Chat Completions.
+- **Image sources.** An Anthropic `image` block's `source` is `base64`, `url`
+  or `file`. Flows B and C send `base64` as a data URL and `url` as the URL
+  itself (nothing is fetched). A `file` source is an upload on Anthropic's
+  Files API that no upstream behind those flows can read, so
+  `handleCompletion()` answers it `400 invalid_request_error`, naming the file
+  id, before a budget hold is taken or a stream starts (the server-tool loop
+  included; token counting still answers). Flow A forwards the block as it is.
 
 ## Upstream flow A — `handleWithMessagesApi` (preferred, Claude)
 

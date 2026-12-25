@@ -32,9 +32,12 @@ export interface RequestUsageMeta {
 export interface RequestContext {
   traceId: string
   startTime: number
+  /** The client's request headers, as received. Read one with
+   *  {@link clientHeader}; never copy the set upstream, since it carries the
+   *  client's own credentials (`x-api-key`, `authorization`). */
+  clientHeaders: Headers
   userAgent: string
   sessionAffinity: string | undefined
-  parentSessionId: string | undefined
   usage: RequestUsageMeta
   /** When this request stops waiting for Copilot, set by its first hold
    *  (`copilotHoldDeadline`): one window per request, however often it waits. */
@@ -63,6 +66,17 @@ export const requestContext = {
   getStore: () => asyncLocalStorage.getStore(),
   run: <T>(context: RequestContext, callback: () => T) =>
     asyncLocalStorage.run(context, callback),
+}
+
+/**
+ * A header the client sent on the current request, trimmed, or `undefined`
+ * when it is absent or blank (and outside a request). An upstream builder
+ * forwards a client value by name and keeps its own default beside the call:
+ * `clientHeader("anthropic-version") ?? ANTHROPIC_API_VERSION`.
+ */
+export function clientHeader(name: string): string | undefined {
+  const value = asyncLocalStorage.getStore()?.clientHeaders.get(name)?.trim()
+  return value || undefined
 }
 
 /** Record usage metadata on the current request; a no-op outside one. */

@@ -304,7 +304,7 @@ function resolveTarget(
   }
   if (!running) {
     throw new UsageError(
-      "No running app:dev instance was found for this worktree profile. Start bun run app:dev, set the same COPILOT_API_HOME used to launch it, or pass --base-url.",
+      "No running app:dev instance was found for this worktree profile. Start bun run app:dev, set the same MAXIMAL_CONFIG_DIR used to launch it, or pass --base-url.",
     )
   }
   return running.baseUrl

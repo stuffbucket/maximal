@@ -56,9 +56,9 @@ async function startBridge(dataDir: string, port: number): Promise<Subprocess> {
     {
       env: {
         ...process.env,
-        COPILOT_API_HOME: dataDir,
-        FIGJAM_BRIDGE_PORT: String(port),
-        FIGJAM_PLUGIN_OUT: pluginDir,
+        MAXIMAL_CONFIG_DIR: dataDir,
+        MAXIMAL_FIGJAM_BRIDGE_PORT: String(port),
+        MAXIMAL_FIGJAM_PLUGIN_OUT: pluginDir,
       },
       stdout: "ignore",
       stderr: "ignore",

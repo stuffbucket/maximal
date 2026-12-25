@@ -44,6 +44,7 @@ import path from "node:path"
 
 import type { AppConfig } from "~/lib/config/config"
 
+import { createTeeLogger } from "~/lib/platform/logger"
 import { openUrl } from "~/lib/platform/open-url"
 import { PATHS } from "~/lib/platform/paths"
 import {
@@ -97,6 +98,7 @@ export const BUILTIN_PLUGIN_CLIENT_CATALOG: ReadonlyArray<PluginClientContributi
   ])
 
 const OPEN_TIMEOUT_MS = 10_000
+const pluginLog = createTeeLogger("plugins")
 
 /** A host-owned catalog row. Modules can enter this table only from code. */
 export interface TrustedBuiltInPlugin {
@@ -285,10 +287,10 @@ export function createParentHostServiceBroker(): ParentHostServiceBroker {
     },
     openExternal,
     logger: {
-      debug: (message, ...args) => consola.debug(message, ...args),
-      info: (message, ...args) => consola.info(message, ...args),
-      warn: (message, ...args) => consola.warn(message, ...args),
-      error: (message, ...args) => consola.error(message, ...args),
+      debug: (message, ...args) => pluginLog.debug(message, ...args),
+      info: (message, ...args) => pluginLog.info(message, ...args),
+      warn: (message, ...args) => pluginLog.warn(message, ...args),
+      error: (message, ...args) => pluginLog.error(message, ...args),
     },
   }
 }

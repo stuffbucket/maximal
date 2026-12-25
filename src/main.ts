@@ -47,31 +47,32 @@ const cliArgs = {
       "Legacy alias for `maximal api <client>`; the command written into"
       + " client configs. Prints the API key for an integrated client.",
   },
-  "api-home": {
+  "config-dir": {
     type: "string",
-    description: "Path to the API home directory.",
+    description: "Maximal's app folder (sets MAXIMAL_CONFIG_DIR).",
   },
   "oauth-app": {
     type: "string",
-    description: "OAuth app identifier.",
+    description: "OAuth app to sign in with (sets MAXIMAL_GITHUB_OAUTH_APP).",
   },
   "enterprise-url": {
     type: "string",
-    description: "Enterprise URL for GitHub.",
+    description: "GitHub Enterprise host (sets MAXIMAL_GITHUB_ENTERPRISE_URL).",
   },
 } as const
 
 const args = parseArgs(process.argv, cliArgs)
 
-// Set environment variables before loading other modules
-if (typeof args["api-home"] === "string") {
-  process.env.COPILOT_API_HOME = args["api-home"]
+// Set environment variables before loading other modules. A flag outranks the
+// environment variable it sets.
+if (typeof args["config-dir"] === "string") {
+  process.env.MAXIMAL_CONFIG_DIR = args["config-dir"]
 }
 if (typeof args["oauth-app"] === "string") {
-  process.env.COPILOT_API_OAUTH_APP = args["oauth-app"]
+  process.env.MAXIMAL_GITHUB_OAUTH_APP = args["oauth-app"]
 }
 if (typeof args["enterprise-url"] === "string") {
-  process.env.COPILOT_API_ENTERPRISE_URL = args["enterprise-url"]
+  process.env.MAXIMAL_GITHUB_ENTERPRISE_URL = args["enterprise-url"]
 }
 
 if (typeof args.apiKeyHelper === "string") {

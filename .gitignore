@@ -1,7 +1,5 @@
 node_modules/
 dist/
-# Astro per-project cache (regenerated on build)
-.astro/
 # build/ holds two flavors: compiled output (bun-build artifacts —
 # ignore) and source-controlled packaging sources under build/macos/
 # (app icon), build/homebrew/, build/linux/ and build/windows/. The pattern below
@@ -28,7 +26,7 @@ SBOM.cdx.json
 
 # local env
 *.local
-# Non-Claude agent tools AGENTS.md points at (opencode, Aider)
+# Local state of other agent tools (opencode, Aider)
 .aider*
 .opencode/plans
 .opencode/package-lock.json
@@ -61,5 +59,3 @@ src/generated/
 # Storybook (packages/storybook): staged UI + static build
 packages/storybook/.ui/
 packages/storybook/storybook-static/
-# FigJam layout engine (packages/figjam-layout): plans, previews and exports
-packages/figjam-layout/out/

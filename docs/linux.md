@@ -91,8 +91,8 @@ its client name.
 
 The service listens on 127.0.0.1 only. Use either the service or the tray app,
 not both: the tray app takes over port 4141 from a running service. To change
-how the service starts (another port, `--account-type enterprise`, or `HOST`
-for other machines, with an API key required), add an override:
+how the service starts (another port, `--account-type enterprise`, or
+`MAXIMAL_HOST` for other machines, with an API key required), add an override:
 
 ```sh
 systemctl --user edit maximal
@@ -159,7 +159,7 @@ sudo apt remove maximal-desktop maximal
 ```
 
 Your settings, sign-in and logs stay in `~/.local/share/maximal` (or
-`$COPILOT_API_HOME`). Delete that folder to remove them. To remove the
+`$MAXIMAL_CONFIG_DIR`). Delete that folder to remove them. To remove the
 repository too:
 
 ```sh

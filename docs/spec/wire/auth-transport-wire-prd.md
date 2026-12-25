@@ -19,7 +19,7 @@ Registered globally in `src/server.ts`, in order:
 
 | # | Middleware | Wire effect |
 |---|---|---|
-| 1 | `traceIdMiddleware` (`src/lib/http/trace.ts`) | Reads `x-trace-id` from the request, generates one if missing/invalid, and echoes `x-trace-id` on the response. Stored in request context for log correlation. |
+| 1 | `traceIdMiddleware` (`src/lib/http/trace.ts`) | Reads `x-trace-id` from the request, generates one if missing/invalid, and echoes `x-trace-id` on the response. Stored in request context for log correlation, with a copy of the client's headers: an upstream builder forwards one by name with `clientHeader(name)`, never the whole set. |
 | 2 | version stamp (inline) | Sets `x-maximal-version: <BUILD_VERSION>` on every response, including redirects and errors. |
 | 3 | `logger()` | Hono's default request logger (stdout). |
 | 4 | `cors()` | Hono's default CORS — **permissive**: all origins, all methods, standard headers. No origin allowlist on the wire. |
@@ -109,6 +109,10 @@ classification of the sign-in:
   couldn't reach GitHub (`markCopilotUnreachable()`), retried every 15 s by the
   registry adoption watcher, whether or not its GitHub token is in memory (a
   device-code sign-in keeps it).
+  The watcher ends it, and the state becomes **signed out**, when the active
+  account is signed out or flagged `needsReauth` elsewhere (`maximal auth`):
+  a flag at once, no active account after two reads in a row (an unreadable
+  `accounts.json` reads as empty).
 - **ready**: otherwise.
 
 When the sidecar has **no** sign-in, the HTTP server still listens (so the
@@ -199,7 +203,7 @@ this (see ADR-0001).
 `copilotBaseUrl(state)` (`src/lib/config/api-config.ts`) resolves the
 upstream origin in this precedence:
 
-1. **Enterprise (GHES)** — `COPILOT_API_ENTERPRISE_URL` domain →
+1. **Enterprise (GHES)** — `MAXIMAL_GITHUB_ENTERPRISE_URL` domain →
    `https://copilot-api.<domain>`.
 2. **opencode OAuth app** → `https://api.githubcopilot.com`.
 3. **Token-discovered** — `state.copilotApiUrl`, taken from the
@@ -263,7 +267,7 @@ The opencode OAuth app skips the interaction headers.
 
 | Endpoint | Additional overrides |
 |---|---|
-| `/v1/messages` | `anthropic-beta` (optional); when `metadata.user_id` carries both a safety identifier and a session id, `prepareMessageProxyHeaders()` sets `x-interaction-type`/`openai-intent: messages-proxy`, a `vscode_claude_code/...` user-agent, a fresh `x-request-id`/`x-agent-task-id`, and drops `copilot-integration-id` (skipped for `claude-opus-4.8*` models) |
+| `/v1/messages` | `anthropic-version` (the client's, else `2023-06-01`); `anthropic-beta` (optional, honored families only); when `metadata.user_id` carries both a safety identifier and a session id, `prepareMessageProxyHeaders()` sets `x-interaction-type`/`openai-intent: messages-proxy`, a `vscode_claude_code/...` user-agent, a fresh `x-request-id`/`x-agent-task-id`, and drops `copilot-integration-id` (skipped for `claude-opus-4.8*` models) |
 | `/chat/completions` | — |
 | `/responses` | — |
 | `/models` | `copilotModelsHeaders()`: `x-interaction-type: model-access`, `openai-intent: model-access`; `x-interaction-id` and `content-type` removed |
@@ -352,7 +356,7 @@ provider-scoped messages route), both in `src/lib/errors/error.ts`:
 
 | Class | Client status | `forwardError()` body | `forwardAnthropicError()` body | Side effect |
 |---|---|---|---|---|
-| **Copilot token refused** (`401`) | — | — | — | Not answered yet: `sendCopilotRequest()` mints a new Copilot token with the saved GitHub token (`renewCopilotToken()`: one mint shared by a burst of 401s, a 401 for a token a mint already replaced just resends, and a failed mint answers the 401s of the next 5 s) and resends the request once. The resend's answer is the reply. A mint GitHub refuses (401/403) is **Signed-out**; a mint that can't reach GitHub (network, timeout, 429, 5xx) is **Copilot unreachable**. Logged with the refused token's age. |
+| **Copilot token refused** (`401`) | — | — | — | Not answered yet: `sendCopilotRequest()` mints a new Copilot token with the saved GitHub token (`renewCopilotToken()`: one mint shared by a burst of 401s, a 401 for a token a mint already replaced just resends, and a failed mint answers the 401s of the next 5 s) and resends the request once, to the Copilot host the mint names (an account can move between hosts, and the new token is valid only there). The resend's answer is the reply. A mint GitHub refuses (401/403) is **Signed-out**; a mint that can't reach GitHub (network, timeout, 429, 5xx) is **Copilot unreachable**. Logged with the refused token's age. |
 | **Signed out** (`CopilotAuthFatalError`: the token endpoint rejected the saved GitHub token) | `503` + `x-should-retry: false` | `{ "error": { "message", "type": "auth_fatal", "remediation_url"? } }` | `api_error` envelope; remediation URL appended to the message | Raised where the mint failed: `markAuthDegraded()` stops the refresh loop, drops the live tokens, and flags the account `needsReauth` on disk. The saved credential is **retained**, so a restart retries it. |
 | **Copilot refused** (`CopilotRefusedError`: a `401` on the resend with a fresh token, or a `403` whose message/URL names the account's entitlement) | `503` + `x-should-retry: false` | `{ "error": { "message": "GitHub Copilot refused the request even with a fresh token: …" (401) or "GitHub Copilot refused the request: …" (403), "type": "copilot_refused", "remediation_url"? } }` | `api_error` envelope; remediation URL appended to the message | Logged and recorded with `setLastUpstreamRejection()`. The sign-in is **kept**: only the token endpoint can reject it. |
 | **Copilot unreachable** (`CopilotUnreachableError`: a hold ended without Copilot coming back, or the circuit is open) | `503` + `retry-after: 15`, no `x-should-retry` | `{ "error": { "message": "Maximal is trying to reach GitHub Copilot, it will retry in the background.", "type": "service_unavailable", "code": "copilot_unreachable" } }` | `api_error` envelope, same message | None: the sign-in is kept and nothing is flagged. |

@@ -26,7 +26,7 @@ export class IllegalRunnerStateTransitionError extends Error {
   }
 }
 
-/** Generic generation process state machine shared with Phase 5 cutover. */
+/** Lifecycle state machine of one generation process. */
 export class RunnerStateMachine {
   #state: RunnerLifecycleState = "spawned"
 

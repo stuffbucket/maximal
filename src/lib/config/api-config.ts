@@ -3,12 +3,13 @@ import { randomUUID } from "node:crypto"
 import type { State } from "~/lib/runtime-state/state"
 
 import { type CopilotHost, hostForAccountType } from "~/lib/auth/auth-types"
-import { requestContext } from "~/lib/http/request-context"
+import { clientHeader } from "~/lib/http/request-context"
 import { COMPACT_REQUEST, type CompactType } from "~/lib/models/compact"
+import { readMaximalEnv } from "~/lib/platform/maximal-env"
 import { getCachedOpencodeVersion } from "~/lib/platform/opencode"
 
 export const isOpencodeOauthApp = (): boolean => {
-  return process.env.COPILOT_API_OAUTH_APP?.trim() === "opencode"
+  return readMaximalEnv("MAXIMAL_GITHUB_OAUTH_APP") === "opencode"
 }
 
 export const normalizeDomain = (input: string): string => {
@@ -19,7 +20,7 @@ export const normalizeDomain = (input: string): string => {
 }
 
 export const getEnterpriseDomain = (): string | null => {
-  const raw = (process.env.COPILOT_API_ENTERPRISE_URL ?? "").trim()
+  const raw = readMaximalEnv("MAXIMAL_GITHUB_ENTERPRISE_URL")
   if (!raw) return null
   const normalized = normalizeDomain(raw)
   return normalized || null
@@ -145,11 +146,12 @@ const OPENCODE_VERSION = "opencode/1.14.29"
 const OPENCODE_LLM_USER_AGENT =
   "opencode/1.14.29 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.13, opencode/1.14.29"
 
-const COPILOT_VERSION = "0.48.1"
+// The Copilot Chat bundled with VS Code 1.151.1 (extensions/copilot).
+const COPILOT_VERSION = "0.79.0"
 const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`
 const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`
 const CLAUDE_AGENT_USER_AGENT =
-  "vscode_claude_code/2.1.278 (external, sdk-ts, agent-sdk/0.2.278)"
+  "vscode_claude_code/2.1.304 (external, sdk-ts, agent-sdk/0.3.304)"
 
 const API_VERSION = "2026-08-01"
 
@@ -157,7 +159,7 @@ export const copilotBaseUrl = (state: State): CopilotHost => {
   // Precedence, highest first. The two config-driven overrides INTENTIONALLY
   // outrank token discovery: both are explicit operator choices that pin the
   // edge, so a discovered endpoints.api must not silently redirect them.
-  //   1. Self-hosted GHES domain (COPILOT_API_ENTERPRISE_URL) — a fixed edge.
+  //   1. Self-hosted GHES domain (MAXIMAL_GITHUB_ENTERPRISE_URL) — a fixed edge.
   const enterpriseDomain = getEnterpriseDomain()
   if (enterpriseDomain) {
     // Already normalized by getEnterpriseDomain().
@@ -239,20 +241,16 @@ export const copilotHeaders = (
       "Openai-Intent": "conversation-edits",
     }
 
-    const store = requestContext.getStore()
-    const userAgent = store?.userAgent.trim()
+    const userAgent = clientHeader("user-agent")
     // Real opencode traffic already carries a versioned opencode/* UA,
     // so prefer the inbound header to keep upstream behavior aligned.
     if (userAgent?.startsWith("opencode/")) {
       headers["User-Agent"] = normalizeOpencodeUserAgent(userAgent)
     }
 
-    if (store?.sessionAffinity) {
-      headers["x-session-affinity"] = store.sessionAffinity
-    }
-
-    if (store?.parentSessionId) {
-      headers["x-parent-session-id"] = store.parentSessionId
+    for (const name of ["x-session-affinity", "x-parent-session-id"]) {
+      const value = clientHeader(name)
+      if (value) headers[name] = value
     }
 
     if (vision) headers["Copilot-Vision-Request"] = "true"

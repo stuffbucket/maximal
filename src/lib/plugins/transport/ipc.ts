@@ -32,6 +32,8 @@ const DEFAULT_QUEUE_LIMITS: QueueLimits = {
   maxBytes: 8 * 1024 * 1024,
 }
 
+const DEFAULT_SUSPENSION_GRACE_MS = 20_000
+
 export type IpcRole = "parent" | "runner"
 
 interface HandshakeMessage {
@@ -69,7 +71,9 @@ export interface IpcTransportOptions {
   queueLimits?: Partial<QueueLimits>
   heartbeatIntervalMs?: number
   heartbeatTimeoutMs?: number
+  suspensionGraceMs?: number
   now?: () => number
+  monotonicNow?: () => number
   onProtocolError?: (error: Error) => void
 }
 
@@ -180,7 +184,9 @@ export class BunIpcTransport {
       | "nonce"
       | "heartbeatIntervalMs"
       | "heartbeatTimeoutMs"
+      | "suspensionGraceMs"
       | "now"
+      | "monotonicNow"
     >
   >
     & Pick<IpcTransportOptions, "onProtocolError">
@@ -197,6 +203,8 @@ export class BunIpcTransport {
   #nextId = 0
   #resolveClosed: ((error: Error) => void) | undefined
   #ready = false
+  #lastReceivedMonotonicMs = 0
+  #livenessGraceArmed = false
   #closedError: Error | undefined
   #outboundPumping = false
   #inboundPumping = false
@@ -214,13 +222,17 @@ export class BunIpcTransport {
     this.#outbound = new FairBoundedQueue(limits)
     this.#inbound = new FairBoundedQueue(limits)
     const now = options.now ?? Date.now
+    const monotonicNow = options.monotonicNow ?? (() => performance.now())
     this.#options = {
       role: options.role,
       generation: options.generation,
       nonce: options.nonce,
       heartbeatIntervalMs: options.heartbeatIntervalMs ?? 5_000,
       heartbeatTimeoutMs: options.heartbeatTimeoutMs ?? 20_000,
+      suspensionGraceMs:
+        options.suspensionGraceMs ?? DEFAULT_SUSPENSION_GRACE_MS,
       now,
+      monotonicNow,
       onProtocolError: options.onProtocolError,
     }
     const registry = createProtocolCallRegistry()
@@ -238,6 +250,7 @@ export class BunIpcTransport {
       this.#resolveClosed = resolve
     })
     const started = now()
+    this.#lastReceivedMonotonicMs = monotonicNow()
     this.#stats = {
       inboundMessages: 0,
       inboundBytes: 0,
@@ -356,6 +369,8 @@ export class BunIpcTransport {
       }
       const frame = this.#inboundFence.accept(message)
       this.#stats.lastReceivedAt = this.#options.now()
+      this.#lastReceivedMonotonicMs = this.#options.monotonicNow()
+      this.#livenessGraceArmed = false
       if (frame.type === "heartbeat") {
         this.#stats.lastHeartbeatAt = this.#stats.lastReceivedAt
       }
@@ -509,9 +524,23 @@ export class BunIpcTransport {
     if (timeout > 0) {
       this.#livenessTimer = setInterval(
         () => {
-          if (this.#options.now() - this.#stats.lastReceivedAt > timeout) {
-            this.#fail(new ProtocolError("closed", "IPC heartbeat timed out."))
+          const wallElapsed = this.#options.now() - this.#stats.lastReceivedAt
+          if (wallElapsed <= timeout) return
+          const monotonicElapsed =
+            this.#options.monotonicNow() - this.#lastReceivedMonotonicMs
+          const clockGap = wallElapsed - monotonicElapsed
+          if (!this.#livenessGraceArmed && clockGap >= timeout) {
+            this.#livenessGraceArmed = true
+            const graceMs = Math.max(
+              0,
+              Math.min(timeout, this.#options.suspensionGraceMs),
+            )
+            this.#stats.lastReceivedAt =
+              this.#options.now() - (timeout - graceMs)
+            this.#lastReceivedMonotonicMs = this.#options.monotonicNow()
+            return
           }
+          this.#fail(new ProtocolError("closed", "IPC heartbeat timed out."))
         },
         Math.max(10, Math.min(timeout / 2, interval || timeout / 2)),
       )

@@ -22,9 +22,9 @@ export const traceIdMiddleware: MiddlewareHandler = async (c, next) => {
   const context: RequestContext = {
     traceId,
     startTime: Date.now(),
+    clientHeaders: new Headers(c.req.raw.headers),
     userAgent: c.req.header("user-agent") || "",
     sessionAffinity: c.req.header("x-session-affinity"),
-    parentSessionId: c.req.header("x-parent-session-id"),
     usage: {},
   }
 

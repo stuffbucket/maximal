@@ -106,9 +106,61 @@ async function call(name, input, actor) {
   assert.deepEqual(pA.children.map(n => n.name), ["onCurrent"])
   assert.equal(figma.currentPage, pA); assert.equal(ctx.TARGET_PAGE, null)
 
+  // Retry while the first create holds the page lock, before it can stamp a node.
+  for (const batched of [false, true]) {
+    const count = pB.children.length
+    const loading = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    const load = pB.loadAsync
+    pB.loadAsync = () => { loading.resolve(); return resume.promise }
+    const create = async () => {
+      const input = { pageId: pB.id, text: "retry", clientId: batched ? "batch-retry" : "direct-retry" }
+      const reply = batched ? await call("batch", { calls: [{ name: "create_shape", input }] }) : await call("create_shape", input)
+      assert.ok(reply.ok, reply.error)
+      if (!batched) return reply.result
+      const [inner] = reply.result.results
+      assert.ok(inner.ok, inner.error)
+      return inner.result
+    }
+    const original = create()
+    await Promise.race([loading.promise, original.then(() => assert.fail("create finished without loading its page"))])
+    // Drain the retry's promise jobs with no page-load timer to hide a lock bypass.
+    let retryLoads = 0
+    pB.loadAsync = async () => { retryLoads++ }
+    const nextNode = seq
+    const retryId = "c" + cid
+    const retry = create()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(retryLoads, 0, `${batched ? "batch" : "direct"} retry entered the held page`)
+    assert.ok(!posted.some(m => m.type === "tool-result" && m.id === retryId))
+    assert.equal(seq, nextNode)
+    pB.loadAsync = load
+    resume.resolve()
+    const [made, reused] = await Promise.all([original, retry])
+    assert.equal(seq, nextNode + 1)
+    assert.equal(pB.children.length, count + 1)
+    assert.equal(made.id, pB.children[count].id)
+    assert.equal(reused.id, made.id)
+    assert.equal(reused.changed, false)
+  }
+
   // clientId idempotence is per acted-on page
   const k1 = await call("create_shape", { text: "k", pageId: "0:3", clientId: "same" })
   const k2 = await call("create_shape", { text: "k", pageId: "0:3", clientId: "same" })
   assert.ok(k1.ok && k2.ok); assert.equal(k2.result.changed, false); assert.equal(k2.result.id, k1.result.id)
+  // A stalled holder must not let a timed-out waiter run later or steal its lock.
+  let release
+  const held = ctx.withPageLock(true, () => new Promise(resolve => { release = resolve }))
+  await Promise.resolve()
+  ctx.setTimeout = fn => setTimeout(fn, 10)
+  const blocked = await Promise.race([call("list_pages", {}), delay(200)])
+  assert.equal(blocked?.code, "timeout")
+  assert.equal((await call("create_shape", { pageId: "0:2" })).code, "timeout")
+  ctx.setTimeout = setTimeout
+  const beforeRelease = pB.children.length
+  release()
+  await held
+  assert.equal((await call("list_pages", {})).ok, true)
+  assert.equal(pB.children.length, beforeRelease)
   console.log("all page-targeting checks passed")
 })().catch(e => { console.error(e); process.exit(1) })
