@@ -83,7 +83,7 @@ describe("CI workflow integration", () => {
     const source = await workflow
     expect(source).toContain("\n  test:\n    name: test\n    if: always()")
     expect(source).toContain(
-      "needs: [classify, lint, quality, unit-tests, storybook]",
+      "needs: [classify, lint, quality, unit-tests, package-tests, storybook]",
     )
     expect(source).toContain('if [ "$CLASSIFY" != "success" ]')
     expect(source).toContain('expected="skipped"')
@@ -93,7 +93,7 @@ describe("CI workflow integration", () => {
     const source = await workflow
     expect(
       source.match(/needs\.classify\.outputs\.mode != 'docs'/gu),
-    ).toHaveLength(4)
+    ).toHaveLength(5)
   })
 
   test("accepts skipped expensive jobs for a docs run", async () => {
