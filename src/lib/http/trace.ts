@@ -44,15 +44,26 @@ export const traceIdMiddleware: MiddlewareHandler = async (c, next) => {
       userAgent: context.userAgent,
       ...(body === undefined ? {} : { body }),
     }))
-    const startedAt = performance.now()
+    const startedAt = spineOn() ? performance.now() : 0
     await next()
     // For a stream this is when the headers go out, not when the body ends.
-    spine("response", () => ({
-      status: c.res.status,
-      contentType: c.res.headers.get("content-type"),
-      ms: Date.now() - context.startTime,
-    }))
-    if (spineOn()) c.res = tapResponse(c.res, "response.stream", startedAt)
+    // A handler that never produced a response has none to report: reading
+    // `c.res` then would invent an empty 200.
+    spine("response", () =>
+      c.finalized ?
+        {
+          status: c.res.status,
+          contentType: c.res.headers.get("content-type"),
+          ms: Date.now() - context.startTime,
+        }
+      : { unfinalized: true, ms: Date.now() - context.startTime },
+    )
+    // Not HEAD: Hono drops the body it makes for one without cancelling it.
+    // Not before the handler finalized: reading `c.res` then would answer 200.
+    if (spineOn() && c.finalized && c.req.method !== "HEAD") {
+      const tapped = tapResponse(c.res, "response.stream", startedAt)
+      if (tapped !== c.res) c.res = tapped
+    }
     // A Modelfile set to warn says what it changed in the client's request.
     const notes = context.modelfile?.notes ?? []
     if (notes.length > 0) {

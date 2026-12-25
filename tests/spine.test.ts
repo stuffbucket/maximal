@@ -8,7 +8,7 @@ import { z } from "zod"
 import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
 import { requestContext } from "~/lib/http/request-context"
 import { sendProviderRequest } from "~/lib/http/send-request"
-import { redactBody, spine } from "~/lib/http/spine"
+import { captureBody, redactBody, spine } from "~/lib/http/spine"
 import { traceIdMiddleware } from "~/lib/http/trace"
 
 const realFetch = globalThis.fetch
@@ -33,12 +33,13 @@ const events = () => {
     .map((line) => eventSchema.parse(JSON.parse(line)))
 }
 
-/** Stream events are written once a clone of the body has been read: wait for them. */
+/** Stream events are written once the body has been read to its end: wait for one. */
 const until = async (kind: string) => {
   for (let i = 0; i < 200; i++) {
     if (events().some((e) => e.kind === kind)) return
     await Bun.sleep(5)
   }
+  throw new Error(`no ${kind} event was written`)
 }
 
 beforeEach(() => {
@@ -257,7 +258,14 @@ describe("spine", () => {
       "https://example.test/v1/messages",
       { method: "POST", body: "{}" },
     )
-    await res.text().catch(() => "")
+    // The caller sees the source's error too, not a quietly shortened body.
+    let failure: unknown
+    try {
+      await res.text()
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).toBeInstanceOf(Error)
     await until("upstream.stream")
     const stream = events().find((e) => e.kind === "upstream.stream")
     expect(stream?.data).toMatchObject({ bytes: 70_000, outcome: "Error" })
@@ -371,13 +379,222 @@ describe("spine", () => {
       c.header("set-cookie", "a=1", { append: true })
       c.header("set-cookie", "b=2", { append: true })
       c.header("x-custom", "yes")
-      return c.text("hello", 202)
+      return new Response("hello", {
+        status: 202,
+        statusText: "Accepted Here",
+        headers: c.res.headers,
+      })
     })
     const res = await app.request("/h")
     expect(res.status).toBe(202)
+    expect(res.statusText).toBe("Accepted Here")
     expect(res.headers.get("x-custom")).toBe("yes")
     expect(res.headers.getSetCookie()).toEqual(["a=1", "b=2"])
     expect(await res.text()).toBe("hello")
+  })
+
+  test("chunks that are not Uint8Array pass through as they came and are counted", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    const sent = [
+      "text,",
+      new TextEncoder().encode("bytes,").buffer,
+      new DataView(new TextEncoder().encode("view,").buffer),
+      new Uint16Array(new TextEncoder().encode("ab").buffer),
+    ]
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/s", () => {
+      const body = new ReadableStream({
+        start(controller) {
+          for (const chunk of sent) controller.enqueue(chunk)
+          controller.close()
+        },
+      })
+      return new Response(body)
+    })
+    const res = await app.request("/s")
+    const reader = res.body?.getReader()
+    const got: Array<unknown> = []
+    for (;;) {
+      const next = await reader?.read()
+      if (!next || next.done) break
+      got.push(next.value)
+    }
+    // Bun delivers bytes to a reader, but the source's own chunk types are
+    // what the tap saw: all four were counted.
+    expect(got.length).toBeGreaterThan(0)
+    await until("response.stream")
+    expect(
+      events().find((e) => e.kind === "response.stream")?.data,
+    ).toMatchObject({
+      chunks: 4,
+      bytes: "text,".length + "bytes,".length + "view,".length + 2,
+      outcome: "end",
+      body: "text,bytes,view,ab",
+    })
+  })
+
+  test("a kept piece of a reused Buffer is a copy", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    const shared = Buffer.alloc(100_000, "a")
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/b", () => {
+      const body = new ReadableStream({
+        async pull(controller) {
+          if (shared[0] === 98) {
+            controller.close()
+            return
+          }
+          controller.enqueue(shared)
+          await Bun.sleep(10)
+          shared.fill("b")
+        },
+      })
+      return new Response(body)
+    })
+    await (await app.request("/b")).arrayBuffer()
+    await until("response.stream")
+    const body = String(
+      events().find((e) => e.kind === "response.stream")?.data?.body,
+    )
+    expect(body.startsWith("aaaaaaaa")).toBe(true)
+  })
+
+  test("a HEAD request leaves the body alone", async () => {
+    process.env.MAXIMAL_SPINE = file
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    const source = new ReadableStream()
+    app.get("/sse", (c) => new Response(source, { headers: c.res.headers }))
+    const res = await app.request("/sse", { method: "HEAD" })
+    expect(res.body).toBeNull()
+    // Hono drops the body it made for HEAD; the tap must not have locked it.
+    expect(source.locked).toBe(false)
+    expect(events().map((e) => e.kind)).toEqual(["request", "response"])
+  })
+
+  test("a handler that never finalizes still fails the way it does untraced", async () => {
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/x", async () => {
+      await Promise.resolve()
+    })
+    const off = (await app.request("/x")).status
+    process.env.MAXIMAL_SPINE = file
+    expect((await app.request("/x")).status).toBe(off)
+    // And the spine does not claim a response that was never made.
+    const response = events().find((e) => e.kind === "response")
+    expect(response?.data).toMatchObject({ unfinalized: true })
+    expect(response?.data).not.toHaveProperty("status")
+  })
+
+  test("a spent response from a handler keeps its status", async () => {
+    process.env.MAXIMAL_SPINE = file
+    const spent = new Response("x", { status: 201 })
+    await spent.text()
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/x", () => spent)
+    const off = await (async () => {
+      delete process.env.MAXIMAL_SPINE
+      return (await app.request("/x")).status
+    })()
+    process.env.MAXIMAL_SPINE = file
+    expect((await app.request("/x")).status).toBe(off)
+  })
+
+  test("a stalled upload does not hold the handler back", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.post("/x", (c) => c.text("ok"))
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("a"))
+      },
+    })
+    const started = performance.now()
+    const res = await app.request(
+      new Request("http://localhost/x", {
+        method: "POST",
+        body,
+        duplex: "half",
+      }),
+    )
+    expect(await res.text()).toBe("ok")
+    expect(performance.now() - started).toBeLessThan(1800)
+    expect(events()[0].data?.body).toContain("more not read")
+  })
+
+  test("capture gives up on a source that is always ready, and frees the original body on a failure", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    // Empty chunks never fill the byte limit; the clock ends the capture.
+    const busy = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        controller.enqueue(new Uint8Array(0))
+        await Bun.sleep(0)
+      },
+    })
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.post("/x", (c) => c.text("ok"))
+    const started = performance.now()
+    const res = await app.request(
+      new Request("http://localhost/x", {
+        method: "POST",
+        body: busy,
+        duplex: "half",
+      }),
+    )
+    expect(await res.text()).toBe("ok")
+    expect(performance.now() - started).toBeLessThan(1800)
+
+    // A failure inside capture must not leave the original body uncancellable.
+    let cancelled = false
+    const odd = new ReadableStream({
+      start(controller) {
+        controller.enqueue("text")
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const req = new Request("http://localhost/x", {
+      method: "POST",
+      body: odd,
+      duplex: "half",
+    })
+    await captureBody(req)
+    await req.body?.cancel()
+    expect(cancelled).toBe(true)
+  })
+
+  test("a cancel while a read is pending reaches the source once", async () => {
+    process.env.MAXIMAL_SPINE = file
+    let cancels = 0
+    const source = new ReadableStream<Uint8Array>({
+      pull: () => new Promise(() => {}),
+      cancel() {
+        cancels++
+      },
+    })
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.get("/idle", () => new Response(source))
+    const res = await app.request("/idle")
+    const reader = res.body?.getReader()
+    const pending = reader?.read()
+    await Bun.sleep(20)
+    await reader?.cancel()
+    await pending
+    expect(cancels).toBe(1)
+    await until("response.stream")
+    expect(events().filter((e) => e.kind === "response.stream")).toHaveLength(1)
   })
 
   test("a failed upstream fetch is recorded and still thrown", async () => {
@@ -400,7 +617,7 @@ describe("spine", () => {
     expect(kinds).toEqual(["upstream.send", "upstream.error"])
   })
 
-  test("off, the upstream response and the fetch promise pass through untouched", async () => {
+  test("off, the upstream response passes through untouched", async () => {
     const response = new Response("{}")
     const pending = Promise.resolve(response)
     let forwarded: RequestInit | undefined
