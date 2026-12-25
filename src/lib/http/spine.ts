@@ -1,0 +1,95 @@
+/**
+ * The request spine: one JSONL event per seam a request crosses (client in,
+ * route chosen, upstream out and back, error, client out), each with the trace
+ * ID, two clocks and the call stack at that moment. Off unless
+ * `MAXIMAL_SPINE=<file>` is set, and then it only appends to that file, one
+ * synchronous write per event.
+ *
+ * It exists so a later process can line a request up against a sampled
+ * profile and walk through it. Credentials never go in: events carry header
+ * names, never values, and URLs without their query. Bodies are added only
+ * when `MAXIMAL_SPINE_BODIES=1`.
+ */
+
+import { appendFileSync } from "node:fs"
+
+import { requestContext } from "~/lib/http/request-context"
+
+export type SpineKind =
+  | "request"
+  | "route"
+  | "upstream.send"
+  | "upstream.recv"
+  | "upstream.error"
+  | "error"
+  | "response"
+
+type SpineData = Record<string, unknown>
+
+const STACK_DEPTH = 40
+const BODY_LIMIT = 64 * 1024
+
+const sinkPath = (): string | undefined =>
+  process.env.MAXIMAL_SPINE || undefined
+
+/** Whether request and response bodies are added to events. */
+export const spineBodies = (): boolean =>
+  Boolean(sinkPath()) && process.env.MAXIMAL_SPINE_BODIES === "1"
+
+/** A body cut to a size a log line can carry. */
+export function clipBody(text: string): string {
+  return text.length > BODY_LIMIT ?
+      `${text.slice(0, BODY_LIMIT)}…[${text.length - BODY_LIMIT} more chars]`
+    : text
+}
+
+/** The URL without its query or fragment, which may carry keys. */
+export function spineUrl(url: string): string {
+  const parsed = URL.parse(url)
+  return parsed ? `${parsed.origin}${parsed.pathname}` : url.split("?")[0]
+}
+
+function captureStack(): Array<string> {
+  const saved = Error.stackTraceLimit
+  Error.stackTraceLimit = STACK_DEPTH + 4
+  const raw = new Error().stack ?? ""
+  Error.stackTraceLimit = saved
+  const frames: Array<string> = []
+  for (const line of raw.split("\n").slice(1)) {
+    const text = line.trim().replace(/^at /, "")
+    if (text.includes("lib/http/spine.ts")) continue
+    // Keep the path from `src/` or `tests/` down; the machine's prefix is noise.
+    frames.push(
+      text
+        .replace(/\(?\/[^()]*?\/((?:src|tests)\/[^():]+)/, "($1")
+        .replace(/\(?\/[^()]*\/(node_modules\/)/, "($1"),
+    )
+  }
+  return frames.slice(0, STACK_DEPTH)
+}
+
+/**
+ * Record one event. `data` may be a function so that nothing is built when the
+ * spine is off.
+ */
+export function spine(kind: SpineKind, data?: SpineData | (() => SpineData)) {
+  const path = sinkPath()
+  if (!path) return
+  try {
+    // Written straight away: a buffer would need a timer and an exit hook,
+    // and `bun test` runs neither reliably.
+    appendFileSync(
+      path,
+      JSON.stringify({
+        t: performance.now(),
+        wall: Date.now(),
+        trace: requestContext.getStore()?.traceId ?? null,
+        kind,
+        data: typeof data === "function" ? data() : data,
+        stack: captureStack(),
+      }) + "\n",
+    )
+  } catch {
+    // A tracing failure must never break the request it describes.
+  }
+}

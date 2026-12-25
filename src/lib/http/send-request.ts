@@ -31,6 +31,7 @@ import {
 } from "~/lib/config/api-config"
 import { getAnthropicApiKey } from "~/lib/config/config"
 import { HTTPError } from "~/lib/errors/http-errors"
+import { clipBody, spine, spineBodies, spineUrl } from "~/lib/http/spine"
 import { createHandlerLogger } from "~/lib/platform/logger"
 import { state } from "~/lib/runtime-state/state"
 
@@ -132,7 +133,7 @@ function attachProviderAuth(
  * The ONE fetch sink. Given a URL and an already-authorized `Headers`, send it.
  * The single CodeQL `js/file-access-to-http` suppression lives here.
  */
-function dispatch(
+async function dispatch(
   url: string,
   authorized: Headers,
   init: SendRequestInit,
@@ -145,16 +146,43 @@ function dispatch(
     anthropicApiKey: _anthropicKey,
     ...rest
   } = init
-  return fetch(url, {
-    // By design, the single chokepoint reads a 0o600 token or configured
-    // provider key and forwards it upstream. See ADR-0001.
-    // codeql[js/file-access-to-http]
-    ...rest,
-    headers: authorized,
-    signal:
-      signal
-      ?? (timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)),
-  })
+  // The spine records header names and the URL without its query, never values.
+  spine("upstream.send", () => ({
+    method: rest.method ?? "GET",
+    url: spineUrl(url),
+    headers: [...authorized.keys()],
+    ...(spineBodies() && typeof rest.body === "string" ?
+      { body: clipBody(rest.body) }
+    : {}),
+  }))
+  const startedAt = performance.now()
+  try {
+    const response = await fetch(url, {
+      // By design, the single chokepoint reads a 0o600 token or configured
+      // provider key and forwards it upstream. See ADR-0001.
+      // codeql[js/file-access-to-http]
+      ...rest,
+      headers: authorized,
+      signal:
+        signal
+        ?? (timeoutMs === undefined ? undefined : (
+          AbortSignal.timeout(timeoutMs)
+        )),
+    })
+    spine("upstream.recv", () => ({
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      ms: Math.round(performance.now() - startedAt),
+    }))
+    return response
+  } catch (error) {
+    spine("upstream.error", () => ({
+      name: error instanceof Error ? error.name : typeof error,
+      message: error instanceof Error ? error.message : String(error),
+      ms: Math.round(performance.now() - startedAt),
+    }))
+    throw error
+  }
 }
 
 /** Log only known socket failures, without raw errors, URLs, or request data. */

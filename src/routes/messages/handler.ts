@@ -8,6 +8,7 @@ import { anthropicErrorBody } from "~/lib/errors/anthropic-error"
 import { awaitApproval } from "~/lib/http/approval"
 import { checkRateLimit } from "~/lib/http/rate-limit"
 import { requestContext, setRequestUsage } from "~/lib/http/request-context"
+import { spine } from "~/lib/http/spine"
 import {
   pickCopilotVariantId,
   reverseId,
@@ -361,6 +362,10 @@ function respondIfWarmup(
   return undefined
 }
 
+/** Record which flow the request was routed to, for the request spine. */
+const spineRoute = (flow: string, model: Model | undefined) =>
+  spine("route", { flow, model: model?.id })
+
 // eslint-disable-next-line max-lines-per-function
 export async function handleCompletion(c: Context) {
   await checkRateLimit(state)
@@ -484,6 +489,7 @@ export async function handleCompletion(c: Context) {
       loop.plan.release()
       throw error
     }
+    spineRoute("web-tools-loop", selectedModel)
     return await handleViaServerToolLoop(loop, {
       c,
       payload: anthropicPayload,
@@ -502,6 +508,7 @@ export async function handleCompletion(c: Context) {
 
   const hold = await admitChat("messages", budgetRequest)
   if (shouldUseMessagesApi(selectedModel)) {
+    spineRoute("messages-api", selectedModel)
     return await handleWithMessagesApi(c, anthropicPayload, {
       anthropicBetaHeader: anthropicBeta,
       hold,
@@ -516,6 +523,7 @@ export async function handleCompletion(c: Context) {
   }
 
   if (shouldUseResponsesApi(selectedModel)) {
+    spineRoute("responses-api", selectedModel)
     return await handleWithResponsesApi(c, anthropicPayload, {
       hold,
       subagentMarker,
@@ -529,6 +537,7 @@ export async function handleCompletion(c: Context) {
   }
 
   // Chat completions carries no effort, so a Modelfile's is dropped here.
+  spineRoute("chat-completions", selectedModel)
   return await handleWithChatCompletions(c, anthropicPayload, {
     hold,
     subagentMarker,
