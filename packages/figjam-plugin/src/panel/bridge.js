@@ -220,13 +220,18 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
       }
       if (/^pair-|^unpaired$/.test(msg.type)) { ended = msg; return; }
       if (msg.type === "chats-reply") return settleChatReply(msg);
+      if (msg.type === "cancel") {
+        // The bridge gave up on this call: stop it at its next step.
+        for (const call of bridgeTools) if (call.ws === ws && call.id === msg.id && call.toolId) cancelTool(call.toolId);
+        return;
+      }
       if (msg.type !== "tool" || !bridgePaired) return;
       const view = addTool(msg.name, msg.input || {}, "Claude Code");
       const call = { ws, id: msg.id };
       bridgeTools.add(call);
       let out;
       try {
-        out = await runTool(msg.name, msg.input || {}, relayedActor(msg.actor));
+        out = await runTool(msg.name, msg.input || {}, relayedActor(msg.actor), (toolId) => { call.toolId = toolId; });
       } finally {
         bridgeTools.delete(call);
         const current = pairedSocket();

@@ -128,14 +128,22 @@ figma.ui.onmessage = async function (msg) {
     else waiting.reject(new Error(String(msg.error || "fetch failed")))
     return
   }
+  if (msg.type === "cancel-tool") {
+    // Only calls this sandbox is still working on can be cancelled.
+    if (liveTools[msg.id]) liveTools[msg.id].cancelled = true
+    return
+  }
   if (msg.type === "tool") {
     var actor = typeof msg.actor === "string" ? msg.actor : undefined
     var writes = Boolean(tools[msg.name]) && !toolMeta[msg.name].readOnly
-    var callCtx = { actor: actor }
+    var live = { cancelled: false }
+    liveTools[msg.id] = live
+    var callCtx = { actor: actor, cancelled: function () { return live.cancelled } }
     var acquired = false
     try {
       var result = await withPageLock(wantsPage(msg.name, msg.input), async function () {
         acquired = true
+        checkCancelled(callCtx)
         if (writes) changes.beginWrite(actor)
         var r = await runToolCall(msg.name, msg.input, callCtx)
         if (writes) figma.commitUndo()
@@ -152,6 +160,7 @@ figma.ui.onmessage = async function (msg) {
       text += " target: " + JSON.stringify(failure.target)
       figma.ui.postMessage({ type: "tool-result", id: msg.id, ok: false, error: text, code: failure.code, mismatches: failure.mismatches, target: failure.target, result: failure })
     } finally {
+      delete liveTools[msg.id]
       if (writes && acquired) {
         changes.endWrite(actor)
       }
