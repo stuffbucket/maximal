@@ -450,8 +450,12 @@ function checkStatusFacts(pluginId: string, facts: unknown): void {
       !isRecord(fact)
       || typeof fact.label !== "string"
       || typeof fact.value !== "string"
+      || (fact.path !== undefined && typeof fact.path !== "boolean")
     ) {
-      invalidStatus(pluginId, "each fact needs string label and value.")
+      invalidStatus(
+        pluginId,
+        "each fact needs string label and value, and a boolean path if any.",
+      )
     }
   }
 }
@@ -560,6 +564,12 @@ export function normalizeStatus(
     invalidStatus(pluginId, "summary must be a string.")
   if (status.detail !== undefined && typeof status.detail !== "string")
     invalidStatus(pluginId, "detail must be a string.")
+  if (
+    status.steps !== undefined
+    && (!Array.isArray(status.steps)
+      || status.steps.some((step) => typeof step !== "string"))
+  )
+    invalidStatus(pluginId, "steps must be an array of strings.")
   if (status.facts !== undefined) checkStatusFacts(pluginId, status.facts)
   if (status.actions !== undefined) checkStatusActions(pluginId, status.actions)
   if (status.attention !== undefined)

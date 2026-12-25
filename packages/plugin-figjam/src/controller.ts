@@ -633,6 +633,7 @@ export class FigjamController {
       folder: this.#folder,
       buildError: this.#buildError,
       manifestPath: path.join(this.#pluginDir, "manifest.json"),
+      platform: process.platform,
       profileLabel:
         this.#profile.kind === "development" ?
           `development ${this.#profile.id}`

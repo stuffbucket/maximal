@@ -23,4 +23,4 @@ export {
 } from "./manifest"
 export { createFigjamPlugin } from "./plugin"
 export { FIGJAM_RELAY_KEY_ENV, initializeFigjamRelayKey } from "./relay-key"
-export { IMPORT_INSTRUCTIONS } from "./status"
+export { importDetail, importSteps } from "./status"

@@ -3125,6 +3125,55 @@ html[data-os="macos"] .topbar {
   overflow-wrap: anywhere;
 }
 
+.connector-status__steps {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+  line-height: var(--leading-lg);
+  color: var(--text-base-color);
+  overflow-wrap: anywhere;
+}
+
+/* A path fact: buttons first, the raw path in a developer area. */
+.connector-status__path {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.connector-status__path-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.connector-status__developer {
+  max-width: 100%;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.connector-status__developer summary {
+  cursor: pointer;
+}
+
+.connector-status__code {
+  display: block;
+  margin-block-start: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-base-color);
+  background: var(--surface-control);
+  border: var(--border-width-hairline) solid var(--border-subtle);
+  border-radius: var(--radius-input);
+  overflow-wrap: anywhere;
+}
+
 .connector-status__actions {
   display: flex;
   flex-wrap: wrap;
