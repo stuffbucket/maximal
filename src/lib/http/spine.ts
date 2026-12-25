@@ -13,7 +13,7 @@
  * as sensitive.
  */
 
-import { appendFileSync } from "node:fs"
+import { appendFileSync, chmodSync, existsSync } from "node:fs"
 import { z } from "zod"
 
 import { requestContext } from "~/lib/http/request-context"
@@ -31,6 +31,9 @@ type SpineData = Record<string, unknown>
 
 const STACK_DEPTH = 40
 const BODY_LIMIT = 64 * 1024
+
+/** Sink files already made owner-only this run. */
+const restricted = new Set<string>()
 
 const sinkPath = (): string | undefined =>
   process.env.MAXIMAL_SPINE || undefined
@@ -60,23 +63,25 @@ export async function captureBody(
   try {
     const reader = request.clone().body?.getReader()
     if (!reader) return undefined
-    const decoder = new TextDecoder()
-    let text = ""
+    const parts: Array<Uint8Array> = []
+    let bytes = 0
     let finished = false
-    while (text.length < BODY_LIMIT) {
+    while (bytes < BODY_LIMIT) {
       const chunk = await reader.read()
       if (chunk.done) {
         finished = true
         break
       }
-      text += decoder.decode(z.instanceof(Uint8Array).parse(chunk.value), {
-        stream: true,
-      })
+      // Keep only what fits: one huge chunk must not be decoded whole.
+      const part = z.instanceof(Uint8Array).parse(chunk.value)
+      parts.push(part.subarray(0, BODY_LIMIT - bytes))
+      bytes += part.length
     }
     // Not awaited: a tee branch's cancel settles only once the request's own
     // branch is done too. Cancelling stops the clone from queuing the rest.
     if (!finished) void reader.cancel().catch(() => {})
-    return finished ? text : `${text.slice(0, BODY_LIMIT)}…[more not read]`
+    const text = new TextDecoder().decode(Buffer.concat(parts))
+    return finished && bytes <= BODY_LIMIT ? text : `${text}…[more not read]`
   } catch {
     return undefined
   }
@@ -115,6 +120,11 @@ export function spine(kind: SpineKind, data?: SpineData | (() => SpineData)) {
   const path = sinkPath()
   if (!path) return
   try {
+    if (!restricted.has(path)) {
+      // `mode` below covers a new file; this covers one that already exists.
+      if (existsSync(path)) chmodSync(path, 0o600)
+      restricted.add(path)
+    }
     // Written straight away: a buffer would need a timer and an exit hook,
     // and `bun test` runs neither reliably.
     appendFileSync(

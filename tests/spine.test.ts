@@ -126,13 +126,16 @@ describe("spine", () => {
 
   test("the upstream send records names of headers, never values", async () => {
     process.env.MAXIMAL_SPINE = file
-    globalThis.fetch = (() =>
-      Promise.resolve(
+    let forwarded: RequestInit | undefined
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      forwarded = init
+      return Promise.resolve(
         new Response("{}", {
           status: 200,
           headers: { "content-type": "application/json" },
         }),
-      )) as unknown as typeof fetch
+      )
+    }) as unknown as typeof fetch
     await sendProviderRequest(
       {
         name: "p",
@@ -155,6 +158,15 @@ describe("spine", () => {
       status: 200,
       contentType: "application/json",
     })
+    // Tracing forwards exactly what an untraced call would.
+    expect(forwarded?.method).toBe("POST")
+    expect(forwarded?.body).toBe(JSON.stringify({ model: "m" }))
+    expect(Object.keys(forwarded ?? {}).sort()).toEqual([
+      "body",
+      "headers",
+      "method",
+      "signal",
+    ])
     const raw = fs.readFileSync(file, "utf8")
     expect(raw).not.toContain("PROVIDER-SECRET")
     expect(raw).not.toContain("QUERY-SECRET")
@@ -201,6 +213,40 @@ describe("spine", () => {
     expect(fs.existsSync(file)).toBe(false)
     // Maximal-internal fields never reach upstream `fetch`.
     expect(Object.keys(forwarded ?? {}).sort()).toEqual(["headers", "signal"])
+  })
+
+  test("an existing sink file is made owner-only too", () => {
+    fs.writeFileSync(file, "", { mode: 0o644 })
+    fs.chmodSync(file, 0o644)
+    process.env.MAXIMAL_SPINE = file
+    spine("route", { flow: "x" })
+    expect(fs.statSync(file).mode & 0o077).toBe(0)
+  })
+
+  test("one huge body chunk is cut, not decoded whole", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode("y".repeat(10 * 1024 * 1024)),
+        )
+        controller.close()
+      },
+    })
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.post("/ok", (c) => c.json({ ok: true }))
+    await app.request(
+      new Request("http://localhost/ok", {
+        method: "POST",
+        body,
+        duplex: "half",
+      }),
+    )
+    const text = String(events()[0]?.data?.body)
+    expect(text.length).toBeLessThan(65 * 1024 + 32)
+    expect(text).toContain("more not read")
   })
 
   test("the file is created owner-only", () => {
