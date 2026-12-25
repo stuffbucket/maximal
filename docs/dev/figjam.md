@@ -434,6 +434,7 @@ both thin wrappers around it.
 ```ts
 const bridge = await startBridge({
   port: 0, // preferred: default MAXIMAL_FIGJAM_BRIDGE_PORT, else 4150; 0 picks any free port
+  timeoutMs: 120_000, // tool deadline in ms, including queue time
   portAttempts: 64, // ports tried upward from `port` when it's taken (1 = never walk)
   verbose: false, // development logging (default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1)
   hostname: "127.0.0.1",
@@ -461,6 +462,17 @@ status it would carry), so a miss reads `{ ok: false, status: 404, error }`.
 `status().activity`, which the plugin passes on as `PluginStatus.activity` for
 the Sessions view). State is module-level, so one bridge
 per process: a second `startBridge` before `stop()` throws.
+
+The bridge counts queued writes in `inFlight`. A timeout (504) does not
+cancel a tool already sent to the plugin. Until its late reply arrives,
+writes to that board return 409 `busy` with the outstanding call ID. Reads
+can still run. On reconnect, the panel reports the oldest unfinished call
+from earlier sockets in `hello.priorToolId`. It updates that ID with
+`prior-tool` messages until none remain (`null`), without replaying results.
+A new plugin run starts with no outstanding calls. Older panels that omit
+this field lose the block on disconnect. The plugin limits waits for the
+page lock to 20 seconds; a waiter that times out never runs, and an active
+tool keeps its page until it finishes.
 
 ## Tests
 
