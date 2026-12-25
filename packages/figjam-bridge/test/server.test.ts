@@ -138,6 +138,7 @@ describe("startBridge", () => {
       type: "board-connected",
       name: "lib-lynx",
       board: "Lib board",
+      via: "approval",
     })
 
     const status = handle.status()

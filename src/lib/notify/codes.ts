@@ -95,6 +95,32 @@ export const NOTICE_CODES = {
     identity: ["connectorId", "name"],
     level: "informational",
   },
+  // FigJam: a panel that already held a pairing reconnected. `name` is the
+  // panel's name, `board` the FigJam file's.
+  "figjam-panel-joined": {
+    params: ["connectorId", "name", "board?"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    identity: ["connectorId", "name"],
+    level: "informational",
+  },
+  // FigJam: an agent (the CLI, a script, Claude Code, Codex) started a
+  // session. `process` is the program the OS found behind the connection;
+  // `agent` is what it calls itself, shown only beside `process`.
+  "figjam-agent-joined": {
+    params: ["connectorId", "process", "agent?"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    identity: ["connectorId", "process"],
+    level: "informational",
+  },
+  // FigJam: an agent joined and the OS couldn't say which program it is.
+  "figjam-agent-unidentified": {
+    params: ["connectorId"],
+    surface: "settings",
+    route: "connectors/:connectorId",
+    level: "informational",
+  },
   // Images (packages/plugin-images): Claude Code asks to make images.
   "images-approval-requested": {
     params: ["connectorId"],

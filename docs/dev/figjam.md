@@ -93,6 +93,49 @@ stamps `PLUGIN_VERSION` from `packages/figjam-plugin/package.json`.
    `name`): "FigJam panel “grumpy-lynx” wasn’t approved in time", saying to
    choose **Ask again** in the panel's Settings; a click opens FigJam's page.
 
+### Who joined
+
+Maximal also says when something joins the bridge. A routine join is an
+informational notice (`level: informational`) and a click opens FigJam's page.
+Nothing in it holds a token, a relay key, a path or board content.
+
+| Code | When | Params |
+|---|---|---|
+| `figjam-panel-joined` | A panel that already holds a pairing reconnects with its token ("“zesty-penguin” joined from FigJam file “Roadmap Q1”"). The connection that follows an approval says nothing: `figjam-pair-requested` already announced it. | `name` (the panel), `board?` (the FigJam file's name) |
+| `figjam-agent-joined` | The first call of an agent session over the HTTP API (the `figjam` CLI, scripts, Claude Code, Codex), naming the process the OS found behind the socket. | `process`, `agent?` |
+| `figjam-agent-unidentified` | Same, when the OS lookup found nothing. | none |
+
+The bridge emits `board-connected` with `via: "token" | "approval"` and
+`agent-joined` (`process?`, `chain?`, `agent?`); the plugin turns them into
+notices (`#notifyPanelJoined`, `#notifyAgentJoined` in `controller.ts`).
+
+- **Verified process, claimed name.** `src/peer.ts` finds the process that owns
+  the caller's loopback socket (`server.requestIP` gives the port): macOS
+  `lsof` + `ps`; Linux `/proc/net/tcp{,6}` inode, `/proc/<pid>/fd`, `stat` and
+  `cmdline`; Windows `netstat -ano` + PowerShell `Win32_Process`. It walks up the
+  parents: a `claude` or `codex` ancestor names the session "Claude Code" or
+  "Codex"; the `figjam` CLI is "figjam CLI" plus its terminal ("figjam CLI
+  (Terminal)"); anything else is its executable's name. What the agent calls
+  itself (`agent` in the body, `X-Agent`) is carried only beside a verified
+  process, is dropped when it is `cli`, `anonymous` or the process's own name,
+  and is never shown on its own. A caller the lookup can't identify raises
+  `figjam-agent-unidentified` with no name. All OS calls go through `PeerDeps`,
+  so `test/peer.test.ts` answers them with canned output for each OS.
+- **Sessions.** One per verified process (`sessionKey`: the agent ancestor's pid,
+  else the terminal's, else the parent's; unidentified callers group by their
+  claimed name). A session ends after 30 minutes without a call; its next call
+  raises the event again. Calls on the pairing routes and unauthenticated calls
+  don't count. The lookup runs beside the call, never in front of it, is cached
+  per peer port for 10 seconds and is limited to four at once.
+- **Rate limits.** The bridge raises one event per session. The plugin also
+  announces a given panel name or agent process at most once every 10
+  minutes (`JOIN_NOTICE_COOLDOWN_MS`), so a reconnect loop or an agent that
+  starts a fresh session per call stays one notification, and `notifyUser` adds
+  its usual per-key cooldown.
+- **Building on it.** Joins that need approval (token-less agents) would be
+  actionable notices of their own; they can reuse `agent-joined`'s process
+  identity and session key, which is why both are in the event.
+
 If the preferred port is taken (for example by `bun run figjam:bridge`), the
 bridge uses the next free port above it and the status shows both (**Port** and
 **Preferred port (in use)**). The Figma plugin doesn't change: the panel
@@ -456,8 +499,10 @@ await bridge.stop() // closes sockets and the listener, frees the port
 `approve` and `deny` return the admin API's JSON body plus `status` (the HTTP
 status it would carry), so a miss reads `{ ok: false, status: 404, error }`.
 `BridgeEvent` is one of `pair-requested` (`name`, `user?`, `board?`), `paired`
-(`name`, `clientId`), `pair-denied`, `pair-expired`, `board-connected` and
-`board-disconnected` (`name`, `board?`), plus `tool-started` and
+(`name`, `clientId`), `pair-denied`, `pair-expired`, `board-connected`
+(`name`, `board?`, `via`), `board-disconnected` (`name`, `board?`) and
+`agent-joined` (see Who joined; `startBridge`'s `identifyPeer` option replaces
+the OS lookup in tests), plus `tool-started` and
 `tool-finished` (the tool's name and times only, never its input; they feed
 `status().activity`, which the plugin passes on as `PluginStatus.activity` for
 the Sessions view). State is module-level, so one bridge
@@ -522,7 +567,8 @@ bun run figjam:typecheck   # CI runs this in quality; check:fast includes it
   `requests` dialog (naming the panel, board, file and Figma profile, with the
   same ids as the tray's actions and no Approve/Deny among the status's own
   actions), the profile-specific plugin id and name, development and
-  production logging, tool activity in the status (`activity.test.ts`,
+  production logging, join notices (a token reconnect, a reconnect loop, a
+  verified, a default-named and an unidentified agent), tool activity in the status (`activity.test.ts`,
   `profile.test.ts`) and that stopping the plugin frees the port. `relay-key.test.ts` runs two plugin generations as separate
   processes (what a plugin inventory or settings reload does) and checks they
   stamp the parent's key and leave the imported plugin unchanged, and that
@@ -536,7 +582,8 @@ bun run figjam:typecheck   # CI runs this in quality; check:fast includes it
   directory and drives pairing the way the panel and the CLI do, both as a
   subprocess (the CLI path, reading the key from the plugin it wrote) and
   in-process through `startBridge`, including the preferred-port walk,
-  tool-activity counters (`activity.test.ts`) and concurrent processes
+  tool-activity counters (`activity.test.ts`), join events and agent sessions
+  (`joins.test.ts`), process identification per OS (`peer.test.ts`) and concurrent processes
   approving, forgetting and updating the same `clients.json` including
   stale-lock recovery (`clients-concurrency.test.ts`), and forged `Origin: null` sockets
   with no, wrong, truncated or padded keys, a web origin with the right key,
