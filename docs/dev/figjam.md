@@ -33,8 +33,13 @@ stamps `PLUGIN_VERSION` from `packages/figjam-plugin/package.json`.
    default because it opens a local port (preferred 4150, changeable in its
    settings; the next free port is used when it's taken).
 2. Click **Set up the Figma plugin**. Maximal builds the development plugin
-   into `<app dir>/plugins/figjam/figma-plugin/` and shows the path of its
-   `manifest.json`. See "One plugin per Maximal profile" below for what the
+   into `<app dir>/plugins/figjam/figma-plugin/` and shows its `manifest.json` as
+   **Plugin file to import**, with **Copy path** and (in the app) **Show in
+   Finder** / **Show in File Explorer** / **Show in file manager**. The folder
+   is hidden on every OS, so Figma's file picker can't browse to it. The raw
+   path sits under **For developers**. The status marks the fact `path: true`
+   (`PluginStatus.facts`), which is what makes Settings offer those buttons;
+   it never carries the relay key. See "One plugin per Maximal profile" below for what the
    plugin is called. On start, Maximal compares `manifest.json`, `code.js` and `ui.html` byte
    for byte with what a build would write (Maximal's port, the relay key and
    the profile it was given included), and rebuilds when any differs or is
@@ -52,8 +57,13 @@ stamps `PLUGIN_VERSION` from `packages/figjam-plugin/package.json`.
    restarts and plugin reloads (see Who can connect), so an open panel
    reconnects on its own after Maximal restarts. After a new Maximal build,
    run the plugin again so Figma loads the rewritten files.
-3. In the Figma desktop app: **Plugins → Development → Import plugin from
-   manifest…**, then choose that `manifest.json`. Run the plugin the status
+3. The status lists the steps for the OS Maximal runs on (`importSteps` in
+   `packages/plugin-figjam/src/status.ts`). Copy the path, then in the Figma
+   desktop app choose **Plugins → Development → Import plugin from
+   manifest…** and paste it into the file dialog: macOS ⌘⇧G, ⌘V, Return, then
+   Open; Windows click the **File name** box, Ctrl+V, Enter; Linux Ctrl+L,
+   Ctrl+V, Enter. On Linux the status also says Figma has no official desktop
+   app, and the unofficial figma-linux app can import from a manifest. Run the plugin the status
    names under **Figma plugin** (**Maximal Agent (dev)**, with a profile id
    after "dev" in a development profile) on a FigJam board and tick **Let Claude Code drive this board** in its
    Settings.

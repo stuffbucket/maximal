@@ -288,7 +288,14 @@ export interface PluginStatus {
   /** English one-liner (fallback text). */
   summary: string
   detail?: string
-  facts?: Array<{ label: string; value: string }>
+  /** Numbered instructions for the person, shown as a list under `detail`. */
+  steps?: Array<string>
+  /**
+   * `path: true` marks a fact whose value is a file or folder on this
+   * computer. Settings then offers to copy it and to show it in the file
+   * manager, and keeps the raw path in a developer area.
+   */
+  facts?: Array<{ label: string; value: string; path?: boolean }>
   actions?: Array<PluginStatusAction>
   /**
    * Set while the plugin needs the person now (a pairing request waiting for

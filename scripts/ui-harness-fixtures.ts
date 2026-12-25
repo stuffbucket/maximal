@@ -980,8 +980,14 @@ export type FigjamStage =
 
 const FIGJAM_PORT = 4150
 const FIGJAM_MANIFEST_PATH = "~/.local/share/maximal/plugins/figjam/figma-plugin/manifest.json"
-const FIGJAM_IMPORT_INSTRUCTIONS =
-  "In the Figma desktop app: Plugins → Development → Import plugin from manifest…, then choose this file."
+const FIGJAM_IMPORT_DETAIL =
+  "Figma's file picker can't see the folder Maximal puts the plugin in, because it is hidden. Copy its location and paste it into the picker instead."
+const FIGJAM_IMPORT_STEPS = [
+  "Select Copy path below.",
+  "In the Figma desktop app, choose Plugins → Development → Import plugin from manifest…",
+  "In the file dialog, press ⌘⇧G, then ⌘V, then Return.",
+  "Select Open.",
+]
 /** Panels waiting to pair. `suffix` is what `pairActionIds(name)` yields. */
 const FIGJAM_PANELS = {
   roadmap: { name: "Roadmap workshop", suffix: "roadmap-workshop-26e61ac6", board: "Roadmap", user: "Alex Morgan" },
@@ -1006,14 +1012,14 @@ export function figjamStageAfterPairing(stage: FigjamStage, actionId: string): F
 
 /** The Settings status the FigJam plugin reports in each stage. */
 export function figjamStatus(stage: FigjamStage): PluginStatus {
-  const facts = (boards: string, pending: string): Array<{ label: string; value: string }> => [
+  const facts = (boards: string, pending: string): Array<{ label: string; value: string; path?: boolean }> => [
     { label: "Port", value: String(FIGJAM_PORT) },
     { label: "Connected boards", value: boards },
     { label: "Waiting for approval", value: pending },
   ]
   const manifestFacts = [
     { label: "Figma plugin", value: "Maximal Agent (dev)" },
-    { label: "Figma plugin manifest", value: FIGJAM_MANIFEST_PATH },
+    { label: "Plugin file to import", value: FIGJAM_MANIFEST_PATH, path: true },
   ]
   const rebuild = { id: "setup", label: "Rebuild the Figma plugin", kind: "secondary" as const }
   switch (stage) {
@@ -1030,7 +1036,8 @@ export function figjamStatus(stage: FigjamStage): PluginStatus {
         state: "ready",
         code: "ready",
         summary: "Ready for FigJam panels",
-        detail: FIGJAM_IMPORT_INSTRUCTIONS,
+        detail: FIGJAM_IMPORT_DETAIL,
+        steps: FIGJAM_IMPORT_STEPS,
         facts: [...facts("None", "None"), ...manifestFacts],
         actions: [rebuild],
       }
@@ -1039,7 +1046,8 @@ export function figjamStatus(stage: FigjamStage): PluginStatus {
         state: "ready",
         code: "ready",
         summary: "Connected to 2 FigJam boards",
-        detail: FIGJAM_IMPORT_INSTRUCTIONS,
+        detail: FIGJAM_IMPORT_DETAIL,
+        steps: FIGJAM_IMPORT_STEPS,
         facts: [...facts("Roadmap workshop, Retro board", "None"), ...manifestFacts],
         actions: [rebuild],
       }
@@ -1052,7 +1060,8 @@ export function figjamStatus(stage: FigjamStage): PluginStatus {
         state: "ready",
         code: "ready",
         summary: "A FigJam panel is waiting for approval",
-        detail: FIGJAM_IMPORT_INSTRUCTIONS,
+        detail: FIGJAM_IMPORT_DETAIL,
+        steps: FIGJAM_IMPORT_STEPS,
         facts: [...facts("None", names.join(", ")), ...manifestFacts],
         actions: [rebuild],
         attention: {

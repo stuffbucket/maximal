@@ -26,9 +26,50 @@ export const SETUP_ACTION = "setup"
 /** Id of the action that starts the bridge again after a failed start. */
 export const RETRY_ACTION = "retry"
 
-/** What the person does in Figma after the plugin files are written. */
-export const IMPORT_INSTRUCTIONS =
-  "In the Figma desktop app: Plugins → Development → Import plugin from manifest…, then choose this file."
+/** Why the path is copied rather than browsed to: pickers hide the folder. */
+const IMPORT_DETAIL =
+  "Figma's file picker can't see the folder Maximal puts the plugin in, because it is hidden. Copy its location and paste it into the picker instead."
+
+/** Figma has no official Linux desktop app, and development plugins need one. */
+const LINUX_NOTE =
+  "Figma has no official desktop app for Linux, and development plugins need one. The unofficial figma-linux app can import a plugin from a manifest."
+
+/** What the person does after the plugin files are written: the keystrokes differ by OS. */
+export function importSteps(platform: NodeJS.Platform): Array<string> {
+  const open =
+    "In the Figma desktop app, choose Plugins → Development → Import plugin from manifest…"
+  switch (platform) {
+    case "darwin": {
+      return [
+        "Select Copy path below.",
+        open,
+        "In the file dialog, press ⌘⇧G, then ⌘V, then Return.",
+        "Select Open.",
+      ]
+    }
+    case "win32": {
+      return [
+        "Select Copy path below.",
+        open,
+        "In the file dialog, click the File name box, press Ctrl+V, then Enter.",
+      ]
+    }
+    default: {
+      return [
+        "Select Copy path below.",
+        open,
+        "In the file dialog, press Ctrl+L, then Ctrl+V, then Enter.",
+      ]
+    }
+  }
+}
+
+/** The explanation above the steps. */
+export function importDetail(platform: NodeJS.Platform): string {
+  return platform === "darwin" || platform === "win32" ?
+      IMPORT_DETAIL
+    : `${IMPORT_DETAIL}\n${LINUX_NOTE}`
+}
 
 /** A panel name as shown to people: no control characters, bounded. */
 export function displayName(name: string): string {
@@ -123,6 +164,8 @@ export interface StatusInput {
   folder: PluginFolder
   buildError: string | undefined
   manifestPath: string
+  /** The OS the app runs on (`process.platform`); picks the import steps. */
+  platform: NodeJS.Platform
   /** The name Figma lists the development plugin under (profile-specific). */
   pluginName: string
   /** Approve and Deny for each waiting panel (the tray's items). */
@@ -206,6 +249,13 @@ function pairAttention(input: StatusInput): PluginAttention | undefined {
   }
 }
 
+/** What shows before setup: a build failure, or on Linux why a desktop app is needed. */
+function setupDetail(input: StatusInput): { detail?: string } {
+  if (input.buildError) return { detail: input.buildError }
+  if (input.platform === "darwin" || input.platform === "win32") return {}
+  return { detail: LINUX_NOTE }
+}
+
 /** The Settings status for the plugin. */
 export function composeStatus(input: StatusInput): PluginStatus {
   const status = composeBase(input)
@@ -260,7 +310,7 @@ function composeBase(input: StatusInput): PluginStatus {
         input.buildError ?
           "The Figma plugin could not be built"
         : "Set up the Figma plugin to connect FigJam",
-      ...(input.buildError ? { detail: input.buildError } : {}),
+      ...setupDetail(input),
       facts,
       actions: [
         {
@@ -278,11 +328,12 @@ function composeBase(input: StatusInput): PluginStatus {
     detail:
       input.buildError ?
         `The Figma plugin could not be rebuilt: ${input.buildError}`
-      : IMPORT_INSTRUCTIONS,
+      : importDetail(input.platform),
+    ...(input.buildError ? {} : { steps: importSteps(input.platform) }),
     facts: [
       ...facts,
       { label: "Figma plugin", value: input.pluginName },
-      { label: "Figma plugin manifest", value: input.manifestPath },
+      { label: "Plugin file to import", value: input.manifestPath, path: true },
     ],
     actions: [
       {

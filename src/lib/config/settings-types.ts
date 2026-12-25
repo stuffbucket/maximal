@@ -710,7 +710,17 @@ export const PluginStatus = z.object({
   code: z.string(),
   summary: z.string(),
   detail: z.string().optional(),
-  facts: z.array(z.object({ label: z.string(), value: z.string() })).optional(),
+  steps: z.array(z.string()).optional(),
+  facts: z
+    .array(
+      z.object({
+        label: z.string(),
+        value: z.string(),
+        /** The value is a file or folder on this computer. */
+        path: z.boolean().optional(),
+      }),
+    )
+    .optional(),
   actions: z.array(PluginStatusAction).optional(),
   /** Set while the plugin needs the person now (see `PluginsAttentionResponse`). */
   attention: z

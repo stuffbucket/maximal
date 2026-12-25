@@ -31,7 +31,8 @@ import {
   createFigjamPlugin,
   FIGMA_PLUGIN_DIR,
   type FigjamPluginOptions,
-  IMPORT_INSTRUCTIONS,
+  importDetail,
+  importSteps,
 } from "../src/index"
 import { pairActionIds } from "../src/status"
 
@@ -246,8 +247,14 @@ describe("FigJam plugin: setup", () => {
       FIGMA_PLUGIN_DIR,
       "manifest.json",
     )
-    expect(fact(loaded, "Figma plugin manifest")).toBe(manifestPath)
-    expect(status(loaded)?.detail).toBe(IMPORT_INSTRUCTIONS)
+    expect(fact(loaded, "Plugin file to import")).toBe(manifestPath)
+    expect(status(loaded)?.facts).toContainEqual({
+      label: "Plugin file to import",
+      value: manifestPath,
+      path: true,
+    })
+    expect(status(loaded)?.detail).toBe(importDetail(process.platform))
+    expect(status(loaded)?.steps).toEqual(importSteps(process.platform))
     const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
       networkAccess: { devAllowedDomains: Array<string> }
     }
@@ -798,5 +805,18 @@ describe("FigJam plugin: profiles", () => {
     expect(
       lines(prod, "debug").some((line) => line.includes("listening")),
     ).toBe(true)
+  })
+})
+
+describe("import steps", () => {
+  test("name the keystrokes of the OS the app runs on", () => {
+    expect(importSteps("darwin").join("\n")).toContain("⌘⇧G")
+    expect(importSteps("win32").join("\n")).toContain("File name")
+    expect(importSteps("linux").join("\n")).toContain("Ctrl+L")
+  })
+
+  test("say plainly that Linux has no official Figma desktop app", () => {
+    expect(importDetail("linux")).toContain("figma-linux")
+    expect(importDetail("darwin")).not.toContain("Linux")
   })
 })

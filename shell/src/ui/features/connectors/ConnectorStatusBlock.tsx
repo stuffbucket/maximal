@@ -8,6 +8,8 @@ import { Callout } from "../../components/Callout";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ProblemCallout } from "../../components/ProblemCallout";
 import type { Problem } from "../../problems";
+import { isNativeShell } from "../../../proxy/browser-auth";
+import { revealPath } from "../../../tauri/shell";
 import { revealElement } from "../../reveal";
 import { useDeepLink } from "../../use-deep-link";
 
@@ -17,6 +19,60 @@ import { ConnectorText } from "./ConnectorText";
 import type { ConnectorMutationResult } from "./useConnectors";
 
 const SUBMITTED_REQUEST_TIMEOUT_MS = 5000;
+const COPIED_FLASH_MS = 1200;
+
+/**
+ * A fact whose value is a place on this computer, usually in a folder the OS
+ * hides from file pickers. The buttons come first (Copy always; Show only in
+ * the app, which can open a file manager); the raw path waits in a developer
+ * area, where it can be read and selected.
+ */
+function PathFact({ label, path }: { label: string; path: string }): JSX.Element {
+  const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(path);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), COPIED_FLASH_MS);
+    } catch {
+      // Clipboard unavailable: the path is in the developer area to select.
+    }
+  };
+
+  return (
+    <div className="connector-status__path">
+      <div className="connector-status__path-buttons">
+        <Button size="sm" variant="secondary" aria-label={copied ? undefined : t("connectors-path-copy-aria", { label })} onClick={() => void copy()}>
+          {copied ? t("common-copied") : t("connectors-path-copy")}
+        </Button>
+        {isNativeShell() && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              void revealPath(path).then((ok) => setFailed(!ok));
+            }}
+          >
+            {t("connectors-path-show")}
+          </Button>
+        )}
+        <span className="sr-only" role="status">
+          {copied ? t("common-copied") : ""}
+        </span>
+      </div>
+      {failed && <Callout tone="notice" title={t("connectors-path-show-failed")} />}
+      <details className="connector-status__developer">
+        <summary>{t("connectors-path-developers")}</summary>
+        <code className="connector-status__code mono">{path}</code>
+      </details>
+    </div>
+  );
+}
 
 interface ConnectorStatusBlockProps {
   line: ConnectorLine;
@@ -188,12 +244,22 @@ export function ConnectorStatusBlock({ line, status, onAction }: ConnectorStatus
         </p>
       )}
 
+      {status?.steps && status.steps.length > 0 && (
+        <ol className="connector-status__steps">
+          {status.steps.map((step) => (
+            <li key={step}>
+              <ConnectorText text={step} />
+            </li>
+          ))}
+        </ol>
+      )}
+
       {status?.facts && status.facts.length > 0 && (
         <dl className="kv connector-status__facts">
           {status.facts.map((fact) => (
             <div className="kv__row" key={fact.label}>
               <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
+              <dd>{fact.path ? <PathFact label={fact.label} path={fact.value} /> : fact.value}</dd>
             </div>
           ))}
         </dl>
