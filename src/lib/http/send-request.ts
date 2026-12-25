@@ -31,7 +31,13 @@ import {
 } from "~/lib/config/api-config"
 import { getAnthropicApiKey } from "~/lib/config/config"
 import { HTTPError } from "~/lib/errors/http-errors"
-import { clipBody, spine, spineBodies, spineUrl } from "~/lib/http/spine"
+import {
+  clipBody,
+  spine,
+  spineBodies,
+  spineOn,
+  spineUrl,
+} from "~/lib/http/spine"
 import { createHandlerLogger } from "~/lib/platform/logger"
 import { state } from "~/lib/runtime-state/state"
 
@@ -133,7 +139,7 @@ function attachProviderAuth(
  * The ONE fetch sink. Given a URL and an already-authorized `Headers`, send it.
  * The single CodeQL `js/file-access-to-http` suppression lives here.
  */
-async function dispatch(
+function dispatch(
   url: string,
   authorized: Headers,
   init: SendRequestInit,
@@ -147,28 +153,38 @@ async function dispatch(
     ...rest
   } = init
   // The spine records header names and the URL without its query, never values.
-  spine("upstream.send", () => ({
-    method: rest.method ?? "GET",
-    url: spineUrl(url),
-    headers: [...authorized.keys()],
-    ...(spineBodies() && typeof rest.body === "string" ?
-      { body: clipBody(rest.body) }
-    : {}),
-  }))
-  const startedAt = performance.now()
+  const traced = spineOn()
+  if (traced) {
+    spine("upstream.send", () => ({
+      method: rest.method ?? "GET",
+      url: spineUrl(url),
+      headers: [...authorized.keys()],
+      ...(spineBodies() && typeof rest.body === "string" ?
+        { body: clipBody(rest.body) }
+      : {}),
+    }))
+  }
+  const startedAt = traced ? performance.now() : 0
+  const pending = fetch(url, {
+    // By design, the single chokepoint reads a 0o600 token or configured
+    // provider key and forwards it upstream. See ADR-0001.
+    // codeql[js/file-access-to-http]
+    ...rest,
+    headers: authorized,
+    signal:
+      signal
+      ?? (timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)),
+  })
+  return traced ? recordUpstream(pending, startedAt) : pending
+}
+
+/** Say how an upstream call ended, then pass the outcome through unchanged. */
+async function recordUpstream(
+  pending: Promise<Response>,
+  startedAt: number,
+): Promise<Response> {
   try {
-    const response = await fetch(url, {
-      // By design, the single chokepoint reads a 0o600 token or configured
-      // provider key and forwards it upstream. See ADR-0001.
-      // codeql[js/file-access-to-http]
-      ...rest,
-      headers: authorized,
-      signal:
-        signal
-        ?? (timeoutMs === undefined ? undefined : (
-          AbortSignal.timeout(timeoutMs)
-        )),
-    })
+    const response = await pending
     spine("upstream.recv", () => ({
       status: response.status,
       contentType: response.headers.get("content-type"),

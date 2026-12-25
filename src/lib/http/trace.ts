@@ -5,7 +5,7 @@ import {
   resolveTraceId,
   type RequestContext,
 } from "~/lib/http/request-context"
-import { clipBody, spine, spineBodies } from "~/lib/http/spine"
+import { captureBody, spine, spineBodies } from "~/lib/http/spine"
 
 /** The response header a Modelfile set to `on_unsupported warn` adds. */
 export const MODELFILE_WARNING_HEADER = "Maximal-Modelfile-Warning"
@@ -30,8 +30,7 @@ export const traceIdMiddleware: MiddlewareHandler = async (c, next) => {
   }
 
   await requestContext.run(context, async () => {
-    const body =
-      spineBodies() ? clipBody(await c.req.raw.clone().text()) : undefined
+    const body = spineBodies() ? await captureBody(c.req.raw) : undefined
     spine("request", () => ({
       method: c.req.method,
       path: c.req.path,

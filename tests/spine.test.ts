@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { z } from "zod"
 
+import { proxyErrorHandler } from "~/lib/errors/proxy-errors"
 import { requestContext } from "~/lib/http/request-context"
 import { sendProviderRequest } from "~/lib/http/send-request"
 import { spine } from "~/lib/http/spine"
@@ -46,6 +47,8 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+// One scope shares the sink-file setup across every spine seam.
+// eslint-disable-next-line max-lines-per-function
 describe("spine", () => {
   test("does nothing and builds nothing when MAXIMAL_SPINE is unset", () => {
     let built = false
@@ -175,5 +178,97 @@ describe("spine", () => {
     await Bun.sleep(5)
     const kinds = events().map((e) => e.kind)
     expect(kinds).toEqual(["upstream.send", "upstream.error"])
+  })
+
+  test("off, the upstream response and the fetch promise pass through untouched", async () => {
+    const response = new Response("{}")
+    const pending = Promise.resolve(response)
+    let forwarded: RequestInit | undefined
+    globalThis.fetch = ((_url: string, init?: RequestInit) => {
+      forwarded = init
+      return pending
+    }) as unknown as typeof fetch
+    const config = {
+      name: "p",
+      type: "anthropic" as const,
+      baseUrl: "https://example.test",
+      apiKey: "k",
+      authType: "x-api-key" as const,
+    }
+    expect(await sendProviderRequest(config, "https://example.test/x")).toBe(
+      response,
+    )
+    expect(fs.existsSync(file)).toBe(false)
+    // Maximal-internal fields never reach upstream `fetch`.
+    expect(Object.keys(forwarded ?? {}).sort()).toEqual(["headers", "signal"])
+  })
+
+  test("the file is created owner-only", () => {
+    process.env.MAXIMAL_SPINE = file
+    spine("route", { flow: "x" })
+    expect(fs.statSync(file).mode & 0o077).toBe(0)
+  })
+
+  test("a request body that errors does not fail the request", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.post("/ok", (c) => c.json({ ok: true }))
+    const body = new ReadableStream({
+      start: (controller) => controller.error(new Error("socket reset")),
+    })
+    const response = await app.request(
+      new Request("http://localhost/ok", {
+        method: "POST",
+        body,
+        duplex: "half",
+      }),
+    )
+    expect(response.status).toBe(200)
+    expect(events().map((e) => e.kind)).toEqual(["request", "response"])
+  })
+
+  test("a large request body is cut near the limit, not buffered whole", async () => {
+    process.env.MAXIMAL_SPINE = file
+    process.env.MAXIMAL_SPINE_BODIES = "1"
+    const chunk = new TextEncoder().encode("x".repeat(16 * 1024))
+    let pulled = 0
+    const body = new ReadableStream({
+      pull(controller) {
+        if (pulled++ >= 2048) controller.close()
+        else controller.enqueue(chunk)
+      },
+    })
+    const app = new Hono()
+    app.use(traceIdMiddleware)
+    app.post("/ok", (c) => c.json({ ok: true }))
+    const response = await app.request(
+      new Request("http://localhost/ok", {
+        method: "POST",
+        body,
+        duplex: "half",
+      }),
+    )
+    expect(response.status).toBe(200)
+    const [request] = events()
+    const text = String(request.data?.body)
+    expect(text.length).toBeLessThan(70 * 1024)
+    expect(text).toContain("more not read")
+    expect(pulled).toBeLessThan(100)
+  })
+
+  test("the error handler records the error and still answers", async () => {
+    process.env.MAXIMAL_SPINE = file
+    const app = new Hono()
+    app.onError(proxyErrorHandler("anthropic"))
+    app.get("/boom", () => {
+      throw new Error("kaboom")
+    })
+    const response = await app.request("/boom")
+    expect(response.status).toBeGreaterThanOrEqual(400)
+    const [event] = events()
+    expect(event.kind).toBe("error")
+    expect(event.data).toMatchObject({ wire: "anthropic", message: "kaboom" })
   })
 })
