@@ -61,6 +61,13 @@ import {
   stringValue,
 } from "~/lib/plugins/transport/gateway-codec"
 
+import {
+  parseQuotaWindows,
+  parseSettingsCommit,
+  parseSettingsCommits,
+  parseSettingsRevision,
+} from "./rpc-schemas"
+
 interface ReverseServices {
   readonly settingsAuthority: PluginSettingsAuthority
   readonly provider: UpstreamProvider
@@ -90,21 +97,21 @@ function createSettingsAuthority(
     const tx: PluginSettingsTransaction = {
       async snapshot(pluginId) {
         ensureOpen()
-        return structuredClone(
+        return parseSettingsRevision(
           await authorityCall(dispatcher, SETTINGS_RPC.transactionSnapshot, {
             transactionId,
             pluginId,
           }),
-        ) as unknown as Awaited<ReturnType<PluginSettingsAuthority["snapshot"]>>
+        )
       },
       async commit(proposal) {
         ensureOpen()
-        return structuredClone(
+        return parseSettingsCommit(
           await authorityCall(dispatcher, SETTINGS_RPC.transactionCommit, {
             transactionId,
             proposal,
           }),
-        ) as unknown as Awaited<ReturnType<PluginSettingsAuthority["commit"]>>
+        )
       },
       async epoch() {
         ensureOpen()
@@ -130,11 +137,7 @@ function createSettingsAuthority(
             transactionId,
           },
         )
-        if (!Array.isArray(value))
-          throw new Error("Transaction commits must be an array.")
-        return structuredClone(value) as unknown as Awaited<
-          ReturnType<PluginSettingsTransaction["finish"]>
-        >
+        return parseSettingsCommits(value)
       },
       rollback() {
         if (closed) return
@@ -152,14 +155,14 @@ function createSettingsAuthority(
   }
   return {
     async snapshot(pluginId) {
-      return structuredClone(
+      return parseSettingsRevision(
         await authorityCall(dispatcher, SETTINGS_RPC.snapshot, { pluginId }),
-      ) as unknown as Awaited<ReturnType<PluginSettingsAuthority["snapshot"]>>
+      )
     },
     async commit(proposal) {
-      return structuredClone(
+      return parseSettingsCommit(
         await authorityCall(dispatcher, SETTINGS_RPC.commit, { proposal }),
-      ) as unknown as Awaited<ReturnType<PluginSettingsAuthority["commit"]>>
+      )
     },
     async epoch() {
       return integerValue(
@@ -245,9 +248,7 @@ async function providerQuotaWindows(
   method: string,
 ): Promise<ReadonlyArray<ProviderQuotaWindow>> {
   const value = await dispatcher.callProvider(method, {})
-  if (!Array.isArray(value))
-    throw new Error("Provider quota windows must be an array.")
-  return structuredClone(value) as unknown as ReadonlyArray<ProviderQuotaWindow>
+  return parseQuotaWindows(value)
 }
 
 interface CreatedProvider {
