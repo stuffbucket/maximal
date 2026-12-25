@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import {
   type Dirent,
-  existsSync,
   readdirSync,
   readFileSync,
   statSync,
@@ -12,8 +11,18 @@ export function sidecarDigest(root: string, args: Array<string>): string {
   // The actual compiler arguments include target, version, SHA, branch and channel.
   const hash = createHash("sha256").update(JSON.stringify([Bun.version, args]))
 
-  function visit(file: string, embedded = false): void {
-    if (statSync(file).isDirectory()) {
+  function visit(file: string, embedded = false, optional = false): void {
+    let stat
+    try {
+      stat = statSync(file)
+    }
+    catch (error) {
+      // Optional inputs may not exist; reading them is the only check.
+      if (optional && error instanceof Error && "code" in error && error.code === "ENOENT")
+        return
+      throw error
+    }
+    if (stat.isDirectory()) {
       for (const name of readdirSync(file).sort()) {
         // gen-ui-embed includes every file, even hidden assets.
         if (
@@ -31,7 +40,8 @@ export function sidecarDigest(root: string, args: Array<string>): string {
   visit(join(root, "src"))
   visit(join(root, "package.json"))
   visit(join(root, "bun.lock"))
-  for (const source of packageSources(join(root, "packages")).sort()) visit(source)
+  for (const source of packageSources(join(root, "packages")).sort())
+    visit(source, false, true)
   visit(join(root, "shell/dist/ui"), true)
   return hash.digest("hex")
 }
@@ -46,7 +56,7 @@ function isSidecarPackage(name: string): boolean {
 }
 
 /**
- * What a change to the sidecar's workspace packages must rebuild it for: the
+ * Where a change to the sidecar's workspace packages must rebuild it: the
  * `src/`, `scripts/` and `package.json` of every `packages/plugin-*`,
  * `packages/figjam-*` and `connector-kit` workspace.
  *
@@ -66,11 +76,9 @@ export function packageSources(packagesDir: string): Array<string> {
     .filter((entry) => entry.isDirectory() && isSidecarPackage(entry.name))
     .flatMap((entry) => {
       const base = join(packagesDir, entry.name)
-      // A package without a `scripts/` folder must not read as "changed".
-      return [
-        join(base, "src"),
-        join(base, "scripts"),
-        join(base, "package.json"),
-      ].filter((candidate) => existsSync(candidate))
+      // Not every package has each of these; the digest skips the missing ones
+      // when it reads them, so a package without `scripts/` never reads as
+      // "changed".
+      return [join(base, "src"), join(base, "scripts"), join(base, "package.json")]
     })
 }
