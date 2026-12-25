@@ -465,6 +465,7 @@ describe("sandbox", () => {
     "comments.mjs",
     "security.mjs",
     "images.mjs",
+    "batch-limits.mjs",
   ]) {
     test(file, () => {
       const run = Bun.spawnSync(

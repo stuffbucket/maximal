@@ -528,6 +528,10 @@ bun run figjam:typecheck   # CI runs this in quality; check:fast includes it
   stamp the parent's key and leave the imported plugin unchanged, and that
   without the parent's key each would make its own. It runs with
   `bun run plugins:test`.
+- `figjam-bridge`'s `routing.test.ts` drives fake panels through the bridge for
+  board selection (several boards, by id, file key or name, and a renamed
+  board), the late-answer log, the `/changes` feed (paging and the 5,000
+  cap) and the 64 MiB socket limit.
 - `figjam-bridge` starts a bridge on a spare port with a temporary data
   directory and drives pairing the way the panel and the CLI do, both as a
   subprocess (the CLI path, reading the key from the plugin it wrote) and
