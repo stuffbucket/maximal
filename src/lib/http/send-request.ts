@@ -31,6 +31,13 @@ import {
 } from "~/lib/config/api-config"
 import { getAnthropicApiKey } from "~/lib/config/config"
 import { HTTPError } from "~/lib/errors/http-errors"
+import {
+  clipBody,
+  spine,
+  spineBodies,
+  spineOn,
+  spineUrl,
+} from "~/lib/http/spine"
 import { createHandlerLogger } from "~/lib/platform/logger"
 import { state } from "~/lib/runtime-state/state"
 
@@ -145,7 +152,20 @@ function dispatch(
     anthropicApiKey: _anthropicKey,
     ...rest
   } = init
-  return fetch(url, {
+  // The spine records header names and the URL without its query, never values.
+  const traced = spineOn()
+  if (traced) {
+    spine("upstream.send", () => ({
+      method: rest.method ?? "GET",
+      url: spineUrl(url),
+      headers: [...authorized.keys()],
+      ...(spineBodies() && typeof rest.body === "string" ?
+        { body: clipBody(rest.body) }
+      : {}),
+    }))
+  }
+  const startedAt = traced ? performance.now() : 0
+  const pending = fetch(url, {
     // By design, the single chokepoint reads a 0o600 token or configured
     // provider key and forwards it upstream. See ADR-0001.
     // codeql[js/file-access-to-http]
@@ -155,6 +175,30 @@ function dispatch(
       signal
       ?? (timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)),
   })
+  return traced ? recordUpstream(pending, startedAt) : pending
+}
+
+/** Say how an upstream call ended, then pass the outcome through unchanged. */
+async function recordUpstream(
+  pending: Promise<Response>,
+  startedAt: number,
+): Promise<Response> {
+  try {
+    const response = await pending
+    spine("upstream.recv", () => ({
+      status: response.status,
+      contentType: response.headers.get("content-type"),
+      ms: Math.round(performance.now() - startedAt),
+    }))
+    return response
+  } catch (error) {
+    spine("upstream.error", () => ({
+      name: error instanceof Error ? error.name : typeof error,
+      message: error instanceof Error ? error.message : String(error),
+      ms: Math.round(performance.now() - startedAt),
+    }))
+    throw error
+  }
 }
 
 /** Log only known socket failures, without raw errors, URLs, or request data. */

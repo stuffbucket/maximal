@@ -1,5 +1,9 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test"
 import { Hono } from "hono"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { z } from "zod"
 
 import type {
   AnthropicMessagesPayload,
@@ -383,6 +387,49 @@ describe("messages handler orchestration", () => {
     expect(handleWithMessagesApi).not.toHaveBeenCalled()
     expect(handleWithResponsesApi).not.toHaveBeenCalled()
     expect(handleWithChatCompletions).toHaveBeenCalledTimes(1)
+  })
+
+  test("the request spine names the flow it chose", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "spine-route-"))
+    const file = path.join(dir, "spine.jsonl")
+    process.env.MAXIMAL_SPINE = file
+    try {
+      const cases: Array<[Array<string>, string]> = [
+        [["/v1/messages"], "messages-api"],
+        [["/responses"], "responses-api"],
+        [[], "chat-completions"],
+      ]
+      for (const [supported, flow] of cases) {
+        selectedModel = { id: `${flow}-model`, supported_endpoints: supported }
+        await createApp().request("/", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(createPayload()),
+        })
+      }
+      const flows = fs
+        .readFileSync(file, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) =>
+          z
+            .object({
+              kind: z.string(),
+              data: z.object({ flow: z.string() }).optional(),
+            })
+            .parse(JSON.parse(line)),
+        )
+        .filter((event) => event.kind === "route")
+        .map((event) => event.data?.flow)
+      expect(flows).toEqual([
+        "messages-api",
+        "responses-api",
+        "chat-completions",
+      ])
+    } finally {
+      delete process.env.MAXIMAL_SPINE
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test("does not downgrade a non-warmup no-tool request", async () => {

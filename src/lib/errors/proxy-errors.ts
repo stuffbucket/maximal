@@ -57,6 +57,7 @@ import {
 } from "~/lib/errors/http-errors"
 import { PROXY_ERROR_REWRITES } from "~/lib/errors/proxy-error-rewrites"
 import { parseUpstreamError } from "~/lib/errors/upstream-error-advice"
+import { spine } from "~/lib/http/spine"
 
 /** The client-facing format of an inference route. */
 export type ProxyWire = "anthropic" | "openai"
@@ -467,6 +468,11 @@ export function proxyErrorHandler(
   rewrites: ReadonlyArray<ProxyErrorRewrite> = PROXY_ERROR_REWRITES[wire],
 ): ErrorHandler {
   return (error, c) => {
+    spine("error", () => ({
+      wire,
+      name: error instanceof Error ? error.name : typeof error,
+      message: error instanceof Error ? error.message : String(error),
+    }))
     if (
       error instanceof HTTPException
       && !(error instanceof NoUpstreamError)
