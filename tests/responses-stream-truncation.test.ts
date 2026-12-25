@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
+import { createConsola } from "consola"
 import { Hono } from "hono"
 
 import type { AnthropicMessagesPayload } from "~/lib/models/anthropic-types"
@@ -13,6 +14,13 @@ import { noopBudgetHold } from "./helpers/budget-hold"
 // drop: the terminal event is a typed `api_error`, never `overloaded_error`
 // (which Claude Code reads as Anthropic at capacity). Uses a locally-swapped global
 // fetch (restored in afterEach) rather than mocking a shared module.
+
+// A real consola instance whose reporter records each debug call's arguments.
+const capturingLogger = (logs: Array<Array<unknown>>) =>
+  createConsola({
+    level: 4,
+    reporters: [{ log: (entry) => void logs.push(entry.args) }],
+  })
 
 const originalFetch = globalThis.fetch
 const originalState = {
@@ -79,7 +87,7 @@ test("a Responses stream that ends early emits an api_error, never overloaded_er
   app.post("/", (c) =>
     handleWithResponsesApi(c, payload, {
       hold: noopBudgetHold(),
-      logger: { debug() {}, warn() {}, error() {} } as never,
+      logger: capturingLogger([]),
       requestId: "req-1",
       sessionId: "sess-1",
       selectedModel: state.models?.data[0],
@@ -159,13 +167,7 @@ async function observe(response: Response, stream = true) {
         hold: noopBudgetHold(),
         requestId: "private-request",
         compactType: COMPACT_REQUEST,
-        logger: {
-          debug(...args: Array<unknown>) {
-            logs.push(args)
-          },
-          warn() {},
-          error() {},
-        } as never,
+        logger: capturingLogger(logs),
       },
     ),
   )
