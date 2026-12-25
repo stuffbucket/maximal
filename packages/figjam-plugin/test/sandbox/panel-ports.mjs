@@ -269,6 +269,10 @@ if (relayKey && bridgePort > 0) {
   assert.deepEqual(next.sent.at(-1), { type: "prior-tool", priorToolId: null })
   assert.ok(!next.sent.some(m => m.type === "tool-result"))
 
+  // A ping is answered with the same id, even while a tool runs.
+  await send(next, { type: "ping", id: "ping7" })
+  assert.deepEqual(next.sent.at(-1), { type: "pong", id: "ping7" })
+
   // A cancel from the bridge reaches the sandbox under the panel's own call id,
   // only while that call is running on this socket.
   const running = send(next, { type: "tool", id: "r50", name: "create_shape" })
