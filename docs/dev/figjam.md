@@ -474,6 +474,11 @@ this field lose the block on disconnect. The plugin limits waits for the
 page lock to 20 seconds; a waiter that times out never runs, and an active
 tool keeps its page until it finishes.
 
+`create_image` reads the image's natural size only when `width` or `height`
+is missing, and gives up on a hung `getSizeAsync` after 5 seconds (it uses
+400x300). It refuses PNG, JPEG and GIF bytes larger than 4096 px on a side
+(`image_too_large`) before `figma.createImage` sees them.
+
 ## Tests
 
 ```sh
