@@ -6,6 +6,9 @@
  *                               this Maximal is, where the panel socket is
  *   GET /figjam/plugin        → WebSocket upgrade, relayed to the bridge (see
  *                               `relay.ts`)
+ *   ANY /figjam/api/*         → the bridge's HTTP API for the `figjam` CLI and
+ *                               other local tools, forwarded to this profile's
+ *                               bridge (see `api.ts`)
  *
  * The bridge runs in the FigJam plugin's generation child process, so this
  * parent-owned route learns where it listens from the plugin's own status
@@ -44,6 +47,8 @@ import { productionGenerationManagerOf } from "~/lib/plugins/runner/generation-m
 import { currentProxyPort } from "~/lib/start/proxy-port"
 import { BUILD_VERSION } from "~/lib/update/build-info"
 
+import { handleBridgeApi } from "./api"
+
 /** Where the panel's socket lives on Maximal's origin. */
 export const FIGJAM_PANEL_PATH = "/figjam/plugin"
 
@@ -62,7 +67,7 @@ export type BridgeAvailability =
 const PLUGIN_ID = "figjam"
 
 /** The label of the plugin status fact that carries the bridge's port (`BRIDGE_PORT_FACT` in plugin-figjam's status.ts; a test pins them equal). */
-export const BRIDGE_PORT_FACT = "Port"
+export const BRIDGE_PORT_FACT = "Internal port"
 
 /** Why the parent generation runner can not currently serve plugin traffic. */
 function runnerAvailabilityReason(
@@ -294,6 +299,28 @@ export interface FigjamRoutesOptions {
   maximalPort?: () => number
 }
 
+function discoveryResponse(
+  c: Context,
+  state: BridgeAvailability,
+  profile: FigjamProfile,
+): Response {
+  const common = {
+    service: FIGJAM_DISCOVERY_SERVICE,
+    schema: 1,
+    profile: { kind: profile.kind, id: profile.id },
+    maximal: { version: BUILD_VERSION },
+    bridge: { kind: "app" },
+  }
+  if (!state.available) {
+    return c.json({ ...common, available: false, reason: state.reason }, 503)
+  }
+  return c.json({
+    ...common,
+    available: true,
+    panel: { path: FIGJAM_PANEL_PATH },
+  })
+}
+
 export function createFigjamRoutes(options: FigjamRoutesOptions = {}): Hono {
   const getRequestIp = options.getRequestIp ?? defaultGetRequestIp
   const availability =
@@ -321,19 +348,16 @@ export function createFigjamRoutes(options: FigjamRoutesOptions = {}): Hono {
       verbose,
       `figjam: discovery from a panel${panel && /^[\w.+-]{1,32}$/.test(panel) ? ` ${panel}` : ""}: ${state.available ? "bridge available" : `unavailable (${state.reason})`}`,
     )
-    const common = {
-      service: FIGJAM_DISCOVERY_SERVICE,
-      schema: 1,
-      profile: { kind: profile.kind, id: profile.id },
-      maximal: { version: BUILD_VERSION },
-    }
-    if (!state.available) {
-      return c.json({ ...common, available: false, reason: state.reason }, 503)
-    }
-    return c.json({
-      ...common,
-      available: true,
-      panel: { path: FIGJAM_PANEL_PATH },
+    return discoveryResponse(c, state, profile)
+  })
+
+  app.all("/api/*", (c) => {
+    const state = availability()
+    return handleBridgeApi(c, {
+      getRequestIp,
+      state,
+      profile,
+      send: fetch,
     })
   })
 

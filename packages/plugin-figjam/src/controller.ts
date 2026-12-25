@@ -227,6 +227,7 @@ export class FigjamController {
       if (this.#disposed) return
       const { dataDir, portAttempts, pairTtlS } = this.#options
       const started = await startBridge({
+        kind: "app",
         port: this.#config.port,
         relayKey: relayKey(),
         ...(dataDir === undefined ? {} : { dataDir }),
@@ -246,7 +247,7 @@ export class FigjamController {
           `The FigJam bridge is listening on 127.0.0.1:${started.port} (profile ${this.#profile.id}).`,
         )
       } else {
-        // Worth saying everywhere: the status shows the port to point the CLI at.
+        // Worth saying everywhere. The CLI and layout calls reach it through Maximal, not by this port.
         this.#ctx.host.logger.info(
           `The FigJam bridge's port ${started.preferredPort} was taken, so it is listening on 127.0.0.1:${started.port} (profile ${this.#profile.id}).`,
         )
@@ -550,6 +551,10 @@ export class FigjamController {
       folder: this.#folder,
       buildError: this.#buildError,
       manifestPath: path.join(this.#pluginDir, "manifest.json"),
+      profileLabel:
+        this.#profile.kind === "development" ?
+          `development ${this.#profile.id}`
+        : this.#profile.kind,
       pluginName: this.#pluginName(),
       pairActions: this.#pairActions(),
     })
