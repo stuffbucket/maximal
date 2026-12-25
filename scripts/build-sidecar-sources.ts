@@ -3,37 +3,40 @@ import {
   type Dirent,
   readdirSync,
   readFileSync,
-  statSync,
 } from "node:fs"
 import { join, relative } from "node:path"
+
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code
+}
 
 export function sidecarDigest(root: string, args: Array<string>): string {
   // The actual compiler arguments include target, version, SHA, branch and channel.
   const hash = createHash("sha256").update(JSON.stringify([Bun.version, args]))
 
+  // Read first and let the error say what the path is: there is no separate
+  // check to race with. A directory reads as EISDIR; an optional input that is
+  // absent reads as ENOENT.
   function visit(file: string, embedded = false, optional = false): void {
-    let stat
+    let bytes: Buffer
     try {
-      stat = statSync(file)
+      bytes = readFileSync(file)
     }
     catch (error) {
-      // Optional inputs may not exist; reading them is the only check.
-      if (optional && error instanceof Error && "code" in error && error.code === "ENOENT")
+      if (hasCode(error, "EISDIR")) {
+        for (const name of readdirSync(file).sort()) {
+          // gen-ui-embed includes every file, even hidden assets.
+          if (
+            !embedded
+            && (name.startsWith(".") || name === "node_modules" || name === "dist")
+          ) continue
+          visit(join(file, name), embedded)
+        }
         return
+      }
+      if (optional && hasCode(error, "ENOENT")) return
       throw error
     }
-    if (stat.isDirectory()) {
-      for (const name of readdirSync(file).sort()) {
-        // gen-ui-embed includes every file, even hidden assets.
-        if (
-          !embedded
-          && (name.startsWith(".") || name === "node_modules" || name === "dist")
-        ) continue
-        visit(join(file, name), embedded)
-      }
-      return
-    }
-    const bytes = readFileSync(file)
     hash.update(JSON.stringify([relative(root, file), bytes.length])).update(bytes)
   }
 
