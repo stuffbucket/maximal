@@ -10,12 +10,8 @@
  *   - `responses` — `/responses`, for models that serve it.
  *   - `chat`      — `/chat/completions`, the historical fallback.
  *
- * Upstream calls arrive as {@link WebToolsUpstreamDeps} so tests (and the
- * future server-tools registry) inject them instead of `mock.module`-ing the
+ * Upstream calls arrive as {@link WebToolsUpstreamDeps} so tests inject them instead of `mock.module`-ing the
  * shared Copilot service modules (docs/architecture.md § Testing gotchas).
- * Ported from monimal `packages/maximal-core/src/routes/messages/web-tools/`
- * (`WebToolsUpstreamDeps`, `buildCallOnce`) at d8d5b876, extended with the
- * native Messages transport.
  */
 
 import type {

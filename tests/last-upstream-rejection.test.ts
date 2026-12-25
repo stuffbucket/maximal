@@ -1,6 +1,6 @@
 /**
  * Coverage for the upstream-rejection sidecar: pure state helpers in
- * src/lib/state.ts plus propagation through auth-controller.getAuthStatus
+ * src/lib/runtime-state/state.ts plus propagation through auth-controller.getAuthStatus
  * and clearing on signOut.
  */
 
@@ -208,7 +208,8 @@ await mock.module("~/services/github/get-user", () => ({
 
 await mock.module("~/lib/auth/token", () => ({
   // Spread the real module so exports this test doesn't override stay intact
-  // for sibling files while the mock is active. See ADR-0011.
+  // for sibling files while the mock is active. See
+  // docs/architecture.md → Testing gotchas.
   ...realTokenModule,
   setupCopilotToken: () => Promise.resolve(),
 }))

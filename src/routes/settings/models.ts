@@ -3,7 +3,7 @@
  * plus a manual refresh.
  *
  * The catalog itself is fetched from Copilot's `/models` at boot and
- * refreshed lazily on activity (src/lib/refresh-models.ts). That timer
+ * refreshed lazily on activity (src/lib/models/refresh-models.ts). That timer
  * is a freshness *optimization*, not a correctness guarantee — its
  * clock-start is uncorrelated with when Copilot actually changes the
  * list. So this route also exposes `POST /refresh`, which forces a

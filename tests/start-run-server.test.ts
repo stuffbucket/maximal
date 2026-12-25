@@ -79,8 +79,8 @@ await mock.module("~/lib/platform/utils", () => ({
 
 const logUserMock = mock(() => {
   // The real logUser() populates state.userName as part of its contract.
-  // Mirror that here so the cold-boot path (which now requires a real
-  // login before flipping to authenticated — ADR-0006) sees a populated
+  // Mirror that here so the cold-boot path (which requires a real
+  // login before flipping to authenticated) sees a populated
   // userName and reaches markSignedIn("alice"). Tests that need a
   // different login override this via logUserMock.mockImplementation.
   state.userName = "alice"

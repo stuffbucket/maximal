@@ -24,12 +24,6 @@ import { subscribeBrowserEvents } from "./browser-events";
  * - Response shape is `Result<T>` style; on any failure (network,
  *   non-2xx, JSON parse) returns `{ ok: false }` with a message.
  *   Never throws.
- *
- * Forward-looking: Phase 4 Providers will need PATCH with a typed
- * body. The Endpoint union below carries a `method`; we extend it
- * with optional `body` payload generics when that lands. The shape
- * is sized for that — `apiCall<TReq, TRes>(endpoint, { body? })` —
- * so we don't need to refactor call sites then.
  */
 
 import type {
@@ -89,9 +83,8 @@ import type {
   UpstreamRejection,
 } from "../../../src/lib/config/settings-types";
 
-// Re-export so existing shell call sites that pull the type from
-// "./api" keep working. AuthStatus is owned by src/lib/config/settings-types
-// (ADR-0005/0006) — the shell does NOT redeclare it. The plugin
+// Re-exported for shell call sites. AuthStatus is owned by
+// src/lib/config/settings-types — the shell does NOT redeclare it. The plugin
 // (Connectors) contract is owned there too.
 export type { AuthStatus, ClaudeCodeInstallStatus, UpstreamRejection };
 export type {
@@ -129,7 +122,7 @@ export type AppId = AppEntry["id"];
  *  plus a `ResponseFor` mapping. Splitting the request shape from
  *  the response type keeps call sites free of an awkward `response`
  *  field while still threading the precise response type through
- *  the generic. Phase 4 (Providers writes) will add `body` here. */
+ *  the generic. Members that send a payload also carry its `body` type. */
 type Endpoint =
   | {
       kind: "diagnostics";
@@ -589,7 +582,7 @@ export interface EventSubscription {
 }
 
 /**
- * Subscribe to the sidecar's live event stream (ADR-0007). Opens an
+ * Subscribe to the sidecar's live event stream. Opens an
  * `EventSource` against `/settings/api/events` and dispatches typed events
  * to the handlers — currently `auth.changed`, carrying the full `AuthStatus`
  * (same shape as GET /settings/api/auth/github/status).

@@ -281,7 +281,7 @@ export type UpstreamRejection = z.infer<typeof UpstreamRejection>
  *  Transitions are driven by POST /start (issue), the background
  *  poller (polling → authenticated|error), and POST /sign-out (reset).
  *
- *  Modeled as a discriminated union on `state` (boundary D3, ADR-0006):
+ *  Modeled as a discriminated union on `state`:
  *  each variant declares exactly the data valid in that state, so the
  *  shell narrows by `state` and the renderer is exhaustive. Adding a
  *  new state requires a new variant — the compiler then surfaces every

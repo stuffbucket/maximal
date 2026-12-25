@@ -10,11 +10,9 @@
  *   or `Authorization: Bearer`. This prevents any local process from
  *   reading token presence by simply hitting the unauth prefix.
  *
- * Auth design choice (Option A from the Phase 1 brief): keep the
- * static bundle's `/settings` prefix unauthenticated *only* when we
- * eventually mount it, and rely on standard middleware coverage for
- * `/settings/api/*` by NOT adding `/settings/api` to the unauth
- * allowlist. This costs zero new code in request-auth.ts.
+ * The static bundle is served from `/ui`, which is on the unauth
+ * allowlist; `/settings/api` is a `requireAuthPrefixes` entry in
+ * `src/server.ts`.
  */
 
 import consola from "consola"

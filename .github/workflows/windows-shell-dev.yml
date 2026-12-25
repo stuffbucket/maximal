@@ -1,11 +1,10 @@
 # Windows Tauri shell fast-iteration harness (manual).
 #
-# The macOS menu-bar app (shell/) is built by the private macOS builder via
-# .macos-builder/build.sh; the shell has NEVER been cross-built for Windows,
-# even though its tray / menu / notification code is not macOS-gated and
-# tauri.conf.json declares `targets: "all"`. We develop on macOS and cannot
-# build Tauri-for-Windows locally, so this workflow is the only way to verify
-# the Windows shell actually compiles and bundles.
+# Builds the packaged Windows app from any branch and runs its install, launch,
+# quit, containment and uninstall lifecycle on a real Windows machine. The
+# shipped installer comes from release.yml's `windows-shell` job. To only
+# compile-check or cross-build from macOS, use `bun run app:windows:check` and
+# `app:windows:build` (docs/dev/windows-vm-utm.md).
 #
 # It is `workflow_dispatch`-only (never on push/PR/tag) and runs entirely on
 # a windows-2022 runner:
@@ -31,7 +30,7 @@
 #      A bounded deadline catches regressions where the uninstaller waits forever.
 #
 # Trigger: Actions tab -> "windows shell (dev)" -> Run workflow, pick the
-# branch. Or: gh workflow run windows-shell-dev.yml --ref agent/win-shell
+# branch. Or: gh workflow run windows-shell-dev.yml --ref <branch>
 
 name: windows shell (dev)
 

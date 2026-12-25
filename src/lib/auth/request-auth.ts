@@ -142,7 +142,7 @@ export function findApiKeyEntry(
 /**
  * The ONE endpoint that accepts its API key via query string (`?key=`).
  * SSE clients (`EventSource`) can't set request headers, so the live-events
- * stream (ADR-0007) has no other way to authenticate. Honouring a
+ * stream has no other way to authenticate. Honouring a
  * query-string key only for this exact path keeps keys out of URLs/logs for
  * every other endpoint. Must equal the mount path in src/routes/settings/api.ts.
  */

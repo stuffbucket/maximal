@@ -1,7 +1,7 @@
 name: Release Please
 
-# Automates the version-bump / changelog / tag dance that used to be a
-# manual `bun run release` (bumpp) + hand-pushed tag. The flow is:
+# Automates the version bump, changelog and tag. (`bun run release:manual` is
+# the local fallback.) The flow is:
 #
 #   1. Commits land on main (conventional commits).
 #   2. This workflow opens / updates a "release PR" that bumps
