@@ -548,6 +548,14 @@ this field lose the block on disconnect. The plugin limits waits for the
 page lock to 20 seconds; a waiter that times out never runs, and an active
 tool keeps its page until it finishes.
 
+The bridge pings each panel every 15 seconds (`pingMs`, 0 turns it off) and
+marks it unresponsive when a pong is more than 10 seconds late
+(`pingTimeoutMs`). `status` boards carry `lastSeenAt`, `pingLatencyMs` and
+`responsive`. A 504 says whether the panel still answers pings (the tool is
+still running) or not (FigJam in the background, screen locked or asleep).
+The bridge doesn't fail fast on an unresponsive panel: the 2026-12-15
+measurement found no background throttling.
+
 `create_image` reads the image's natural size only when `width` or `height`
 is missing, and gives up on a hung `getSizeAsync` after 5 seconds (it uses
 400x300). It refuses PNG, JPEG and GIF bytes larger than 4096 px on a side

@@ -112,6 +112,14 @@ interface PluginInfo {
 type Json = Record<string, unknown>
 
 interface Board {
+  /** When the panel last sent anything (ms since the epoch). */
+  seen: number
+  /** Round trip of the last answered ping, ms. */
+  latencyMs: number | null
+  /** A ping still waiting for its pong. */
+  probe: { id: string; at: number } | null
+  /** The last ping went unanswered past its deadline. */
+  silent: boolean
   priorToolId: string | null
   late: Map<string, number>
   id: string
@@ -1091,6 +1099,10 @@ function admit(
   const previous = boards.get(id)
   ws.data.id = id
   const b: Board = {
+    seen: Date.now(),
+    latencyMs: null,
+    probe: null,
+    silent: false,
     priorToolId: str(msg.priorToolId),
     late: new Map(),
     id,
@@ -1160,6 +1172,9 @@ function summary(b: Board) {
     clientId: b.clientId,
     changesSeq: st.seq,
     claims: liveClaims(st).length,
+    lastSeenAt: new Date(b.seen).toISOString(),
+    pingLatencyMs: b.latencyMs,
+    responsive: !b.silent,
   }
 }
 
@@ -1769,7 +1784,11 @@ function listen(hostname: string, port: number) {
             json(
               {
                 ok: false,
-                error: `No answer from board ${target.id} within ${timeoutMs / 1000}s.`,
+                error: `No answer from board ${target.id} within ${timeoutMs / 1000}s. ${
+                  target.silent ?
+                    "The panel isn't answering pings either: FigJam may be in the background, the screen locked or the computer asleep. Bring FigJam to the front."
+                  : "The panel is still answering pings, so the tool itself is still running."
+                }`,
               },
               504,
             ),
@@ -1898,6 +1917,16 @@ function listen(hostname: string, port: number) {
               ...chatOp(msg),
             }),
           )
+          return
+        }
+        const live = ws.data.id ? boards.get(ws.data.id) : undefined
+        if (live && live.ws === ws) live.seen = Date.now()
+        if (msg.type === "pong") {
+          if (live?.ws === ws && live.probe && live.probe.id === msg.id) {
+            live.latencyMs = Date.now() - live.probe.at
+            live.probe = null
+            live.silent = false
+          }
           return
         }
         if (msg.type === "board" && isObject(msg.board)) {
@@ -2201,6 +2230,10 @@ export interface BridgeHandle {
 }
 
 export interface BridgeOptions {
+  /** Ping each panel this often, ms. 0 turns pings off. Default: 15000. */
+  pingMs?: number
+  /** A ping unanswered this long marks the panel unresponsive. Default: 10000. */
+  pingTimeoutMs?: number
   /** Tool deadline including queue time. Default: 120 seconds. */
   timeoutMs?: number
   /**
@@ -2334,6 +2367,30 @@ export async function startBridge(
     throw error
   }
   PORT = server.port ?? 0
+  const pingMs = opts.pingMs ?? 15_000
+  const pingTimeoutMs = opts.pingTimeoutMs ?? 10_000
+  const pinger =
+    pingMs > 0 ?
+      setInterval(() => {
+        const now = Date.now()
+        for (const b of boards.values()) {
+          if (b.probe) {
+            if (now - b.probe.at >= pingTimeoutMs && !b.silent) {
+              b.silent = true
+              log(
+                `${label(b)} not answering pings (${Math.round((now - b.probe.at) / 1000)} s): FigJam may be in the background or asleep`,
+              )
+            }
+            continue
+          }
+          const id = `ping${++seq}`
+          b.probe = { id, at: now }
+          if (b.ws.readyState === WebSocket.OPEN)
+            b.ws.send(JSON.stringify({ type: "ping", id }))
+        }
+      }, pingMs)
+    : undefined
+  pinger?.unref()
   log(
     `FigJam bridge v${BRIDGE_VERSION} on http://${server.hostname}:${PORT} (plugin socket: ws://localhost:${PORT}/plugin)`,
   )
@@ -2350,6 +2407,7 @@ export async function startBridge(
     async stop() {
       if (stopped) return
       stopped = true
+      clearInterval(pinger)
       await server.stop(true)
       RELAY_KEY = Buffer.alloc(0)
       for (const r of pairRequests.values()) clearTimeout(r.timer)

@@ -220,6 +220,11 @@ const { SESSION, sendBoard, forwardChange, pairedSocket, openBridge, closeBridge
       }
       if (/^pair-|^unpaired$/.test(msg.type)) { ended = msg; return; }
       if (msg.type === "chats-reply") return settleChatReply(msg);
+      if (msg.type === "ping") {
+        // Proves this panel's thread is running, not throttled or asleep.
+        ws.send(JSON.stringify({ type: "pong", id: msg.id }));
+        return;
+      }
       if (msg.type === "cancel") {
         // The bridge gave up on this call: stop it at its next step.
         for (const call of bridgeTools) if (call.ws === ws && call.id === msg.id && call.toolId) cancelTool(call.toolId);
