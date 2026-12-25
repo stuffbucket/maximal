@@ -448,4 +448,22 @@ describe("find-casts type resolution", () => {
     expect(output(result.stderr)).toBe("")
     expect(result.exitCode).toBe(0)
   })
+
+  test("does not treat a mapped type over a generic as an empty object", () => {
+    const result = runCheck(
+      [
+        "function narrow<T>(value: T) {",
+        "  const a = value as Partial<T> as { z: 1 }",
+        "  const b = value as Readonly<T> as { z: 1 }",
+        "  const c = value as { [P in keyof T]: T[P] } as { z: 1 }",
+        "  return [a, b, c]",
+        "}",
+        "void narrow",
+        "",
+      ].join("\n"),
+      { baseline: [] },
+    )
+
+    expect(output(result.stderr)).not.toContain("DOUBLE")
+  })
 })
