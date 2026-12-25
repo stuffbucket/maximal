@@ -1007,7 +1007,9 @@ export function figjamStageAfterPairing(stage: FigjamStage, actionId: string): F
 /** The Settings status the FigJam plugin reports in each stage. */
 export function figjamStatus(stage: FigjamStage): PluginStatus {
   const facts = (boards: string, pending: string): Array<{ label: string; value: string }> => [
-    { label: "Port", value: String(FIGJAM_PORT) },
+    { label: "Profile", value: "development 0123456789ab" },
+    { label: "Bridge", value: "Maximal app bridge (the CLI reaches it through Maximal)" },
+    { label: "Internal port", value: String(FIGJAM_PORT) },
     { label: "Connected boards", value: boards },
     { label: "Waiting for approval", value: pending },
   ]

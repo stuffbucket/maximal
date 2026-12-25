@@ -28,7 +28,14 @@
  * need it: they pair by approval (the name is the panel's instance name,
  * shown in Figma's window title, e.g. "Agent · grumpy-urchin").
  *
- * Options: --port <n> (default $MAXIMAL_FIGJAM_BRIDGE_PORT or 4150), --inline
+ * Where it goes: through Maximal, which forwards to the bridge of the Maximal
+ * profile that answers on --maximal-port <n> (default $MAXIMAL_PORT or 4141).
+ * The bridge's own port is private and never needed. A standalone bridge
+ * (`bun run figjam:bridge`) is reached only on purpose: --port <n> (or
+ * $MAXIMAL_FIGJAM_BRIDGE_PORT) goes straight to it. Nothing falls back from
+ * one to the other; when the chosen one is not there the command says so.
+ *
+ * Options: --port <n> (a standalone bridge, direct), --maximal-port <n>, --inline
  * (keep export base64 in the output), --board <id | file key | name> (default
  * $MAXIMAL_FIGJAM_BOARD; needed when more than one board is connected), --agent
  * <name> (default $MAXIMAL_FIGJAM_AGENT or "cli"; tags this agent's changes and
@@ -40,10 +47,10 @@ import { loadPairingToken, pairingTokenPath } from "./chats-store"
 
 // The port goes into the 127.0.0.1 URL that carries the pairing token, so it
 // must be a bare port number.
-function bridgePort(raw: string): number {
+function bridgePort(raw: string, what = "bridge"): number {
   if (!/^\d{1,5}$/.test(raw) || Number(raw) < 1 || Number(raw) > 65535) {
     console.error(
-      `The bridge port must be a number from 1 to 65535, not ${JSON.stringify(raw)}.`,
+      `The ${what} port must be a number from 1 to 65535, not ${JSON.stringify(raw)}.`,
     )
     process.exit(2)
   }
@@ -51,7 +58,13 @@ function bridgePort(raw: string): number {
 }
 
 const args = process.argv.slice(2)
-let port = bridgePort(process.env.MAXIMAL_FIGJAM_BRIDGE_PORT ?? "4150")
+// A standalone bridge's port, when one was asked for. Absent: go through Maximal.
+let port: number | undefined =
+  process.env.MAXIMAL_FIGJAM_BRIDGE_PORT === undefined ?
+    undefined
+  : bridgePort(process.env.MAXIMAL_FIGJAM_BRIDGE_PORT)
+let maximalPort = bridgePort(process.env.MAXIMAL_PORT ?? "4141", "Maximal")
+let maximalPortGiven = false
 let inline = false
 let board = process.env.MAXIMAL_FIGJAM_BOARD || undefined
 let agent = process.env.MAXIMAL_FIGJAM_AGENT || "cli"
@@ -63,6 +76,11 @@ for (let i = 0; i < args.length; i++) {
   switch (args[i]) {
     case "--port": {
       port = bridgePort(args[++i] ?? "")
+      break
+    }
+    case "--maximal-port": {
+      maximalPort = bridgePort(args[++i] ?? "", "Maximal")
+      maximalPortGiven = true
       break
     }
     case "--board": {
@@ -94,7 +112,23 @@ for (let i = 0; i < args.length; i++) {
     }
   }
 }
-const base = `http://127.0.0.1:${port}`
+if (port !== undefined && maximalPortGiven) {
+  console.error(
+    "Choose one route: --port goes straight to a standalone bridge, --maximal-port goes through Maximal.",
+  )
+  process.exit(2)
+}
+// Through the selected Maximal by default; straight to a standalone bridge
+// only when its port was given.
+const base =
+  port === undefined ?
+    `http://127.0.0.1:${maximalPort}/figjam/api`
+  : `http://127.0.0.1:${port}`
+const routeName =
+  port === undefined ?
+    `Maximal on port ${maximalPort}`
+  : `the standalone bridge on port ${port}`
+const portFlag = port === undefined ? "" : ` --port ${port}`
 const [command, rawInput]: Array<string | undefined> = rest
 
 // Bearer token on every request (the bridge creates the file on first start).
@@ -103,7 +137,25 @@ const fetch = (input: string, init: RequestInit = {}): Promise<Response> => {
   const headers = new Headers(init.headers)
   const token = loadPairingToken({ create: false })
   if (token) headers.set("authorization", `Bearer ${token}`)
-  return realFetch(input, { ...init, headers, redirect: "error" })
+  return realFetch(input, { ...init, headers, redirect: "error" }).then(
+    async (res) => {
+      // Maximal answers 503 when its own profile's bridge isn't serving. Say
+      // so plainly; never try another bridge.
+      if (res.status === 503 && port === undefined) {
+        const body = (await res
+          .clone()
+          .json()
+          .catch(() => ({}))) as {
+          error?: { code?: string; message?: string }
+        }
+        if (body.error?.code === "FIGJAM_BRIDGE_UNAVAILABLE") {
+          console.error(`${body.error.message} (${routeName}).`)
+          process.exit(1)
+        }
+      }
+      return res
+    },
+  )
 }
 
 function print(value: unknown): void {
@@ -145,7 +197,7 @@ async function changes(): Promise<number> {
 async function main(): Promise<number> {
   if (!command || command === "help" || command === "--help") {
     console.log(
-      "usage: bun run figjam -- <status | boards | pairs | approve [name] | deny [name] | forget <clientId> | admin-token [--rotate] | tools [name] | chats [boardId] | search <text> [boardId] | changes [--since n] [--follow] | claim <json> | claims | release <id> | <tool> [json | -]> [--board id] [--agent name] [--port n] [--inline]",
+      "usage: bun run figjam -- <status | boards | pairs | approve [name] | deny [name] | forget <clientId> | admin-token [--rotate] | tools [name] | chats [boardId] | search <text> [boardId] | changes [--since n] [--follow] | claim <json> | claims | release <id> | <tool> [json | -]> [--board id] [--agent name] [--maximal-port n | --port n] [--inline]",
     )
     return command ? 0 : 1
   }
@@ -187,7 +239,7 @@ async function main(): Promise<number> {
     )
     for (const r of body.pending ?? []) {
       console.log(
-        `  ${r.name.padEnd(20)} board "${r.board}"${r.fileKey ? ` (${r.fileKey})` : ""}${r.user ? ` · ${r.user}` : ""} · ${r.expiresInSec}s left · bun run figjam -- approve ${r.name}`,
+        `  ${r.name.padEnd(20)} board "${r.board}"${r.fileKey ? ` (${r.fileKey})` : ""}${r.user ? ` · ${r.user}` : ""} · ${r.expiresInSec}s left · bun run figjam -- approve ${r.name}${portFlag}`,
       )
     }
     console.log(body.clients?.length ? "Paired:" : "No paired panels.")
@@ -247,7 +299,15 @@ async function main(): Promise<number> {
     return 0
   }
   if (command === "status") {
-    print(await (await fetch(`${base}/status`)).json())
+    const body = (await (await fetch(`${base}/status`)).json()) as Record<
+      string,
+      unknown
+    >
+    // Say which bridge answered: through Maximal it names the profile; direct
+    // it is the standalone bridge that was asked for by port.
+    print(
+      port === undefined ? body : { ...body, route: { via: "direct", port } },
+    )
     return 0
   }
   if (command === "boards") {
@@ -414,7 +474,11 @@ main().then(
   (code) => process.exit(code),
   (error: unknown) => {
     console.error(
-      `Can't reach the bridge at ${base}: ${error instanceof Error ? error.message : String(error)}`,
+      `Can't reach ${routeName}: ${error instanceof Error ? error.message : String(error)}.${
+        port === undefined ?
+          " Nothing was tried elsewhere; for a standalone bridge, say so with --port <n>."
+        : ""
+      }`,
     )
     process.exit(1)
   },

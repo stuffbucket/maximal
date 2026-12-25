@@ -83,6 +83,7 @@ let timeoutMs: number
 let PORT = 4150
 let PREFERRED_PORT = 4150
 let VERBOSE = false
+let KIND: BridgeKind = "standalone"
 let DATA_DIR = ""
 let EXPORT_DIR = ""
 let BRIDGE_STARTED_AT = 0
@@ -813,7 +814,8 @@ function startPairRequest(
     ...(r.user ? { user: r.user } : {}),
     board: r.board,
   })
-  const portFlag = PORT === 4150 ? "" : ` --port ${PORT}`
+  // An app bridge is reached through its Maximal; a standalone one only by its port.
+  const portFlag = KIND === "app" ? "" : ` --port ${PORT}`
   const who = r.user ? ` · ${r.user}` : ""
   log(
     `Pairing request: ${name} · board "${r.board}"${r.fileKey ? ` (${r.fileKey})` : ""}${who} · approve: bun run figjam -- approve ${name}${portFlag}`,
@@ -1617,7 +1619,12 @@ function listen(hostname: string, port: number) {
       }
       const authed = tokenMatches(bearer(request))
       if (url.pathname === "/status" && request.method === "GET" && !authed) {
-        return json({ ok: true, version: BRIDGE_VERSION, paired: false })
+        return json({
+          ok: true,
+          version: BRIDGE_VERSION,
+          paired: false,
+          kind: KIND,
+        })
       }
       if (!authed) {
         debug(
@@ -1651,6 +1658,7 @@ function listen(hostname: string, port: number) {
           inFlight: pending.size,
           pairing: { pending: pairRequests.size, clients: clients.length },
           bridge: {
+            kind: KIND,
             version: BRIDGE_VERSION,
             port: PORT,
             preferredPort: PREFERRED_PORT,
@@ -2144,9 +2152,17 @@ export type PendingPairing = ReturnType<typeof pairView>
 export type PairedClientView = ReturnType<typeof pairList>["clients"][number]
 
 /** The outcome of approve/deny: the admin API's JSON body plus its HTTP status. */
+/**
+ * Who runs this bridge. An `app` bridge belongs to a Maximal profile and is
+ * reached through that Maximal; a `standalone` one (`bun run figjam:bridge`)
+ * is reached only by an explicit port.
+ */
+export type BridgeKind = "app" | "standalone"
+
 export type PairResult = Json & { ok: boolean; status: number }
 
 export interface BridgeStatus {
+  kind: BridgeKind
   port: number
   /** The port that was asked for (differs from `port` when it was taken). */
   preferredPort: number
@@ -2162,6 +2178,7 @@ export interface BridgeStatus {
 }
 
 export interface BridgeHandle {
+  readonly kind: BridgeKind
   /** The port actually bound: the preferred one, or the next free one above it. */
   readonly port: number
   /** The port that was asked for; differs from `port` when it was taken. */
@@ -2194,6 +2211,8 @@ export interface BridgeOptions {
   port?: number
   /** How many consecutive ports to try from `port` (default 64; 1 = no walking). */
   portAttempts?: number
+  /** Who runs this bridge (default `standalone`; Maximal's plugin passes `app`). */
+  kind?: BridgeKind
   /** Log development detail too. Default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1. */
   verbose?: boolean
   /** Default 127.0.0.1. */
@@ -2283,6 +2302,7 @@ export async function startBridge(
   timeoutMs = opts.timeoutMs ?? 120_000
   PREFERRED_PORT = preferredPort
   try {
+    KIND = opts.kind ?? "standalone"
     VERBOSE = opts.verbose ?? process.env.MAXIMAL_FIGJAM_BRIDGE_DEBUG === "1"
     PAIR_TTL_S =
       opts.pairTtlS ?? Number(process.env.MAXIMAL_FIGJAM_PAIR_TTL_S ?? 300)
@@ -2323,6 +2343,7 @@ export async function startBridge(
   )
   let stopped = false
   const handle: BridgeHandle = {
+    kind: KIND,
     port: PORT,
     preferredPort,
     relayKey,
@@ -2349,6 +2370,7 @@ export async function startBridge(
       running = false
     },
     status: () => ({
+      kind: KIND,
       port: PORT,
       preferredPort,
       version: BRIDGE_VERSION,

@@ -10,7 +10,7 @@ read and change the board through the same tools.
 | Package | What it holds |
 |---|---|
 | `packages/figjam-plugin` | The Figma plugin: the sandbox (`src/sandbox/`), the panel (`src/panel/`), and `scripts/build.ts`, which writes an importable plugin folder. |
-| `packages/figjam-bridge` | The bridge (`src/server.ts`, HTTP and WebSocket, preferred port 4150, walking upward when it is taken; `src/bridge.ts` is its CLI entry), the chat store (`src/chats-store.ts`, SQLite with FTS5) and the `figjam` CLI (`src/cli.ts`). |
+| `packages/figjam-bridge` | The bridge (`src/server.ts`, HTTP and WebSocket, preferred port 4150, walking upward when it is taken; `src/bridge.ts` is its CLI entry), the chat store (`src/chats-store.ts`, SQLite with FTS5) and the `figjam` CLI (`src/cli.ts`, which goes through Maximal by default: see "How the CLI reaches the bridge"). |
 | `packages/plugin-figjam` | The built-in Maximal plugin (an `extension`, off by default) that runs the bridge in-process, writes the Figma development plugin and approves panels from Integrations. |
 
 The plugin still ships as `code.js`, `ui.html` and `manifest.json`. The host
@@ -137,16 +137,18 @@ notices (`#notifyPanelJoined`, `#notifyAgentJoined` in `controller.ts`).
   identity and session key, which is why both are in the event.
 
 If the preferred port is taken (for example by `bun run figjam:bridge`), the
-bridge uses the next free port above it and the status shows both (**Port** and
+bridge uses the next free port above it and the status shows both (**Internal port** and
 **Preferred port (in use)**). The Figma plugin doesn't change: the panel
 reaches the bridge through Maximal, which follows the bridge to its new port.
-Only when 64 ports in a row are taken is the status an error that names the
-port, with **Try again**. When that happens as the plugin starts (or the
+The port is internal: the panel, the `figjam` CLI and any other local tool
+reach the app's bridge through Maximal, so none of them needs it (the status
+lists it as **Internal port**, and **Profile** and **Bridge** say which
+Maximal profile's app bridge this is). Only when 64 ports in a row are taken
+is the status an error that names the port, with **Try again**. When that happens as the plugin starts (or the
 bridge fails to start for another reason), Maximal raises
 `figjam-bridge-failed`, "FigJam connection didn’t start"; a click opens
 FigJam's page with the error and **Try again**. A failed **Try again** says so
-on the page only. Point the `figjam` CLI at the port the status shows
-(`--port`). The plugin is
+on the page only. The plugin is
 `packages/plugin-figjam`; it's a thin shell over `startBridge` and the
 figjam-plugin build (see Embedding). It declares the bridge as the exclusive
 resource `figjam-bridge:<port>`: `apply` registers actions and status without
@@ -179,8 +181,27 @@ internal to the panel's path).
 
 | Route | Does |
 |---|---|
-| `GET /figjam/bridge.json` | JSON metadata: `{ service: "maximal-figjam-bridge", schema: 1, available, reason?, profile: { kind, id }, maximal: { version }, panel: { path } }`. `available: false` comes with a `503` and a `reason` (`disabled`, `starting`, `error`, `unavailable`). It carries no bridge port, no URL to the bridge, no token, no key and no path on disk. |
+| `GET /figjam/bridge.json` | JSON metadata: `{ service: "maximal-figjam-bridge", schema: 1, available, reason?, profile: { kind, id }, maximal: { version }, bridge: { kind: "app" }, panel: { path } }`. `available: false` comes with a `503` and a `reason` (`disabled`, `starting`, `error`, `unavailable`). It carries no bridge port, no URL to the bridge, no token, no key and no path on disk. |
 | `GET /figjam/plugin` | WebSocket upgrade (`ws://localhost:<maximal port>/figjam/plugin`). The panel offers its relay key as the WebSocket subprotocol, which the server selects and echoes. `src/lib/figjam/relay.ts` then opens the bridge's own `/plugin` socket, offering the bridge the same key, and copies frames both ways, passing the bridge's close codes through (pairing denied, expired, unpaired). It never reads a frame, so the pairing token and tool calls stay between the panel and the bridge. Pre-open and socket backpressure are bounded at 64 MiB; overflow closes both peers instead of dropping frames. |
+| `ANY /figjam/api/<path>` | The bridge's HTTP API for the `figjam` CLI and other local tools (`src/routes/figjam/api.ts`): `status`, `tool`, `tools`, `changes`, `claims`, `pair` and `chats` only, forwarded to the bridge of the Maximal profile that serves the request. The caller's `Authorization` header goes on untouched, so the bridge's admin token still authorizes every call (the route adds no weaker check). A remote caller gets a plain 404 and any request with an `Origin` header is refused. While the profile's bridge isn't serving (`disabled`, `starting`, `error`, `unavailable`, or it stopped answering) the answer is `503` with code `FIGJAM_BRIDGE_UNAVAILABLE`, and nothing is sent anywhere else. `GET status` answers the bridge's status plus `route: { via: "maximal", profile: { kind, id } }`; the bridge's `bridge.kind` is `app`. The bridge's port is in no request, answer or error. |
+
+
+### How the CLI reaches the bridge
+
+The `figjam` CLI and every other local caller use one route: Maximal's
+`/figjam/api`, on the Maximal that answers on `--maximal-port` (default
+`$MAXIMAL_PORT`, else 4141). That Maximal is the selected profile, and its
+bridge is the only one the call can reach, so a standalone bridge that took
+4150 first can't be mistaken for it. The CLI sends the admin token from the
+data directory it runs with (`MAXIMAL_CONFIG_DIR`), so a CLI pointed at one
+profile's data and another profile's port is refused by the bridge.
+
+A standalone bridge (`bun run figjam:bridge`) is reached only on purpose:
+`--port <n>` (or `MAXIMAL_FIGJAM_BRIDGE_PORT`) goes straight to it, and the
+CLI's `status` then adds `route: { via: "direct", port }` to the bridge's
+`bridge.kind: "standalone"`. Giving both `--port` and `--maximal-port` is an
+error. There is no fallback in either direction: if Maximal doesn't answer, or
+its bridge is unavailable, the command exits 1 and says which route it used.
 
 ### The relay key at each hop
 
@@ -218,7 +239,7 @@ it is configured for. The panel's Maximal address defaults to the port stamped
 into the build and has to be one the manifest allows. A panel without a key
 (an unkeyed `figjam:build`) asks nothing and opens nothing.
 
-A standalone bridge (`bun run figjam:bridge`) isn't reachable through Maximal.
+A standalone bridge (`bun run figjam:bridge`) isn't reachable through Maximal's routes.
 To drive a panel from one, the plugin it writes is built with
 `--bridge-port <port>`: the manifest then also allows `ws://localhost:<port>`
 and the panel connects there directly, offering that bridge's key.
@@ -367,16 +388,17 @@ profile’s Settings → Integrations. To work on the bridge by itself, explicit
 start `bun run figjam:bridge` in a foreground terminal. It's then reachable
 only by the CLI and agents, and by the panel of the plugin it writes (see "How
 the panel reaches the bridge"). Running both is fine: whichever starts second
-walks upward from 4150 to a free port, so point the CLI at the one you mean
-with `--port` (Maximal's status shows its **Port**). `startBridge` allows one
-bridge per process.
+walks upward from 4150 to a free port. The CLI goes through Maximal unless you
+pass the standalone bridge's port with `--port` (the terminal prints it), so
+the two never get mixed up. `startBridge` allows one bridge per process.
 
 ```sh
 bun run figjam:bridge                 # serves :4150 (MAXIMAL_FIGJAM_BRIDGE_PORT overrides)
-bun run figjam -- status              # connected boards
+bun run figjam -- status              # through Maximal: this profile's app bridge
 bun run figjam -- approve <name>      # approve a panel that asked to connect
 bun run figjam -- tools               # tool schemas, as the plugin reports them
 bun run figjam -- get_board '{}' --board <name>
+bun run figjam -- status --port 4150  # the standalone bridge, by its port
 ```
 
 The terminal prints the standalone PID, owner (parent PID), port and manifest
@@ -458,14 +480,15 @@ The bridge and its CLI read these:
 | Variable | Read by |
 |---|---|
 | `MAXIMAL_CONFIG_DIR` | `dataDir()`: everything under `<data>` |
-| `MAXIMAL_FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI (default 4150) |
+| `MAXIMAL_FIGJAM_BRIDGE_PORT` | bridge (preferred port); CLI: a standalone bridge's port, reached directly (unset: through Maximal) |
+| `MAXIMAL_PORT` | CLI: the port of the Maximal to go through (default 4141) |
 | `MAXIMAL_FIGJAM_BOARD` | CLI default for `--board` |
 | `MAXIMAL_FIGJAM_AGENT` | CLI default for `--agent` (`cli`) |
 | `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
 | `MAXIMAL_FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
 | `MAXIMAL_FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
 
-The CLI's `--port`, `--board` and `--agent` flags beat the environment.
+The CLI's `--port`, `--maximal-port`, `--board` and `--agent` flags beat the environment.
 Maximal sets `MAXIMAL_FIGJAM_RELAY_KEY` (see "Who can connect").
 
 ### Embedding
@@ -481,6 +504,7 @@ const bridge = await startBridge({
   portAttempts: 64, // ports tried upward from `port` when it's taken (1 = never walk)
   verbose: false, // development logging (default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1)
   hostname: "127.0.0.1",
+  kind: "standalone", // "app" when a Maximal profile owns it (Maximal's plugin passes this)
   dataDir, // default: the data directory described below
   relayKey, // default: createRelayKey(), new for this start
   pairTtlS: 300, // seconds a pairing request waits (default: MAXIMAL_FIGJAM_PAIR_TTL_S, else 300)
@@ -489,7 +513,8 @@ const bridge = await startBridge({
 bridge.port // the port actually bound
 bridge.preferredPort // the one asked for; differs when it was taken
 bridge.relayKey // stamp into the plugin you write (buildPlugin({ relayKey })); never log it
-bridge.status() // { port, preferredPort, version, boards, pending, clients, activity }
+bridge.kind // "app" (reached through its Maximal) or "standalone" (default; reached by port)
+bridge.status() // { kind, port, preferredPort, version, boards, pending, clients, activity }
 await bridge.approve("grumpy-lynx") // name optional when one request is pending
 await bridge.deny("grumpy-lynx")
 bridge.forget(clientId)
@@ -592,6 +617,18 @@ bun run figjam:typecheck   # CI runs this in quality; check:fast includes it
   stale-lock recovery (`clients-concurrency.test.ts`), and forged `Origin: null` sockets
   with no, wrong, truncated or padded keys, a web origin with the right key,
   token reconnects, and restarts with the same and a new key.
+- `tests/figjam-api-route.test.ts` covers `/figjam/api`: the app bridge answers
+  (naming its profile and `app` kind) while a standalone listener on another
+  port gets nothing, the bridge's admin token still authorizes (none or a wrong
+  one is 401), a restarted bridge on a new port is followed, two profiles reach
+  only their own bridge and a write goes only to the selected one, an
+  unavailable app is a 503 that sends nothing elsewhere, and only the API paths
+  are reachable (never `/plugin`, remote callers or browser origins). One test
+  runs the real `figjam` CLI against a real standalone bridge process and an
+  app bridge: the default reaches the app's, `--port` the standalone one, and
+  a stopped app is an error. `figjam-bridge`'s `cli-port.test.ts` pins the CLI's
+  route choice (Maximal by default, direct only with `--port`, both refused,
+  no fallback).
 - `tests/figjam-route.test.ts` (the root suite, `bun test`) covers Maximal's
   `/figjam/*` routes: the availability read from the plugin's status, the
   discovery JSON (and that it holds no port, path or key), loopback and origin

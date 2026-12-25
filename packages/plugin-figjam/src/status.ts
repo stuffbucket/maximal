@@ -18,7 +18,7 @@ export interface StartFailure {
 }
 
 /** The status fact that carries the port the bridge is bound to (read by Maximal's `/figjam` routes). */
-export const BRIDGE_PORT_FACT = "Port"
+export const BRIDGE_PORT_FACT = "Internal port"
 
 /** Id of the action that builds (or rebuilds) the Figma plugin files. */
 export const SETUP_ACTION = "setup"
@@ -123,6 +123,8 @@ export interface StatusInput {
   folder: PluginFolder
   buildError: string | undefined
   manifestPath: string
+  /** The selected Maximal profile, as `production`, `local` or `development <id>`. */
+  profileLabel: string
   /** The name Figma lists the development plugin under (profile-specific). */
   pluginName: string
   /** Approve and Deny for each waiting panel (the tray's items). */
@@ -232,6 +234,11 @@ function composeBase(input: StatusInput): PluginStatus {
     }
   }
   const facts = [
+    { label: "Profile", value: input.profileLabel },
+    {
+      label: "Bridge",
+      value: "Maximal app bridge (the CLI reaches it through Maximal)",
+    },
     { label: BRIDGE_PORT_FACT, value: String(bridge.port) },
     ...(bridge.preferredPort === bridge.port ?
       []

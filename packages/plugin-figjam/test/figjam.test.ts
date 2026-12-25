@@ -240,7 +240,7 @@ describe("FigJam plugin: setup", () => {
       state: "needs-setup",
       actions: [{ id: "setup", label: "Set up the Figma plugin" }],
     })
-    expect(fact(loaded, "Port")).toBe(String(port))
+    expect(fact(loaded, "Internal port")).toBe(String(port))
 
     await loaded.runAction("setup")
     await waitFor(statusIs(loaded, "ready"))
@@ -666,7 +666,7 @@ describe("FigJam plugin: the port", () => {
     })
     const loaded = await load()
     await waitFor(statusIs(loaded, "plugin-not-built"))
-    expect(Number(fact(loaded, "Port"))).toBeGreaterThan(port)
+    expect(Number(fact(loaded, "Internal port"))).toBeGreaterThan(port)
     expect(fact(loaded, "Preferred port (in use)")).toBe(String(port))
     expect(
       loaded.testbed.host.logs.some(
@@ -706,7 +706,7 @@ describe("FigJam plugin: the port", () => {
     })
     const second = await load()
     await waitFor(statusIs(second, "ready"))
-    expect(Number(fact(second, "Port"))).toBeGreaterThan(port)
+    expect(Number(fact(second, "Internal port"))).toBeGreaterThan(port)
     for (const name of names) {
       expect(await readFile(pluginFile(name), "utf8")).toBe(before[name])
       // Not rewritten at all, not just rewritten identically.
@@ -788,11 +788,15 @@ describe("FigJam plugin: profiles", () => {
       name: "Maximal Agent (dev ab12cd34)",
     })
     expect(fact(loaded, "Figma plugin")).toBe("Maximal Agent (dev ab12cd34)")
+    // The status names the selected profile and that this is the app's bridge.
+    expect(fact(loaded, "Profile")).toBe("development ab12cd34ef56")
+    expect(fact(loaded, "Bridge")).toContain("Maximal app bridge")
   })
 
   test("production keeps the shared plugin id", async () => {
-    await setUp({ kind: "production", id: "production" })
+    const loaded = await setUp({ kind: "production", id: "production" })
     expect((await manifestOf()).id).toBe("maximal-figjam-agent-dev")
+    expect(fact(loaded, "Profile")).toBe("production")
   })
 
   test("a changed profile rebuilds the folder in the same place", async () => {
