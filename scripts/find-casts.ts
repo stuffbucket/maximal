@@ -80,7 +80,11 @@ function isLaunderingType(node: ts.TypeNode): boolean {
   if (name === "Object" || name === "Function") return true
   return (
     (type.flags & ts.TypeFlags.Object) !== 0 &&
-    ((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) === 0 &&
+    // A mapped type over a generic parameter has no resolved members yet, so
+    // it would look empty; it is not an escape hatch.
+    ((type as ts.ObjectType).objectFlags &
+      (ts.ObjectFlags.Reference | ts.ObjectFlags.Mapped)) ===
+      0 &&
     checker.getPropertiesOfType(type).length === 0 &&
     type.getCallSignatures().length === 0 &&
     type.getConstructSignatures().length === 0 &&
