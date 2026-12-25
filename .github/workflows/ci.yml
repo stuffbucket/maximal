@@ -76,8 +76,6 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      head_branch: ${{ steps.changes.outputs.head_branch }}
-      head_sha: ${{ steps.changes.outputs.head_sha }}
       mode: ${{ steps.changes.outputs.mode }}
       trusted_generated: ${{ steps.changes.outputs.trusted_generated }}
     steps:
@@ -177,60 +175,9 @@ jobs:
               --jq '.[].commit.message | split("\n")[0]'
           } | bun scripts/check-commit-msg.ts --subjects
 
-  # Only an allowlisted generated tree reaches this job, so actions:read is
-  # never provisioned to ordinary PR validation. A completed successful
-  # opposite-event run is the sole evidence for sequential de-duplication.
-  deduplicate:
+  lint:
     needs: classify
-    if: needs.classify.outputs.trusted_generated == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      duplicate: ${{ steps.lookup.outputs.duplicate || 'false' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: ./.github/actions/setup-bun
-        with:
-          bun-version: 1.4.3
-
-      - name: Find successful generated-PR counterpart
-        id: lookup
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CI_HEAD_BRANCH: ${{ needs.classify.outputs.head_branch }}
-          CI_HEAD_SHA: ${{ needs.classify.outputs.head_sha }}
-        run: |
-          set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            counterpart="workflow_dispatch"
-          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            counterpart="pull_request"
-          else
-            echo "duplicate=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          runs="$RUNNER_TEMP/ci-counterpart-runs.json"
-          if ! gh api --paginate --slurp \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CI_HEAD_SHA&event=$counterpart&status=success&per_page=100" \
-            > "$runs"; then
-            echo "::warning::Could not list prior CI runs; running full validation."
-            echo "duplicate=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          bun scripts/ci-change-classifier.ts --duplicate < "$runs"
-
-  quality:
-    needs: [classify, deduplicate]
-    if: >-
-      always()
-      && needs.classify.result == 'success'
-      && needs.classify.outputs.mode != 'docs'
-      && (needs.deduplicate.result == 'success' || needs.deduplicate.result == 'skipped')
-      && needs.deduplicate.outputs.duplicate != 'true'
+    if: needs.classify.result == 'success' && needs.classify.outputs.mode != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -255,8 +202,48 @@ jobs:
       - name: Check pnpm lockfiles for rotating feed hosts
         run: bun scripts/strip-lockfile-hosts.ts --check
 
+      # eslint --cache (lint:all) reads and writes .eslintcache; restore it so an
+      # unchanged file is not re-linted. A config or dependency change misses
+      # the key's tail and falls back to the newest cache, which eslint
+      # invalidates on its own when the config hash differs.
+      - name: Restore ESLint cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .eslintcache
+          key: eslint-${{ runner.os }}-${{ hashFiles('bun.lock', 'eslint.config.js', 'eslint-rules/**') }}-${{ github.sha }}
+          restore-keys: |
+            eslint-${{ runner.os }}-${{ hashFiles('bun.lock', 'eslint.config.js', 'eslint-rules/**') }}-
+            eslint-${{ runner.os }}-
+
       - name: Run linter
         run: bun run lint:all
+
+  quality:
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.mode != 'docs'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.23.2"
+
+      - uses: ./.github/actions/setup-bun
+        with:
+          bun-version: 1.4.3
+
+      - name: Configure package registry
+        run: printf '%s\n' 'registry=https://packagefeedproxy.microsoft.io/npm/' > "$HOME/.npmrc"
+
+      - name: Install dependencies
+        run: bun install
+
+      # The package feed's tarball hosts rotate; a lockfile that records one
+      # fails a later frozen install (scripts/lockfile-shard-hosts.cjs).
+      - name: Check pnpm lockfiles for rotating feed hosts
+        run: bun scripts/strip-lockfile-hosts.ts --check
 
       - name: Run type check
         run: bun run typecheck
@@ -277,13 +264,8 @@ jobs:
         run: bun run build
 
   unit-tests:
-    needs: [classify, deduplicate]
-    if: >-
-      always()
-      && needs.classify.result == 'success'
-      && needs.classify.outputs.mode != 'docs'
-      && (needs.deduplicate.result == 'success' || needs.deduplicate.result == 'skipped')
-      && needs.deduplicate.outputs.duplicate != 'true'
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.mode != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -316,13 +298,8 @@ jobs:
         run: bun run figjam:test
 
   storybook:
-    needs: [classify, deduplicate]
-    if: >-
-      always()
-      && needs.classify.result == 'success'
-      && needs.classify.outputs.mode != 'docs'
-      && (needs.deduplicate.result == 'success' || needs.deduplicate.result == 'skipped')
-      && needs.deduplicate.outputs.duplicate != 'true'
+    needs: classify
+    if: needs.classify.result == 'success' && needs.classify.outputs.mode != 'docs'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -363,7 +340,7 @@ jobs:
   test:
     name: test
     if: always()
-    needs: [classify, deduplicate, quality, unit-tests, storybook]
+    needs: [classify, lint, quality, unit-tests, storybook]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -371,8 +348,7 @@ jobs:
         env:
           CLASSIFY: ${{ needs.classify.result }}
           MODE: ${{ needs.classify.outputs.mode }}
-          DEDUPLICATE: ${{ needs.deduplicate.result }}
-          DUPLICATE: ${{ needs.deduplicate.outputs.duplicate || 'false' }}
+          LINT: ${{ needs.lint.result }}
           QUALITY: ${{ needs.quality.result }}
           UNIT_TESTS: ${{ needs.unit-tests.result }}
           STORYBOOK: ${{ needs.storybook.result }}
@@ -382,24 +358,13 @@ jobs:
             echo "::error::classify=$CLASSIFY"
             exit 1
           fi
-          if [ "$DEDUPLICATE" != "success" ] && [ "$DEDUPLICATE" != "skipped" ]; then
-            echo "::error::deduplicate=$DEDUPLICATE"
-            exit 1
-          fi
-
           expected="success"
           if [ "$MODE" = "docs" ]; then
             expected="skipped"
           fi
-          if [ "$DUPLICATE" = "true" ]; then
-            if [ "$DEDUPLICATE" != "success" ]; then
-              echo "::error::duplicate=true without successful evidence job"
-              exit 1
-            fi
-            expected="skipped"
-          fi
           failed=0
           for result in \
+            "lint=$LINT" \
             "quality=$QUALITY" \
             "unit-tests=$UNIT_TESTS" \
             "storybook=$STORYBOOK"; do
