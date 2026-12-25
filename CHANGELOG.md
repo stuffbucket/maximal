@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.7.0-rc.2](https://github.com/stuffbucket/maximal/compare/v0.6.0-rc.2...v0.7.0-rc.2) (2026-12-25)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** drop the COPILOT_API_* and other old setting names ([#817](https://github.com/stuffbucket/maximal/issues/817))
+
+### Features
+
+* **diagnostics:** measure Responses reasoning and replay bytes without logging content ([#803](https://github.com/stuffbucket/maximal/issues/803)) ([915549a](https://github.com/stuffbucket/maximal/commit/915549a389bd20fd85799ffd58c4c0fb477e35f9))
+* **diagnostics:** record a request spine for runtime tracing ([#844](https://github.com/stuffbucket/maximal/issues/844)) ([226d0c9](https://github.com/stuffbucket/maximal/commit/226d0c9e787d4201de8cdbd831233ad9d14d4c93))
+* **diagnostics:** record how response bodies and web-tools turns go on the request spine ([#852](https://github.com/stuffbucket/maximal/issues/852)) ([b7dbaab](https://github.com/stuffbucket/maximal/commit/b7dbaab9e2f34465713f622991bfb50980c10284))
+* **figjam:** copy the plugin path and show it in the file manager ([#853](https://github.com/stuffbucket/maximal/issues/853)) ([64ba62a](https://github.com/stuffbucket/maximal/commit/64ba62adfd10f9eaa9e0e37f844e35c695d5af90))
+* **figjam:** notify when a panel or agent joins the bridge and say who it is ([#850](https://github.com/stuffbucket/maximal/issues/850)) ([3df0145](https://github.com/stuffbucket/maximal/commit/3df01459ab5661b89d3a5807a75a75516a1b8d22))
+* **http:** forward client headers to upstream builders by name ([d56e9d6](https://github.com/stuffbucket/maximal/commit/d56e9d6f3162a47166232ecfe38545201c77806e))
+* **http:** forward client headers to upstream builders by name ([057ab0c](https://github.com/stuffbucket/maximal/commit/057ab0c9e1c3065b6d48397561ca0751d6f566fb))
+
+
+### Bug Fixes
+
+* **auth:** end a reconnect when the account is signed out, and keep renewals on the right host ([b8406a3](https://github.com/stuffbucket/maximal/commit/b8406a33aa79a01a9043678f3927b852482d7900))
+* **auth:** end a reconnect when the account is signed out, and keep renewals on the right host ([2e08471](https://github.com/stuffbucket/maximal/commit/2e08471881f2850fa5e1d175090abaa478519e8a))
+* **casts:** address review of the assertion ratchet ([1469514](https://github.com/stuffbucket/maximal/commit/1469514dbd69f7d85c8c16ecd0a8e19c86fd74bc))
+* **casts:** count each double cast once and harden the baseline ([3cce5d7](https://github.com/stuffbucket/maximal/commit/3cce5d7e3171b19ff6b0cb7ede7274e1d87b3af3))
+* **casts:** resolve aliases when counting any, never and laundering casts ([3c7b7a0](https://github.com/stuffbucket/maximal/commit/3c7b7a076526e9b5517f1d621e5dfd1b73047b69))
+* **casts:** stop counting a mapped type over a generic as a double cast ([9e9f8cd](https://github.com/stuffbucket/maximal/commit/9e9f8cd11ef8c602ef0cf8feda29f9eb5d698c63))
+* **casts:** stop counting a mapped type over a generic as an empty-object laundering cast ([a810e89](https://github.com/stuffbucket/maximal/commit/a810e89f0d4b9b7ec779beac90e5df2e1c3cecf7))
+* **casts:** stop dropping the scope argument when no baseline is given ([4a4a8e6](https://github.com/stuffbucket/maximal/commit/4a4a8e63976847eed6071d06109edb8a1b2b33ca))
+* **casts:** unbreak main's casts:check in the stream-truncation test ([#842](https://github.com/stuffbucket/maximal/issues/842)) ([8d5e3d7](https://github.com/stuffbucket/maximal/commit/8d5e3d7d7c6e94be32645aae8f3c1ce6ad7be561))
+* **copilot:** forward per-turn-control and thinking-display-updates betas ([#820](https://github.com/stuffbucket/maximal/issues/820)) ([124d688](https://github.com/stuffbucket/maximal/commit/124d688162362137b76bc9953457633cbb25c2d2))
+* **copilot:** match VS Code's current client identity and beta handling ([#821](https://github.com/stuffbucket/maximal/issues/821)) ([361dc08](https://github.com/stuffbucket/maximal/commit/361dc08294f6d49715482abb1db5e677662e71fb))
+* **diagnostics:** keep the request spine's body wrapper transparent to the caller ([#856](https://github.com/stuffbucket/maximal/issues/856)) ([b276f3b](https://github.com/stuffbucket/maximal/commit/b276f3b116391095ddb6c6e2633076de7b0c5492))
+* **figjam:** ask the plugin to cancel a call the bridge timed out on ([#848](https://github.com/stuffbucket/maximal/issues/848)) ([5ea89a7](https://github.com/stuffbucket/maximal/commit/5ea89a74fdd2ecc00943ccdcb0e3fe1a9f168209))
+* **figjam:** bound queued writes and page lock waits after stalls ([#805](https://github.com/stuffbucket/maximal/issues/805)) ([b842d7b](https://github.com/stuffbucket/maximal/commit/b842d7ba76ebfce1b3600acfc8b4156690859f3d))
+* **figjam:** ping panels with a deadline and say in a timeout whether the panel still answers ([#854](https://github.com/stuffbucket/maximal/issues/854)) ([c083bc2](https://github.com/stuffbucket/maximal/commit/c083bc2ba2117b7a43499a55aaebf8f6f31e956c))
+* **figjam:** route CLI calls through the selected Maximal profile ([#851](https://github.com/stuffbucket/maximal/issues/851)) ([0d3fd42](https://github.com/stuffbucket/maximal/commit/0d3fd425398e8117f581675f05917b5501d25a45))
+* **figjam:** skip image size lookup when sized and bound a hung one ([#847](https://github.com/stuffbucket/maximal/issues/847)) ([4714bb1](https://github.com/stuffbucket/maximal/commit/4714bb1000ce25908d65a692f3721976cb6c20fe))
+* **figjam:** tie standalone bridges to their owner and isolate builds ([#808](https://github.com/stuffbucket/maximal/issues/808)) ([9467bf7](https://github.com/stuffbucket/maximal/commit/9467bf79b611ec90acf93ff3779ce77aa0ae62c8))
+* **messages:** answer unserved /v1/messages subpaths in Anthropic's error format ([#819](https://github.com/stuffbucket/maximal/issues/819)) ([0bcf47d](https://github.com/stuffbucket/maximal/commit/0bcf47df8f690b7a2bcb7cbf7a44739a4215440e))
+* **messages:** send url image sources as URLs and refuse file sources ([0546ca5](https://github.com/stuffbucket/maximal/commit/0546ca5c496bcc1eff6a2ad6a7484d72511fc189))
+* **messages:** send url image sources as URLs and refuse file sources ([b93a982](https://github.com/stuffbucket/maximal/commit/b93a982ba0b7b6f78305f66f89247172ddcff98f))
+* **models:** preserve unfamiliar capabilities when filling catalog defaults ([#806](https://github.com/stuffbucket/maximal/issues/806)) ([1c8c3a7](https://github.com/stuffbucket/maximal/commit/1c8c3a799a87029aa8f2261693e53a0913245713))
+* **models:** read multi-line " values in Modelfiles as Ollama does ([#771](https://github.com/stuffbucket/maximal/issues/771)) ([dd4f1c6](https://github.com/stuffbucket/maximal/commit/dd4f1c6a14d007b34ceac9801596e0e079c9d557))
+* **models:** report the prompt cap before the total context window ([#798](https://github.com/stuffbucket/maximal/issues/798)) ([8c36640](https://github.com/stuffbucket/maximal/commit/8c3664061fa2e3b586179841374b27351b302216))
+* **plugins:** leave Claude Code MCP entries alone in fresh profiles ([#799](https://github.com/stuffbucket/maximal/issues/799)) ([aa7b68a](https://github.com/stuffbucket/maximal/commit/aa7b68af3cc9aa8ba6abc4c874a2b534387f717e))
+* **settings:** align harness setup actions ([#774](https://github.com/stuffbucket/maximal/issues/774)) ([c3e8734](https://github.com/stuffbucket/maximal/commit/c3e873411587ef1f1a7f52f42c0a5386601f487e))
+* **sidecar:** hash embedded UI and build inputs before reusing the binary ([#804](https://github.com/stuffbucket/maximal/issues/804)) ([5a62cc4](https://github.com/stuffbucket/maximal/commit/5a62cc49cb7e4107fe1feecd6aa2b36ecd81190f))
+* **sidecar:** read optional digest inputs instead of checking for them first ([#855](https://github.com/stuffbucket/maximal/issues/855)) ([da9724c](https://github.com/stuffbucket/maximal/commit/da9724c5fa6d831d5f44623b3d118e31a6be5db1))
+* **start:** listen only where MAXIMAL_HOST says, and stop reading HOST ([#776](https://github.com/stuffbucket/maximal/issues/776)) ([53f8a8f](https://github.com/stuffbucket/maximal/commit/53f8a8f46b7335750b649c7c266e302c7af46b9e)), refs [#775](https://github.com/stuffbucket/maximal/issues/775)
+
+
+### Code Refactoring
+
+* **config:** drop the COPILOT_API_* and other old setting names ([#817](https://github.com/stuffbucket/maximal/issues/817)) ([e6eab1e](https://github.com/stuffbucket/maximal/commit/e6eab1ed56c6716f840661473e772cce672fce3f))
+
 ## [0.6.0-rc.2](https://github.com/stuffbucket/maximal/compare/v0.6.0-rc.1...v0.6.0-rc.2) (2026-12-15)
 
 
