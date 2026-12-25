@@ -9,8 +9,8 @@ import { z } from "zod"
 /**
  * Shapes of the host's replies to the runner's reverse RPC calls. The host is
  * a separate process, so each reply is validated here instead of asserted into
- * the SDK type. `satisfies z.ZodType<...>` keeps every schema in lock-step with
- * the interface it stands for, so the two cannot drift apart silently.
+ * the SDK type. `satisfies z.ZodType<...>` ensures each parsed output remains
+ * assignable to its SDK type; optional SDK fields still need to be added here.
  */
 
 const SettingsRevisionSchema = z.object({
