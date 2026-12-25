@@ -138,14 +138,23 @@ describe("createModelfileRegistry", () => {
     expect(registry.current()).toBe(second)
   })
 
+  test("loads a valid file and silently skips a folder named x.Modelfile", () => {
+    const warn = silentWarn()
+    write("good.Modelfile", "FROM smoke-base\n")
+    fs.mkdirSync(path.join(dir, "x.Modelfile"))
+    const set = createModelfileRegistry({ dir, minRescanMs: 0 }).current()
+    expect(set.get("good")?.from).toBe("smoke-base")
+    expect(warn).not.toHaveBeenCalled()
+    expect(set.files.map((entry) => entry.name)).toEqual(["good"])
+  })
+
   test.skipIf(process.platform === "win32")(
-    "skips a FIFO or a folder named *.Modelfile without waiting on it",
+    "skips a FIFO named *.Modelfile without waiting on it",
     () => {
       const warn = silentWarn()
       expect(
         Bun.spawnSync(["mkfifo", path.join(dir, "pipe.Modelfile")]).exitCode,
       ).toBe(0)
-      fs.mkdirSync(path.join(dir, "folder.Modelfile"))
       const registry = createModelfileRegistry({ dir, minRescanMs: 0 })
       const set = registry.current()
       expect(set.size).toBe(0)

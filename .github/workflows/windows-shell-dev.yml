@@ -108,6 +108,13 @@ jobs:
             sleep "$((attempt * 15))"
           done
 
+      # The test preload writes an empty UI manifest. Generate the real one afterward.
+      - name: Verify Modelfile discovery and /v1/models with a fixture catalog
+        shell: bash
+        run: |
+          bun test tests/modelfiles-registry.test.ts tests/modelfiles-listing.test.ts \
+            -t 'silently skips a folder|lists carry the FROM limits'
+
       - name: Build web UI + ui-embed manifest
         shell: bash
         run: |
@@ -252,6 +259,10 @@ jobs:
           $claudeHome = Join-Path $fixtureRoot 'claude'
           $codexHome = Join-Path $fixtureRoot 'codex'
           New-Item -ItemType Directory -Force $maximalHome, $claudeHome, $codexHome | Out-Null
+
+          $models = Join-Path $maximalHome 'models'
+          New-Item -ItemType Directory -Force (Join-Path $models 'x.Modelfile') | Out-Null
+          'FROM smoke-base' | Set-Content (Join-Path $models 'good.Modelfile') -Encoding utf8
 
           $env:MAXIMAL_CONFIG_DIR = $maximalHome
           $env:CLAUDE_CONFIG_DIR = $claudeHome
@@ -526,6 +537,21 @@ jobs:
             replacementPort = $replacementPort
           } | ConvertTo-Json | Set-Content dist/reinstall-pids.json
           Write-Host "replacement shell PID $replacementShellPid and sidecar PID $($replacementSidecar.ProcessId) are healthy"
+
+      - name: Verify installed Settings UI and Modelfile discovery
+        shell: pwsh
+        run: |
+          $port = (Get-Content dist/reinstall-pids.json -Raw | ConvertFrom-Json).replacementPort
+          $settings = Invoke-WebRequest -Uri "http://127.0.0.1:$port/ui/settings/" -TimeoutSec 10
+          if ($settings.StatusCode -ne 200 -or -not $settings.Content.Contains('id="quit-dialog-root"')) {
+            throw "Installed sidecar did not serve the Settings UI with its quit dialog root"
+          }
+          # This offline profile has no catalog, so inspect parsed files rather than available aliases.
+          $result = Invoke-RestMethod -Uri "http://127.0.0.1:$port/settings/api/modelfiles" -TimeoutSec 10
+          if ($result.files.Count -ne 1 -or $result.files[0].name -ne 'good' -or $result.files[0].from -ne 'smoke-base') {
+            throw "Expected only good.Modelfile with FROM smoke-base; found: $($result.files.name)"
+          }
+          Write-Host 'Installed sidecar parsed good.Modelfile and skipped directory x.Modelfile'
 
       # Exercise the ordinary Windows taskbar and X-close path before abrupt
       # containment. Startup must expose a minimized taskbar-eligible window
