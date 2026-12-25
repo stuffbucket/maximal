@@ -16,8 +16,8 @@ bun run lint:all     # ESLint on entire project
 bun run lint:fast    # oxlint — mechanical pass, ~10ms full repo
 bun run typecheck    # tsc type check only (no emit)
 bun run casts        # inventory TypeScript assertions by source/target safety
-bun run casts:check  # fail on unexplained any→concrete assertions, and on any per-file rise in DOUBLE / FROM any / from unknown counts vs casts-baseline.json, and the same ratchet over tests/ vs casts-baseline.tests.json (fetch stubs excluded)
-bun run casts:ratchet # lower casts-baseline.json after removing casts (refuses any increase; never edit the file by hand)
+bun run casts:check  # fail on unexplained any→concrete assertions, and on any per-file rise in DOUBLE / AS any / AS never / FROM any / from unknown counts vs casts-baseline.json, and the same ratchet over tests/ vs casts-baseline.tests.json (fetch stubs excluded)
+bun run casts:ratchet # lower casts-baseline.json after removing casts (refuses a rise in any category total; moves between files are fine; never edit the file by hand; `bun scripts/find-casts.ts --init --baseline <file>` re-seeds it when categories change, so review that diff)
 bun test             # Run all tests (root suite under tests/)
 bun test tests/foo.test.ts  # Run a single test file
 bun run plugins:typecheck   # tsc in every packages/plugin-* workspace

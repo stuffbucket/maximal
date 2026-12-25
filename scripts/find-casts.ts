@@ -28,23 +28,30 @@
  * non-unknown fields. With `--baseline <file>` it also runs a down-only ratchet
  * over DOUBLE, AS any, AS never, FROM any and from unknown assertions, counted per file: a count
  * may fall but never rise, and a file that improves must lower the baseline
- * (`--update`, which refuses any increase). `--ratchet-only` skips the
+ * (`--update`, which refuses a rise in any category total; `--init` seeds or
+ * re-seeds the file and should be reviewed as a diff). `--ratchet-only` skips the
  * any→concrete gate, for scopes (tests) that only need the ratchet. A deliberately retained cast must explain why on its own
  * line or the line immediately above it:
  *
  *   // casts-keep: <why this any→concrete cast is safe>
  *   const chunk = JSON.parse(rawEvent.data) as ChatCompletionChunk
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import * as ts from "typescript"
+import { z } from "zod"
 
 const argv = process.argv.slice(2)
 const CHECK = argv.includes("--check")
 const UPDATE = argv.includes("--update")
+const INIT = argv.includes("--init")
 const RATCHET_ONLY = argv.includes("--ratchet-only")
 const baselineFlag = argv.indexOf("--baseline")
 const BASELINE_PATH = baselineFlag === -1 ? null : argv[baselineFlag + 1]
+if (baselineFlag !== -1 && (!BASELINE_PATH || BASELINE_PATH.startsWith("--"))) {
+  console.error("--baseline needs a file path")
+  process.exit(2)
+}
 const scope =
   argv.find(
     (argument, index) =>
@@ -55,13 +62,29 @@ const scope =
 const KEEP_RE = /casts-keep:\s*(\S.*?)\s*$/
 const TOP = new Set([ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.AnyKeyword])
 
+/** An intermediate type that launders a value: unknown, any, object, {}, Function. */
+function isLaunderingType(node: ts.TypeNode): boolean {
+  if (TOP.has(node.kind) || node.kind === ts.SyntaxKind.ObjectKeyword) {
+    return true
+  }
+  if (ts.isTypeLiteralNode(node)) return node.members.length === 0
+  return (
+    ts.isTypeReferenceNode(node) &&
+    ts.isIdentifier(node.typeName) &&
+    node.typeName.text === "Function"
+  )
+}
+
+/** Whether `any` appears anywhere in the asserted type, e.g. Record<string, any>. */
+function containsAny(node: ts.Node): boolean {
+  if (node.kind === ts.SyntaxKind.AnyKeyword) return true
+  return (
+    ts.forEachChild(node, (child) => containsAny(child) || undefined) === true
+  )
+}
+
 type Category =
-  | "AS any"
-  | "AS never"
-  | "DOUBLE"
-  | "FROM any"
-  | "from unknown"
-  | "other"
+  "AS any" | "AS never" | "DOUBLE" | "FROM any" | "from unknown" | "other"
 
 interface Row {
   category: Category
@@ -147,7 +170,10 @@ for (const sourceFile of program.getSourceFiles()) {
     sourceFile.fileName.includes("node_modules")
   )
     continue
-  if (!sourceFile.fileName.includes(scope)) continue
+  const relative = path
+    .relative(path.dirname(configPath), sourceFile.fileName)
+    .replaceAll("\\", "/")
+  if (!`/${relative}`.includes(scope)) continue
   const lines = sourceFile.text.split("\n")
 
   const visit = (node: ts.Node): void => {
@@ -160,29 +186,30 @@ for (const sourceFile of program.getSourceFiles()) {
       if (!isConst) {
         const sourceType = checker.getTypeAtLocation(assertion.expression)
         const targetType = checker.getTypeFromTypeNode(assertion.type)
-        const inner = assertion.expression
-        const doubleTop = ts.isAsExpression(inner) && TOP.has(inner.type.kind)
+        const inner = ts.skipParentheses(assertion.expression)
+        const doubleTop =
+          ts.isAsExpression(inner) && isLaunderingType(inner.type)
         const category: Category = doubleTop
           ? "DOUBLE"
-          : assertion.type.kind === ts.SyntaxKind.AnyKeyword &&
-              !ts.isAsExpression(node.parent)
+          : containsAny(assertion.type) &&
+              !ts.isAsExpression(ts.walkUpParenthesizedExpressions(node.parent))
             ? "AS any"
             : assertion.type.kind === ts.SyntaxKind.NeverKeyword
               ? "AS never"
               : sourceType.flags & ts.TypeFlags.Any
-            ? "FROM any"
-            : sourceType.flags & ts.TypeFlags.Unknown
-              ? "from unknown"
-              : "other"
+                ? "FROM any"
+                : sourceType.flags & ts.TypeFlags.Unknown
+                  ? "from unknown"
+                  : "other"
         const { line } = sourceFile.getLineAndCharacterOfPosition(
           node.getStart(),
         )
 
         rows.push({
           category,
-          file: path.relative(process.cwd(), sourceFile.fileName),
+          file: relative,
           keep: keepReason(lines, line),
-          loc: `${path.relative(process.cwd(), sourceFile.fileName)}:${line + 1}`,
+          loc: `${relative}:${line + 1}`,
           src: checker.typeToString(sourceType),
           targetKind: targetIsConcrete(targetType) ? "concrete" : "loose",
           text: node.getText().replace(/\s+/g, " ").slice(0, 80),
@@ -210,7 +237,6 @@ rows.sort(
     left.loc.localeCompare(right.loc),
 )
 
-
 /** Categories under the down-only ratchet; `other` is local narrowing. */
 const RATCHETED = new Set<Category>([
   "DOUBLE",
@@ -220,21 +246,33 @@ const RATCHETED = new Set<Category>([
   "from unknown",
 ])
 
-interface Entry {
-  category: Category
-  count: number
-  file: string
-}
+const baselineSchema = z.array(
+  z.object({
+    category: z.enum([
+      "AS any",
+      "AS never",
+      "DOUBLE",
+      "FROM any",
+      "from unknown",
+    ]),
+    count: z.number().int().positive(),
+    file: z.string().min(1),
+  }),
+)
+type Entry = z.infer<typeof baselineSchema>[number]
 
 const entryKey = (entry: Pick<Entry, "category" | "file">): string =>
   `${entry.file}\0${entry.category}`
 
 /**
- * Test fixtures that swap the global `fetch` for a stub; the cast only types
- * the monkey-patch and says nothing about the code under test.
+ * Test fixtures that swap the global `fetch` for a stub: a double cast whose
+ * target is exactly `typeof fetch` or `{ fetch: typeof fetch }`. The cast only
+ * types the monkey-patch and says nothing about the code under test.
  */
 const isFetchStub = (row: Row): boolean =>
-  row.file.startsWith("tests/") && /\btypeof fetch\b/.test(row.tgt)
+  row.category === "DOUBLE" &&
+  /(^|\/)tests\//.test(row.file) &&
+  /^(typeof fetch|\{ fetch: typeof fetch;? \})$/.test(row.tgt)
 
 function currentEntries(): Array<Entry> {
   const counts = new Map<string, Entry>()
@@ -247,19 +285,36 @@ function currentEntries(): Array<Entry> {
   }
   return [...counts.values()].sort(
     (left, right) =>
-      left.file.localeCompare(right.file)
-      || left.category.localeCompare(right.category),
+      left.file.localeCompare(right.file) ||
+      left.category.localeCompare(right.category),
   )
 }
 
-function readBaseline(file: string): Array<Entry> {
-  if (!existsSync(file)) return []
-  return JSON.parse(readFileSync(file, "utf8")) as Array<Entry> // casts-keep: our own baseline file, written by --update
+/** The recorded entries, or null when the file does not exist yet. */
+function readBaseline(file: string): Array<Entry> | null {
+  let text: string
+  try {
+    text = readFileSync(file, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null
+    throw error
+  }
+  return baselineSchema.parse(JSON.parse(text))
+}
+
+const totalsByCategory = (entries: Array<Entry>): Map<Category, number> => {
+  const totals = new Map<Category, number>()
+  for (const entry of entries) {
+    totals.set(entry.category, (totals.get(entry.category) ?? 0) + entry.count)
+  }
+  return totals
 }
 
 /** Compare the live counts against the baseline; returns the failures. */
 function ratchetDiff(current: Array<Entry>, recorded: Array<Entry>) {
-  const before = new Map(recorded.map((entry) => [entryKey(entry), entry.count]))
+  const before = new Map(
+    recorded.map((entry) => [entryKey(entry), entry.count]),
+  )
   const after = new Map(current.map((entry) => [entryKey(entry), entry.count]))
   const increased = current.filter(
     (entry) => entry.count > (before.get(entryKey(entry)) ?? 0),
@@ -273,21 +328,34 @@ function ratchetDiff(current: Array<Entry>, recorded: Array<Entry>) {
 const describeEntry = (entry: Entry): string =>
   `${entry.file}\t${entry.category} x${entry.count}`
 
-if (UPDATE) {
+if (UPDATE || INIT) {
   if (!BASELINE_PATH) {
-    console.error("--update needs --baseline <file>")
+    console.error("--update and --init need --baseline <file>")
     process.exit(2)
   }
   const current = currentEntries()
-  const { increased } = existsSync(BASELINE_PATH)
-    ? ratchetDiff(current, readBaseline(BASELINE_PATH))
-    : { increased: [] }
-  if (increased.length > 0) {
-    console.error(
-      `\n✖ the ratchet only goes down; ${increased.length} file/category count(s) rose:`,
+  if (!INIT) {
+    const recorded = readBaseline(BASELINE_PATH)
+    if (!recorded) {
+      console.error(
+        `${BASELINE_PATH} does not exist; seed it with --init (review the diff).`,
+      )
+      process.exit(2)
+    }
+    // A move between files is fine; a rise in any category's total is not.
+    const before = totalsByCategory(recorded)
+    const risen = [...totalsByCategory(current)].filter(
+      ([category, total]) => total > (before.get(category) ?? 0),
     )
-    for (const entry of increased) console.error(`  ${describeEntry(entry)}`)
-    process.exit(1)
+    if (risen.length > 0) {
+      console.error(
+        `\n✖ the ratchet only goes down; ${risen.length} category total(s) rose:`,
+      )
+      for (const [category, total] of risen) {
+        console.error(`  ${category}: ${before.get(category) ?? 0} -> ${total}`)
+      }
+      process.exit(1)
+    }
   }
   writeFileSync(BASELINE_PATH, `${JSON.stringify(current, null, 2)}\n`)
   console.log(`✓ wrote ${current.length} entries to ${BASELINE_PATH}`)
@@ -296,7 +364,12 @@ if (UPDATE) {
 
 if (CHECK && BASELINE_PATH) {
   const current = currentEntries()
-  const { improved, increased } = ratchetDiff(current, readBaseline(BASELINE_PATH))
+  const recorded = readBaseline(BASELINE_PATH)
+  if (!recorded) {
+    console.error(`${BASELINE_PATH} does not exist; seed it with --init.`)
+    process.exit(2)
+  }
+  const { improved, increased } = ratchetDiff(current, recorded)
   if (increased.length > 0) {
     console.error(
       `\n✖ ${increased.length} new or increased unsafe assertion count(s) over ${BASELINE_PATH}:`,
