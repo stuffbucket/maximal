@@ -24,6 +24,27 @@ test("sidecar reuse follows embedded bytes and build stamps, not rewrites", () =
   expect(sidecarDigest(root, args)).not.toBe(initial)
 })
 
+test("a package without scripts/ or package.json neither breaks the digest nor reads as changed", () => {
+  const root = packagesDir({
+    src: ["generated"],
+    shell: ["dist/ui"],
+    "packages/figjam-bridge": ["src"],
+  })
+  writeFileSync(path.join(root, "package.json"), "{}")
+  writeFileSync(path.join(root, "bun.lock"), "{}")
+  writeFileSync(path.join(root, "packages/figjam-bridge/src/a.ts"), "one")
+  const initial = sidecarDigest(root, [])
+  expect(sidecarDigest(root, [])).toBe(initial)
+  writeFileSync(path.join(root, "packages/figjam-bridge/src/a.ts"), "two")
+  expect(sidecarDigest(root, [])).not.toBe(initial)
+})
+
+test("a required input that is missing still fails the digest", () => {
+  const root = packagesDir({ src: ["generated"], shell: ["dist/ui"] })
+  writeFileSync(path.join(root, "bun.lock"), "{}")
+  expect(() => sidecarDigest(root, [])).toThrow()
+})
+
 const roots: Array<string> = []
 
 afterEach(() => {
@@ -61,25 +82,25 @@ describe("packageSources", () => {
       path.relative(root, file),
     )
     expect(watched.toSorted()).toEqual(
-      [
-        "connector-kit/package.json",
-        "connector-kit/src",
-        "figjam-bridge/package.json",
-        "figjam-bridge/src",
-        "figjam-plugin/package.json",
-        "figjam-plugin/scripts",
-        "figjam-plugin/src",
-        "plugin-figjam/package.json",
-        "plugin-figjam/src",
-      ].toSorted(),
+      ["connector-kit", "figjam-bridge", "figjam-plugin", "plugin-figjam"]
+        .flatMap((name) => [
+          `${name}/package.json`,
+          `${name}/scripts`,
+          `${name}/src`,
+        ])
+        .toSorted(),
     )
   })
 
-  test("skips what a package doesn't have, so it never reads as always changed", () => {
+  test("lists every candidate without checking the filesystem for it", () => {
     const root = packagesDir({ "figjam-bridge": ["src"] })
     expect(
       packageSources(root).map((file) => path.relative(root, file)),
-    ).toEqual(["figjam-bridge/src"])
+    ).toEqual([
+      "figjam-bridge/src",
+      "figjam-bridge/scripts",
+      "figjam-bridge/package.json",
+    ])
   })
 
   test("a missing packages folder watches nothing", () => {
