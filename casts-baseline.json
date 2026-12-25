@@ -281,7 +281,7 @@
   },
   {
     "category": "DOUBLE",
-    "count": 8,
+    "count": 2,
     "file": "src/lib/plugins/runner/rpc.ts"
   },
   {
