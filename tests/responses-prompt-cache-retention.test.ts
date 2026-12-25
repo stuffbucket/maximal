@@ -17,8 +17,8 @@ import { noopBudgetHold } from "./helpers/budget-hold"
 // Covers the Copilot/OpenAI-Responses-specific `prompt_cache_retention`
 // enablement: config-gated injection on both the translated Messages->Responses
 // path and the native /responses passthrough, plus the one-shot strip-and-retry
-// fallback in create-responses. Honors ADR-0011: no process-wide `mock.module`
-// on shared modules — uses the real config module (via writeConfig round-trip)
+// fallback in create-responses. No process-wide `mock.module` on shared modules
+// (docs/architecture.md → Testing gotchas) — uses the real config module (via writeConfig round-trip)
 // and a locally-swapped global fetch that is restored in afterEach.
 
 const originalFetch = globalThis.fetch

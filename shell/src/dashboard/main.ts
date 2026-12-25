@@ -4,9 +4,7 @@
 // shell/dist/ui/dashboard/main.js; Tailwind + Lucide stay CLASSIC <script>
 // globals loaded before it in index.html — see the `declare` blocks below).
 // It shares the SAME i18n runtime + catalog as Settings: `t()` from ../i18n
-// and the DOM binder from ../i18n/apply. The visible output is unchanged from
-// the previous vanilla main.js — only the strings now route through the
-// catalog and a locale picker is wired into the header.
+// and the DOM binder from ../i18n/apply. A locale picker is wired into the header.
 import { resolveLocale, t } from "../i18n";
 import { applyI18n, wireLocalePicker } from "../i18n/apply";
 import { fetchJson, isFetchJsonError } from "./fetch-json";

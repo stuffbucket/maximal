@@ -13,7 +13,7 @@
   self-hosted Fraunces + Commissioner files as the main UI.
 
   Raw brand values are inlined (no reliable stylesheet link at boot);
-  they MIRROR shell/src/tokens.css — keep in sync.
+  they MIRROR shell/src/ui/styles/tokens.css — keep in sync.
 
   Lifecycle: Rust (shell/src-tauri/src/lib.rs) creates this window on
   launch, emits `splash:ready` when the sidecar goes healthy, then closes

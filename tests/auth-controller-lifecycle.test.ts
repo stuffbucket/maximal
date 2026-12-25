@@ -81,7 +81,8 @@ await mock.module("~/services/github/get-user", () => ({
 
 await mock.module("~/lib/auth/token", () => ({
   // Spread the real module so exports this test doesn't override stay intact
-  // for sibling files while the mock is active. See ADR-0011.
+  // for sibling files while the mock is active. See
+  // docs/architecture.md → Testing gotchas.
   ...realTokenModule,
   setupCopilotToken: () => {
     harness.setupCopilotTokenCalls++
@@ -498,7 +499,7 @@ describe("__resetAuthControllerForTests", () => {
 
     __resetAuthControllerForTests()
     // After reset the controller is signed-out; the next markSignedIn
-    // call writes its own login without inheriting alice. ADR-0006:
+    // call writes its own login without inheriting alice.
     // markSignedIn requires a real login (no `null`), so we pass one.
     markSignedIn("bob")
     const status = getAuthStatus()

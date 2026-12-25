@@ -1,7 +1,6 @@
 /**
  * GET /settings/api/events — the SSE channel the Tauri shell subscribes to
- * for live state pushes (ADR-0007). Replaces the shell's per-section poll
- * loops: the sidecar emits a typed event the instant observable state
+ * for live state pushes. The sidecar emits a typed event the instant observable state
  * changes, so sign-in flips to "authenticated" the moment the device-code
  * poller resolves rather than on the next 2s tick.
  *

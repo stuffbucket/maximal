@@ -1,7 +1,6 @@
 /**
  * The Work IQ tool list the bench and tests serve: the tools Claude Desktop
- * showed for a Work IQ connector (`.claude/notes/claude-desktop-connectors.md`
- * §8), 12 captured plus 2 synthetic, grouped Read-only 6 / Write-delete 5 /
+ * showed for a Work IQ connector, 12 captured plus 2 synthetic, grouped Read-only 6 / Write-delete 5 /
  * Other 3 by their annotations (`readOnlyHint` ⇒ read-only, else
  * `destructiveHint` ⇒ write/delete, else other).
  *

@@ -25,8 +25,8 @@ const events: Array<BridgeEvent> = []
 const received: Array<{ id: string; name: string }> = []
 
 /** The fake panel finishes the tool call it was sent under `id`. */
-function answer(id: string): void {
-  ws.send(JSON.stringify({ type: "tool-result", id, ok: true, result: {} }))
+function answer(id: string, panel = ws): void {
+  panel.send(JSON.stringify({ type: "tool-result", id, ok: true, result: {} }))
 }
 
 async function until(check: () => boolean): Promise<void> {
@@ -45,6 +45,7 @@ beforeAll(async () => {
   })
   handle = await startBridge({
     port: 0,
+    timeoutMs: 500,
     dataDir: dir,
     onEvent: (event) => {
       events.push(event)
@@ -53,7 +54,10 @@ beforeAll(async () => {
   ws = await connectPanel("activity-panel")
 })
 
-async function connectPanel(session: string): Promise<WebSocket> {
+async function connectPanel(
+  session: string,
+  priorToolId?: string,
+): Promise<WebSocket> {
   const panel = new WebSocket(`ws://127.0.0.1:${handle.port}/plugin`, [
     handle.relayKey,
   ])
@@ -62,6 +66,7 @@ async function connectPanel(session: string): Promise<WebSocket> {
       JSON.stringify({
         type: "hello",
         session,
+        priorToolId,
         board: { name: "Activity board", boardId: "act1", fileKey: "kact1" },
         plugin: { version: "test" },
         tools: [],
@@ -90,6 +95,16 @@ function post(route: string, body: object): Promise<Response> {
     headers: { authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   })
+}
+
+const write = () => post("tool", { name: "create_shape" })
+
+async function roundTrip(name: string, panel: WebSocket): Promise<number> {
+  const offset = received.length
+  const call = post("tool", { name })
+  await until(() => received.length === offset + 1)
+  answer(received[offset].id, panel)
+  return (await call).status
 }
 
 afterAll(async () => {
@@ -259,5 +274,50 @@ describe("bridge tool activity", () => {
     expect(handle.status().activity.lastTool).toHaveLength(80)
     answer(received[offset].id)
     await call
+  })
+
+  test("a timed-out write blocks queued and new writes until its late reply", async () => {
+    const offset = received.length
+    const first = write()
+    await until(() => received.length === offset + 1)
+    const queued = write()
+    await until(() => handle.status().activity.inFlight === 2)
+    expect((await first).status).toBe(504)
+    expect([409, 504]).toContain((await queued).status)
+    const retry = await write()
+    expect(retry.status).toBe(409)
+    expect(await retry.json()).toMatchObject({
+      code: "busy",
+      id: received[offset].id,
+    })
+    expect(handle.status().activity.inFlight).toBe(0)
+    expect(received.length).toBe(offset + 1)
+    answer(received[offset].id)
+    // A round trip on the same socket orders the retry after the late reply.
+    expect(await roundTrip("list_pages", ws)).toBe(200)
+    expect(await roundTrip("create_shape", ws)).toBe(200)
+  })
+
+  test("reconnecting while a timed-out tool runs keeps writes blocked until it finishes", async () => {
+    const session = handle.status().boards[0].id
+    const offset = received.length
+    expect((await write()).status).toBe(504)
+    const priorToolId = received[offset].id
+    ws.close()
+    await until(() => handle.status().boards.length === 0)
+    const next = await connectPanel(session, priorToolId)
+    const retry = await write()
+    expect(retry.status).toBe(409)
+    expect(await retry.json()).toMatchObject({ code: "busy", id: priorToolId })
+    expect(received).toHaveLength(offset + 1)
+    next.send(JSON.stringify({ type: "prior-tool", priorToolId: null }))
+    // A read on the same socket orders the next write after the drain notice.
+    expect(await roundTrip("list_pages", next)).toBe(200)
+    expect(await roundTrip("create_shape", next)).toBe(200)
+    // An actual plugin re-run on the same board has no earlier sandbox work.
+    expect((await write()).status).toBe(504)
+    const fresh = await connectPanel("fresh-session")
+    expect(await roundTrip("create_shape", fresh)).toBe(200)
+    fresh.close()
   })
 })

@@ -26,7 +26,7 @@ SBOM.cdx.json
 
 # local env
 *.local
-# Non-Claude agent tools AGENTS.md points at (opencode, Aider)
+# Local state of other agent tools (opencode, Aider)
 .aider*
 .opencode/plans
 .opencode/package-lock.json

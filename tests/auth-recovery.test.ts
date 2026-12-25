@@ -1,5 +1,5 @@
 /**
- * Zero-click auto-recovery (src/lib/auth-recovery.ts). Drives the DI shim so
+ * Zero-click auto-recovery (src/lib/auth/auth-recovery.ts). Drives the DI shim so
  * preflight / mint / model-refresh are observable without real network. The
  * registry is the real store, isolated to a temp MAXIMAL_CONFIG_DIR by the global
  * test preload (tests/test-setup.ts).

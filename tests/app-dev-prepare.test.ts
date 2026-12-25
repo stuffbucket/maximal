@@ -405,20 +405,6 @@ describe("app:dev Tauri config", () => {
     expect(prepared.home).toBe(expected)
   })
 
-  test("passes the deprecated COPILOT_API_HOME on as MAXIMAL_CONFIG_DIR", () => {
-    const repo = temporaryDirectory()
-    git(repo, "init", "--quiet")
-    const prepared = prepareAppDev(
-      { COPILOT_API_HOME: "relative/dev-home" },
-      repo,
-    )
-
-    const expected = path.join(repo, "relative", "dev-home")
-    expect(prepared.env.MAXIMAL_CONFIG_DIR).toBe(expected)
-    expect("COPILOT_API_HOME" in prepared.env).toBe(false)
-    expect(prepared.home).toBe(expected)
-  })
-
   test("keeps test builds separate from the production Tauri identity", () => {
     const testConfig = JSON.parse(
       readFileSync(

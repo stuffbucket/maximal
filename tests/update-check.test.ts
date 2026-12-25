@@ -1,5 +1,5 @@
 /**
- * Update-availability check (src/lib/update-check.ts). Drives the DI shim so the
+ * Update-availability check (src/lib/update/update-check.ts). Drives the DI shim so the
  * releases-CDN fetch + clock are deterministic; BUILD_VERSION is the real
  * running version (package.json fallback in tests).
  */
@@ -281,11 +281,11 @@ describe("getUpdateStatus", () => {
 
     await getUpdateStatus()
 
-    // mxml.sh directly — now a Fastly-backed GitHub Pages custom domain (not the
-    // old Caddy proxy), so it's the CDN origin: fewest hops + smallest trust
+    // mxml.sh directly — a Fastly-backed GitHub Pages custom domain, so it's
+    // the CDN origin: fewest hops + smallest trust
     // surface for a machine poll.
     expect(requested).toBe("https://mxml.sh/updates/manifest.json")
-    // Never the retired /maximal Caddy path…
+    // Never the /maximal redirect path…
     expect(requested).not.toContain("/maximal/")
     // …and never the rate-limited REST API.
     expect(requested).not.toContain("api.github.com")

@@ -132,8 +132,10 @@ figma.ui.onmessage = async function (msg) {
     var actor = typeof msg.actor === "string" ? msg.actor : undefined
     var writes = Boolean(tools[msg.name]) && !toolMeta[msg.name].readOnly
     var callCtx = { actor: actor }
+    var acquired = false
     try {
       var result = await withPageLock(wantsPage(msg.name, msg.input), async function () {
+        acquired = true
         if (writes) changes.beginWrite(actor)
         var r = await runToolCall(msg.name, msg.input, callCtx)
         if (writes) figma.commitUndo()
@@ -150,7 +152,7 @@ figma.ui.onmessage = async function (msg) {
       text += " target: " + JSON.stringify(failure.target)
       figma.ui.postMessage({ type: "tool-result", id: msg.id, ok: false, error: text, code: failure.code, mismatches: failure.mismatches, target: failure.target, result: failure })
     } finally {
-      if (writes) {
+      if (writes && acquired) {
         changes.endWrite(actor)
       }
     }

@@ -21,14 +21,6 @@ export interface CiClassification {
   mode: "docs" | "full" | "paths"
 }
 
-export interface CounterpartQuery {
-  branch: string
-  eventName: string
-  headSha: string
-  repository: string
-  runId: string
-}
-
 function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -92,55 +84,6 @@ export function classifyCiChanges(changed: ChangedPaths): CiClassification {
   return { mode: "paths" }
 }
 
-function counterpartEvent(eventName: string): string | undefined {
-  if (eventName === "pull_request") return "workflow_dispatch"
-  if (eventName === "workflow_dispatch") return "pull_request"
-  return undefined
-}
-
-function workflowRuns(value: unknown): Array<unknown> {
-  const pages = Array.isArray(value) ? value : [value]
-  return pages.flatMap((page) => {
-    const runs = at(page, "workflow_runs")
-    return Array.isArray(runs) ? runs : []
-  })
-}
-
-/**
- * Trust only a completed successful run of this workflow for the opposite
- * generated-PR event, on the same repository branch and exact head commit.
- */
-export function hasSuccessfulCounterpart(
-  value: unknown,
-  query: CounterpartQuery,
-): boolean {
-  const expectedEvent = counterpartEvent(query.eventName)
-  if (
-    expectedEvent === undefined
-    || !validSha(query.headSha)
-    || (query.branch !== GENERATED_RELEASE_BRANCH
-      && query.branch !== GENERATED_MANIFEST_BRANCH)
-  )
-    return false
-
-  return workflowRuns(value).some((run) => {
-    const id = at(run, "id")
-    return (
-      String(id ?? "") !== query.runId
-      && stringAt(run, "name") === "CI"
-      && stringAt(run, "path") === ".github/workflows/ci.yml"
-      && stringAt(run, "event") === expectedEvent
-      && stringAt(run, "status") === "completed"
-      && stringAt(run, "conclusion") === "success"
-      && stringAt(run, "head_branch") === query.branch
-      && stringAt(run, "head_sha") === query.headSha
-      && stringAt(run, "actor", "login") === "github-actions[bot]"
-      && stringAt(run, "repository", "full_name") === query.repository
-      && stringAt(run, "head_repository", "full_name") === query.repository
-    )
-  })
-}
-
 function generatedFilesMatch(
   branch: string,
   changed: ReadonlyArray<string>,
@@ -163,7 +106,7 @@ function generatedFilesMatch(
   return false
 }
 
-/** The generated-tree signal gates the workflow's de-duplication assumptions. */
+/** True when a generated branch changed only the files its bot is allowed to. */
 export function isTrustedGeneratedTree(options: {
   actor: string
   changed: ChangedPaths
@@ -220,75 +163,49 @@ function writeOutput(name: string, value: string): void {
 }
 
 if (import.meta.main) {
-  if (process.argv.includes("--duplicate")) {
-    let input: unknown
-    try {
-      input = JSON.parse(await new Response(Bun.stdin.stream()).text())
-    }
-    catch (error) {
-      console.error(`Could not parse workflow runs; running full CI: ${String(error)}`)
-    }
-    const duplicate = hasSuccessfulCounterpart(input, {
-      branch: process.env.CI_HEAD_BRANCH ?? "",
-      eventName: process.env.GITHUB_EVENT_NAME ?? "",
-      headSha: process.env.CI_HEAD_SHA ?? "",
-      repository: process.env.GITHUB_REPOSITORY ?? "",
-      runId: process.env.GITHUB_RUN_ID ?? "",
-    })
-    writeOutput("duplicate", String(duplicate))
+  const eventPath = process.env.GITHUB_EVENT_PATH
+  const eventName = process.env.GITHUB_EVENT_NAME ?? ""
+  const githubSha = process.env.GITHUB_SHA ?? ""
+  const event: unknown = eventPath ?
+    JSON.parse(readFileSync(eventPath, "utf8"))
+  : {}
+  const refName =
+    eventName === "pull_request" ?
+      (stringAt(event, "pull_request", "head", "ref")
+        ?? process.env.GITHUB_REF_NAME
+        ?? "")
+    : (process.env.GITHUB_REF_NAME ?? "")
+  const diffSpec = diffSpecForEvent(eventName, event, githubSha)
+  const changed = diffSpec ? (gitChangedPaths(diffSpec) ?? "all") : "all"
+  const classification = classifyCiChanges(changed)
+
+  // Dispatch remains full by policy. We inspect main...head only to recognize
+  // the two bot-owned generated trees.
+  let generatedChanged: ChangedPaths = changed
+  if (
+    eventName === "workflow_dispatch"
+    && (refName === GENERATED_RELEASE_BRANCH
+      || refName === GENERATED_MANIFEST_BRANCH)
+    && validSha(githubSha)
+  ) {
+    generatedChanged =
+      gitChangedPaths({ base: "origin/main", head: githubSha, separator: "..." })
+      ?? "all"
   }
-  else {
-    const eventPath = process.env.GITHUB_EVENT_PATH
-    const eventName = process.env.GITHUB_EVENT_NAME ?? ""
-    const githubSha = process.env.GITHUB_SHA ?? ""
-    const event: unknown = eventPath ?
-      JSON.parse(readFileSync(eventPath, "utf8"))
-    : {}
-    const refName =
-      eventName === "pull_request" ?
-        (stringAt(event, "pull_request", "head", "ref")
-          ?? process.env.GITHUB_REF_NAME
-          ?? "")
-      : (process.env.GITHUB_REF_NAME ?? "")
-    const headSha =
-      eventName === "pull_request" ?
-        (stringAt(event, "pull_request", "head", "sha") ?? githubSha)
-      : githubSha
 
-    const diffSpec = diffSpecForEvent(eventName, event, githubSha)
-    const changed = diffSpec ? (gitChangedPaths(diffSpec) ?? "all") : "all"
-    const classification = classifyCiChanges(changed)
+  const trustedGenerated = isTrustedGeneratedTree({
+    actor: process.env.GITHUB_ACTOR ?? "",
+    changed: generatedChanged,
+    event,
+    eventName,
+    refName,
+    repository: process.env.GITHUB_REPOSITORY ?? "",
+  })
 
-    // Dispatch remains full by policy. We inspect main...head only to recognize
-    // the two bot-owned generated trees used by cross-event de-duplication.
-    let generatedChanged: ChangedPaths = changed
-    if (
-      eventName === "workflow_dispatch"
-      && (refName === GENERATED_RELEASE_BRANCH
-        || refName === GENERATED_MANIFEST_BRANCH)
-      && validSha(githubSha)
-    ) {
-      generatedChanged =
-        gitChangedPaths({ base: "origin/main", head: githubSha, separator: "..." })
-        ?? "all"
-    }
-
-    const trustedGenerated = isTrustedGeneratedTree({
-      actor: process.env.GITHUB_ACTOR ?? "",
-      changed: generatedChanged,
-      event,
-      eventName,
-      refName,
-      repository: process.env.GITHUB_REPOSITORY ?? "",
-    })
-
-    writeOutput("mode", classification.mode)
-    writeOutput("trusted_generated", String(trustedGenerated))
-    writeOutput("head_branch", refName)
-    writeOutput("head_sha", headSha)
-    writeOutput(
-      "changed_count",
-      changed === "all" ? "all" : String(changed.length),
-    )
-  }
+  writeOutput("mode", classification.mode)
+  writeOutput("trusted_generated", String(trustedGenerated))
+  writeOutput(
+    "changed_count",
+    changed === "all" ? "all" : String(changed.length),
+  )
 }

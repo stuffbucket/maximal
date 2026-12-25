@@ -410,25 +410,20 @@ Files live under Maximal's data directory, `<data>/figjam/`:
 
 ### Environment variables
 
-The bridge and its CLI read these (`env.ts` in
-`figjam-bridge`). Each old name still works when the new one is unset or
-blank, and logs one warning per process on stderr naming the replacement;
-when both are set and differ, the new one wins, with a warning. Warnings
-never go to stdout, which agents parse, and never print a value.
+The bridge and its CLI read these:
 
-| Variable | Old name | Read by |
-|---|---|---|
-| `MAXIMAL_CONFIG_DIR` | `COPILOT_API_HOME` | `dataDir()`: everything under `<data>` |
-| `MAXIMAL_FIGJAM_BRIDGE_PORT` | `FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI (default 4150) |
-| `MAXIMAL_FIGJAM_BOARD` | `FIGJAM_BOARD` | CLI default for `--board` |
-| `MAXIMAL_FIGJAM_AGENT` | `FIGJAM_AGENT` | CLI default for `--agent` (`cli`) |
-| `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | `FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
-| `MAXIMAL_FIGJAM_PAIR_TTL_S` | `FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
-| `MAXIMAL_FIGJAM_PLUGIN_OUT` | `FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
+| Variable | Read by |
+|---|---|
+| `MAXIMAL_CONFIG_DIR` | `dataDir()`: everything under `<data>` |
+| `MAXIMAL_FIGJAM_BRIDGE_PORT` | bridge (preferred port), CLI (default 4150) |
+| `MAXIMAL_FIGJAM_BOARD` | CLI default for `--board` |
+| `MAXIMAL_FIGJAM_AGENT` | CLI default for `--agent` (`cli`) |
+| `MAXIMAL_FIGJAM_BRIDGE_DEBUG` | bridge: `1` turns on development logging |
+| `MAXIMAL_FIGJAM_PAIR_TTL_S` | bridge: seconds a pairing request waits (300) |
+| `MAXIMAL_FIGJAM_PLUGIN_OUT` | `figjam:bridge`: where it writes the development plugin |
 
 The CLI's `--port`, `--board` and `--agent` flags beat the environment.
-`MAXIMAL_FIGJAM_RELAY_KEY` has no old name; Maximal sets it (see "Who can
-connect").
+Maximal sets `MAXIMAL_FIGJAM_RELAY_KEY` (see "Who can connect").
 
 ### Embedding
 
@@ -439,6 +434,7 @@ both thin wrappers around it.
 ```ts
 const bridge = await startBridge({
   port: 0, // preferred: default MAXIMAL_FIGJAM_BRIDGE_PORT, else 4150; 0 picks any free port
+  timeoutMs: 120_000, // tool deadline in ms, including queue time
   portAttempts: 64, // ports tried upward from `port` when it's taken (1 = never walk)
   verbose: false, // development logging (default: MAXIMAL_FIGJAM_BRIDGE_DEBUG=1)
   hostname: "127.0.0.1",
@@ -466,6 +462,17 @@ status it would carry), so a miss reads `{ ok: false, status: 404, error }`.
 `status().activity`, which the plugin passes on as `PluginStatus.activity` for
 the Sessions view). State is module-level, so one bridge
 per process: a second `startBridge` before `stop()` throws.
+
+The bridge counts queued writes in `inFlight`. A timeout (504) does not
+cancel a tool already sent to the plugin. Until its late reply arrives,
+writes to that board return 409 `busy` with the outstanding call ID. Reads
+can still run. On reconnect, the panel reports the oldest unfinished call
+from earlier sockets in `hello.priorToolId`. It updates that ID with
+`prior-tool` messages until none remain (`null`), without replaying results.
+A new plugin run starts with no outstanding calls. Older panels that omit
+this field lose the block on disconnect. The plugin limits waits for the
+page lock to 20 seconds; a waiter that times out never runs, and an active
+tool keeps its page until it finishes.
 
 ## Tests
 

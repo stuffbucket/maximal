@@ -367,7 +367,6 @@ export async function handleCompletion(c: Context) {
 
   const anthropicPayload = await c.req.json<AnthropicMessagesPayload>()
   stripUnsupportedTopLevelAnthropicFields(anthropicPayload)
-  debugJson(logger, "Anthropic request payload:", anthropicPayload)
 
   // A new client session (a new conversation, or one after /clear) picks up
   // Modelfile changes before its first request is resolved.

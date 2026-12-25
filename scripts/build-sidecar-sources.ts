@@ -1,5 +1,40 @@
-import { type Dirent, existsSync, readdirSync } from "node:fs"
-import { join } from "node:path"
+import { createHash } from "node:crypto"
+import {
+  type Dirent,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs"
+import { join, relative } from "node:path"
+
+export function sidecarDigest(root: string, args: Array<string>): string {
+  // The actual compiler arguments include target, version, SHA, branch and channel.
+  const hash = createHash("sha256").update(JSON.stringify([Bun.version, args]))
+
+  function visit(file: string, embedded = false): void {
+    if (statSync(file).isDirectory()) {
+      for (const name of readdirSync(file).sort()) {
+        // gen-ui-embed includes every file, even hidden assets.
+        if (
+          !embedded
+          && (name.startsWith(".") || name === "node_modules" || name === "dist")
+        ) continue
+        visit(join(file, name), embedded)
+      }
+      return
+    }
+    const bytes = readFileSync(file)
+    hash.update(JSON.stringify([relative(root, file), bytes.length])).update(bytes)
+  }
+
+  visit(join(root, "src"))
+  visit(join(root, "package.json"))
+  visit(join(root, "bun.lock"))
+  for (const source of packageSources(join(root, "packages")).sort()) visit(source)
+  visit(join(root, "shell/dist/ui"), true)
+  return hash.digest("hex")
+}
 
 /** Workspace packages compiled into the sidecar besides `src/`. */
 function isSidecarPackage(name: string): boolean {

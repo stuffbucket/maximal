@@ -113,7 +113,7 @@ export async function runPluginRunner(
             throw new Error("Supervisor handshake is invalid.")
           sendState("negotiated")
           sendState("preparing")
-          // The Phase 4 verifier hashes and imports the exact selected modules;
+          // The verifier hashes and imports the exact selected modules;
           // composition follows immediately and receives those canonical objects.
           const verified = await options.verifier.reverifyImmediatelyBeforeLoad(
             selection,

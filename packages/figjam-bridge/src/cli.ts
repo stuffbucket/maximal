@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/* eslint-disable complexity, max-lines-per-function -- moved from the spike as one command switch; it splits into modules when the bridge becomes the plugin-figjam connector. */
+/* eslint-disable complexity, max-lines-per-function -- one command switch. */
 /**
  * Tiny CLI for the FigJam bridge (src/bridge.ts). Prints JSON; exits 1 when the
  * tool fails.
@@ -37,7 +37,6 @@
  */
 
 import { loadPairingToken, pairingTokenPath } from "./chats-store"
-import { envVar } from "./env"
 
 // The port goes into the 127.0.0.1 URL that carries the pairing token, so it
 // must be a bare port number.
@@ -52,12 +51,10 @@ function bridgePort(raw: string): number {
 }
 
 const args = process.argv.slice(2)
-let port = bridgePort(
-  envVar("MAXIMAL_FIGJAM_BRIDGE_PORT", "FIGJAM_BRIDGE_PORT") ?? "4150",
-)
+let port = bridgePort(process.env.MAXIMAL_FIGJAM_BRIDGE_PORT ?? "4150")
 let inline = false
-let board = envVar("MAXIMAL_FIGJAM_BOARD", "FIGJAM_BOARD") || undefined
-let agent = envVar("MAXIMAL_FIGJAM_AGENT", "FIGJAM_AGENT") || "cli"
+let board = process.env.MAXIMAL_FIGJAM_BOARD || undefined
+let agent = process.env.MAXIMAL_FIGJAM_AGENT || "cli"
 let since: number | undefined
 let follow = false
 let rotate = false

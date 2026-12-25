@@ -1,5 +1,5 @@
 /**
- * GET /settings/api/events — the SSE live-update channel (ADR-0007).
+ * GET /settings/api/events — the SSE live-update channel.
  *
  * Covers the two things that make the channel trustworthy:
  *  1. Delivery: a fresh connection gets an initial auth snapshot, and every

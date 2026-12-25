@@ -271,7 +271,7 @@ jobs:
         shell: pwsh
         run: |
           # The proxy writes its app-data (logs/) under %APPDATA%\maximal on
-          # Windows now (src/lib/paths.ts resolveAppDir win32 branch), kept in
+          # Windows (src/lib/platform/paths.ts resolveAppDir win32 branch), kept in
           # lockstep with the shell's maximal_data_dir() and the WiX/ps1 model.
           $dir = Join-Path $env:APPDATA 'maximal'
           New-Item -ItemType Directory -Force -Path msi-proxy-logs | Out-Null
