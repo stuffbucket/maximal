@@ -46,6 +46,7 @@ import type { CompactType } from "~/lib/models/compact"
 import type { ModelfileEffort } from "~/lib/models/modelfiles"
 import type { SubagentMarker } from "~/lib/runtime-state/subagent"
 
+import { spine } from "~/lib/http/spine"
 import { debugLazy } from "~/lib/platform/logger"
 import { normalizeAnthropicUsage, type UsageTokens } from "~/lib/token-usage"
 import {
@@ -156,6 +157,7 @@ export async function runStreamingAgent(
       "web-tools stream turn",
       JSON.stringify({ turn, msgs: messages.length }),
     ])
+    spine("turn", () => ({ turn, messages: messages.length }))
     const turnPayload: AnthropicMessagesPayload = {
       ...args.initialPayload,
       messages,

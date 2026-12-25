@@ -34,6 +34,8 @@ type SpineData = Record<string, unknown>
 
 const STACK_DEPTH = 40
 const BODY_LIMIT = 64 * 1024
+/** How long a request body is waited for before the handler runs without it. */
+const CAPTURE_MS = 1000
 
 /** Sink files already made owner-only this run. */
 const restricted = new Set<string>()
@@ -58,8 +60,9 @@ export function clipBody(raw: string): string {
 
 /**
  * The start of a request's body, read from a clone and never past `BODY_LIMIT`
- * (a large or endless upload is not buffered), or undefined if the body cannot
- * be read. A failure here must not fail the request.
+ * (a large or endless upload is not buffered) and never for more than
+ * `CAPTURE_MS` (a stalled upload does not hold the handler back), or undefined
+ * if the body cannot be read. A failure here must not fail the request.
  */
 export async function captureBody(
   request: Request,
@@ -70,25 +73,53 @@ export async function captureBody(
     const parts: Array<Uint8Array> = []
     let bytes = 0
     let finished = false
-    while (bytes < BODY_LIMIT) {
-      const chunk = await reader.read()
-      if (chunk.done) {
-        finished = true
-        break
+    const deadline = performance.now() + CAPTURE_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), CAPTURE_MS)
+    })
+    try {
+      // The clock is checked here as well as raced: reads that are always
+      // ready never let the timer fire.
+      while (bytes < BODY_LIMIT && performance.now() < deadline) {
+        const chunk = await Promise.race([reader.read(), late])
+        if (chunk === "late") break
+        if (chunk.done) {
+          finished = true
+          break
+        }
+        // Keep only what fits: one huge chunk must not be decoded whole.
+        const part = bytesOf(chunk.value)
+        if (!part?.length) continue
+        parts.push(copyOf(part, BODY_LIMIT - bytes))
+        bytes += part.length
       }
-      // Keep only what fits: one huge chunk must not be decoded whole.
-      const part = z.instanceof(Uint8Array).parse(chunk.value)
-      parts.push(part.slice(0, BODY_LIMIT - bytes))
-      bytes += part.length
+    } finally {
+      clearTimeout(timer)
+      // Not awaited: a tee branch's cancel settles only once the request's own
+      // branch is done too. Cancelling stops the clone from queuing the rest,
+      // and on a failure it frees the original body to be cancelled.
+      if (!finished) void reader.cancel().catch(() => {})
     }
-    // Not awaited: a tee branch's cancel settles only once the request's own
-    // branch is done too. Cancelling stops the clone from queuing the rest.
-    if (!finished) void reader.cancel().catch(() => {})
     const text = redactBody(new TextDecoder().decode(Buffer.concat(parts)))
     return finished && bytes <= BODY_LIMIT ? text : `${text}…[more not read]`
   } catch {
     return undefined
   }
+}
+
+/** The first `limit` bytes as a copy, so a kept piece never pins its whole chunk (a `Buffer`'s own `slice` is a view). */
+const copyOf = (part: Uint8Array, limit: number): Uint8Array =>
+  new Uint8Array(part.subarray(0, limit))
+
+/** The bytes of a chunk a body stream carries, or undefined for a type that is not bytes. */
+function bytesOf(value: unknown): Uint8Array | undefined {
+  if (value instanceof Uint8Array) return value
+  if (value instanceof ArrayBuffer) return new Uint8Array(value)
+  if (ArrayBuffer.isView(value))
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+  if (typeof value === "string") return new TextEncoder().encode(value)
+  return undefined
 }
 
 const SECRET_NAME = /token|secret|password|api[_-]?key|authorization/i
@@ -122,15 +153,16 @@ export function redactBody(text: string): string {
  * how it ended, and with bodies on the first `BODY_LIMIT` bytes. The bytes flow
  * through untouched and a slow reader or a cancel acts on the upstream exactly
  * as before; only the `Response` object is new (status, status text and headers
- * carry over). A response with no body, or one already read, comes back as it
- * was. The caller checks `spineOn()` first.
+ * carry over). A response with no body, or one already read or locked, comes back as
+ * it was. The caller checks `spineOn()` first.
  */
 export function tapResponse(
   response: Response,
   kind: "upstream.stream" | "response.stream",
   startedAt: number,
 ): Response {
-  if (!response.body || response.bodyUsed) return response
+  if (!response.body || response.bodyUsed || response.body.locked)
+    return response
   const keep = spineBodies()
   const parts: Array<Uint8Array> = []
   let kept = 0
@@ -159,7 +191,7 @@ export function tapResponse(
   const reader = response.body.getReader()
   // Pull-driven with no read-ahead, so a slow reader holds the upstream back
   // and a cancel reaches it, exactly as without the tap.
-  const counted = new ReadableStream<Uint8Array>(
+  const counted = new ReadableStream<unknown>(
     {
       async pull(controller) {
         let chunk
@@ -175,15 +207,24 @@ export function tapResponse(
           controller.close()
           return
         }
-        const part = z.instanceof(Uint8Array).parse(chunk.value)
-        firstMs ??= Math.round(performance.now() - startedAt)
-        chunks++
-        bytes += part.length
-        if (keep && kept < BODY_LIMIT) {
-          parts.push(part.slice(0, BODY_LIMIT - kept))
-          kept += part.length
+        // Whatever the source produced goes through as it came; counting never
+        // throws, whatever the chunk type (Bun also streams strings).
+        const value: unknown = chunk.value
+        try {
+          const part = bytesOf(value)
+          firstMs ??= Math.round(performance.now() - startedAt)
+          chunks++
+          if (part) {
+            bytes += part.length
+            if (keep && kept < BODY_LIMIT) {
+              parts.push(copyOf(part, BODY_LIMIT - kept))
+              kept += part.length
+            }
+          }
+        } catch {
+          // A tracing failure must never break the body it counts.
         }
-        controller.enqueue(part)
+        controller.enqueue(value)
       },
       cancel(reason) {
         finish("cancelled")

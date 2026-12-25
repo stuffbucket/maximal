@@ -103,7 +103,7 @@ export async function runAgentLoop(
         JSON.stringify({ turn: i, msgs: messages.length }),
       ])
     }
-    spine("turn", { turn: i, messages: messages.length })
+    spine("turn", () => ({ turn: i, messages: messages.length }))
     last = await callOnce(turnPayload)
     accumulateTurnUsage(usageTotal, last)
 
