@@ -8,8 +8,8 @@
  * It exists so a later process can line a request up against a sampled
  * profile and walk through it. Credentials never go in: events carry header
  * names, never values, and URLs without their query. The file is created
- * owner-only. Bodies are added only when `MAXIMAL_SPINE_BODIES=1`, and then
- * verbatim, as are error messages and the client's `User-Agent`: treat the file
+ * owner-only. Bodies, request and response, are added only when
+ * `MAXIMAL_SPINE_BODIES=1`, and then verbatim, as are error messages and the client's `User-Agent`: treat the file
  * as sensitive.
  */
 
@@ -22,10 +22,13 @@ export type SpineKind =
   | "request"
   | "route"
   | "upstream.send"
+  | "turn"
   | "upstream.recv"
+  | "upstream.stream"
   | "upstream.error"
   | "error"
   | "response"
+  | "response.stream"
 
 type SpineData = Record<string, unknown>
 
@@ -46,7 +49,8 @@ export const spineBodies = (): boolean =>
   spineOn() && process.env.MAXIMAL_SPINE_BODIES === "1"
 
 /** A body cut to a size a log line can carry. */
-export function clipBody(text: string): string {
+export function clipBody(raw: string): string {
+  const text = redactBody(raw)
   return text.length > BODY_LIMIT ?
       `${text.slice(0, BODY_LIMIT)}…[${text.length - BODY_LIMIT} more chars]`
     : text
@@ -74,17 +78,125 @@ export async function captureBody(
       }
       // Keep only what fits: one huge chunk must not be decoded whole.
       const part = z.instanceof(Uint8Array).parse(chunk.value)
-      parts.push(part.subarray(0, BODY_LIMIT - bytes))
+      parts.push(part.slice(0, BODY_LIMIT - bytes))
       bytes += part.length
     }
     // Not awaited: a tee branch's cancel settles only once the request's own
     // branch is done too. Cancelling stops the clone from queuing the rest.
     if (!finished) void reader.cancel().catch(() => {})
-    const text = new TextDecoder().decode(Buffer.concat(parts))
+    const text = redactBody(new TextDecoder().decode(Buffer.concat(parts)))
     return finished && bytes <= BODY_LIMIT ? text : `${text}…[more not read]`
   } catch {
     return undefined
   }
+}
+
+const SECRET_NAME = /token|secret|password|api[_-]?key|authorization/i
+const JSON_PAIR = /("(?:[^"\\]|\\.)*"\s*:\s*)"(?:[^"\\]|\\.)*(?:"|$)/g
+
+/**
+ * A captured body with the value of every JSON field named like a credential
+ * blanked, including a value that the size cut left unterminated and a name
+ * written with escapes. Best effort: it reads the text, not the JSON.
+ */
+export function redactBody(text: string): string {
+  return text.replaceAll(JSON_PAIR, (pair: string, key: string) => {
+    const name = key.slice(key.indexOf('"') + 1, key.lastIndexOf('"'))
+    const plain =
+      name.includes("\\") ?
+        (() => {
+          try {
+            return z.string().parse(JSON.parse(`"${name}"`))
+          } catch {
+            return name
+          }
+        })()
+      : name
+    return SECRET_NAME.test(plain) ? `${key}"[redacted]"` : pair
+  })
+}
+
+/**
+ * The same response with its body passed through a counter, which says how the
+ * body went: chunk and byte counts, when the first chunk and the last arrived,
+ * how it ended, and with bodies on the first `BODY_LIMIT` bytes. The bytes flow
+ * through untouched and a slow reader or a cancel acts on the upstream exactly
+ * as before; only the `Response` object is new (status, status text and headers
+ * carry over). A response with no body, or one already read, comes back as it
+ * was. The caller checks `spineOn()` first.
+ */
+export function tapResponse(
+  response: Response,
+  kind: "upstream.stream" | "response.stream",
+  startedAt: number,
+): Response {
+  if (!response.body || response.bodyUsed) return response
+  const keep = spineBodies()
+  const parts: Array<Uint8Array> = []
+  let kept = 0
+  let chunks = 0
+  let bytes = 0
+  let firstMs: number | undefined
+  let done = false
+  const finish = (outcome: string) => {
+    if (done) return
+    done = true
+    spine(kind, () => ({
+      chunks,
+      bytes,
+      ...(firstMs === undefined ? {} : { firstMs }),
+      ms: Math.round(performance.now() - startedAt),
+      outcome,
+      ...(keep ?
+        {
+          body: redactBody(
+            `${new TextDecoder().decode(Buffer.concat(parts))}${bytes > BODY_LIMIT ? "…[more not kept]" : ""}`,
+          ),
+        }
+      : {}),
+    }))
+  }
+  const reader = response.body.getReader()
+  // Pull-driven with no read-ahead, so a slow reader holds the upstream back
+  // and a cancel reaches it, exactly as without the tap.
+  const counted = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        let chunk
+        try {
+          chunk = await reader.read()
+        } catch (error) {
+          finish(error instanceof Error ? error.name : "error")
+          controller.error(error)
+          return
+        }
+        if (chunk.done) {
+          finish("end")
+          controller.close()
+          return
+        }
+        const part = z.instanceof(Uint8Array).parse(chunk.value)
+        firstMs ??= Math.round(performance.now() - startedAt)
+        chunks++
+        bytes += part.length
+        if (keep && kept < BODY_LIMIT) {
+          parts.push(part.slice(0, BODY_LIMIT - kept))
+          kept += part.length
+        }
+        controller.enqueue(part)
+      },
+      cancel(reason) {
+        finish("cancelled")
+        return reader.cancel(reason)
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  return new Response(counted, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
 }
 
 /** The URL without its query or fragment, which may carry keys. */
