@@ -29,7 +29,7 @@
     "axe-core": "4.14.0",
     "storybook": "10.6.3",
     "typescript": "5.9.3",
-    "vite": "7.3.7"
+    "vite": "7.3.8"
   },
   "packageManager": "pnpm@12.3.4",
   "engines": {
